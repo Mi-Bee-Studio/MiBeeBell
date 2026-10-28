@@ -1,0 +1,13 @@
+# 海外拓扑：VPS 全渠道可达（TG/Slack/Discord 直连），国内渠道（企微/钉钉/飞书 API）海外同样可达。
+services:
+  mibee-bell:
+    build: ..
+    # image: ghcr.io/mi-bee-studio/mibee-bell:latest
+    container_name: mibee-bell
+    restart: unless-stopped
+    ports:
+      - "9080:9080"
+    volumes:
+      - ./data:/data
+    environment:
+      TZ: UTC

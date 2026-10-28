@@ -1,0 +1,64 @@
+# 渠道适配器规范（v0.1 设计稿，供评审）
+
+> 原则（设计铁律 3）：**一个渠道一个文件一个接口**。渠道平台政策变化，死的只是适配器。
+
+## 1. 插件接口
+
+```go
+// internal/channel/channel.go
+type Channel interface {
+    Name() string                                   // 配置里的 type 标识，如 "wecom_robot"
+    Send(ctx context.Context, msg RenderedMessage) error  // 单次投递；重试由 dispatch 统一负责，适配器不做重试
+    RateLimit() (burst int, window time.Duration)   // 渠道自身限频声明（令牌桶参数）
+}
+
+type Factory func(cfg map[string]string, r Renderer) (Channel, error)
+
+// internal/channel/registry.go —— init() 自注册
+func Register(typeName string, f Factory)
+```
+
+约束：
+
+- 适配器**禁止**自己起 goroutine、写库、访问其他渠道；只做"渲染后的消息 → 该平台 API 调用"。
+- 每渠道独立配置 `proxy` / `timeout`（默认 10s）——国内实例发 Telegram 走渠道级出站代理（调研 §5.4）。
+- 凭证字段（key/token/secret/webhook url）由 store 层加密，适配器收到的是解密后配置。
+
+## 2. v0.1 渠道名单（8 个，见 decisions.md OPEN-8 确认）
+
+| type | 渠道 | 限速声明（默认） | 备注 |
+|---|---|---|---|
+| `wecom_robot` | 企业微信群机器人 | 18 / 60s | 官方 20/min，留安全余量 |
+| `dingtalk_robot` | 钉钉自定义机器人 | 18 / 60s | 加签（secret + timestamp） |
+| `feishu_robot` | 飞书自定义机器人 | 18 / 60s | 支持签名校验（可选） |
+| `smtp` | SMTP 邮件 | 6 / 60s | QQ/163/SES/Resend 通吃；正文 Markdown→HTML |
+| `telegram` | Telegram Bot | 20 / 60s | 支持 per-channel proxy（socks5/http） |
+| `slack` | Slack Incoming Webhook | 1 / 1s | |
+| `discord` | Discord Webhook | 5 / 60s（官方 50/min） | |
+| `webhook` | 通用 Webhook | 10 / 60s | JSON POST + 可选 HMAC-SHA256 签名头；国内外共用 |
+
+`scout` 渠道在 v0.1 注册为**占位实现**（日志输出 + 事件落库，供通知中心 API 消费）；真正在线推送 v0.2。
+
+v0.2+：`bark`（兼容路由的客户端化）、`ntfy`、`pushover`、`wecom_app`、付费组（`twilio`、`pagerduty`、`opsgenie`——只允许出现在 `escalate_to`）。长尾经 nikoksr/notify 兜底适配器（外包其 Send，自控重试/审计，见调研 §2.3）。
+
+## 3. 分发器职责（适配器不管的事）
+
+1. **重试**：指数退避（1s/2s/4s/8s/16s），最多 5 次；4xx（除 429）不重试（配置错误重试也没用）。
+2. **限速**：per-channel 令牌桶（参数取 `RateLimit()` 与配置较小值）。
+3. **审计**：每次尝试落 `deliveries`（状态/attempt/响应码/错误摘要）。
+4. **健康探测**：连续 5 次失败 → `channels.health_status=degraded` → UI 标记 + 可选通知管理员"该换渠道了"（调研战略报告原则 5：默认配置永远 ≥2 渠道）。
+5. **日预算**：付费渠道按 `daily_budget_events` 熔断（触顶 → 跳过并记审计，不阻塞其他渠道）。
+
+## 4. 消息渲染（render 包）
+
+- 模板矩阵：`(severity × channel_family × lang)`；内嵌 zh-CN / en-US 两套，缺省回落 en-US。
+- 渠道家族差异：IM 类用各自 Markdown 方言（企微 markdown / 钉钉 markdown / 飞书 post / TG HTML）；SMTP 用 HTML；webhook 用结构化 JSON（含全部 Event 字段）。
+- 通知必含：标题（severity 图标 + camera_name/zone + 事件摘要）、正文、快照缩略图（`snapshot_url` 存在且渠道支持时）、时间戳（RFC 3339 + 本地时区）、来源标识（MiBeeBell footer + rule 名）。
+- v0.1 模板固定内置；模板市场（自定义模板）v0.3。
+
+## 5. 新增渠道流程（贡献者视角）
+
+1. `internal/channel/<name>/` 新建包，实现 `Channel` + `init()` 注册；
+2. `config.yaml` 的 `channels:` 段加一段配置即可启用——**不改核心代码**；
+3. 单测：httptest 模拟平台 API（成功/限流/4xx 三例）；
+4. 文档表格补一行（限速声明 + 凭证字段）。

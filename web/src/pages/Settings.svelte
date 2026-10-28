@@ -1,0 +1,322 @@
+<script>
+  import { api } from '../lib/api.js';
+  import { t } from '../lib/i18n.js';
+  import { toast } from '../lib/toast.js';
+  import Modal from '../components/Modal.svelte';
+  import ConfirmDialog from '../components/ConfirmDialog.svelte';
+  import EmptyState from '../components/EmptyState.svelte';
+
+  let { lang = 'zh-CN' } = $props();
+
+  let ai = $state({ daily_budget: 100, cache_ttl_seconds: 600, decision: {}, providers: [] });
+  let enrich = $state([]);
+  let loaded = $state(false);
+  let saving = $state(false);
+  let needRestart = $state(false);
+  let editProvider = $state(null);   // aiProviderDTO under edit
+  let editService = $state(null);    // enrichDTO under edit (+ headersText)
+  let confirmDel = $state(null);     // {kind:'provider'|'service', name}
+
+  async function load() {
+    try {
+      const s = await api.getAISettings();
+      ai = { daily_budget: 100, cache_ttl_seconds: 600, decision: {}, ...s.ai };
+      if (!ai.decision) ai.decision = {};
+      if (!ai.providers) ai.providers = [];
+      enrich = s.enrich ?? [];
+      loaded = true;
+    } catch (e) { toast.bad(e.message); }
+  }
+
+  function startProvider() {
+    editProvider = { name: '', base_url: '', api_key: '', model: '', timeout_seconds: 2, lang: 'zh-CN' };
+  }
+  function editP(p) { editProvider = { ...p }; }
+
+  function startService() {
+    editService = { name: '', url: '', headersText: '', timeout_seconds: 10, stage: '' };
+  }
+  function editS(s) {
+    editService = { ...s, headersText: Object.entries(s.headers ?? {}).map(([k, v]) => `${k}: ${v}`).join('\n') };
+  }
+
+  function headersFromText(text) {
+    const out = {};
+    for (const line of (text ?? '').split('\n')) {
+      const l = line.trim();
+      if (!l) continue;
+      const i = l.indexOf(':');
+      if (i <= 0) continue;
+      out[l.slice(0, i).trim()] = l.slice(i + 1).trim();
+    }
+    return out;
+  }
+
+  async function save() {
+    saving = true;
+    try {
+      const r = await api.putAISettings({ ai, enrich });
+      toast.ok(t(lang, 'settingsSaved'));
+      needRestart = !!r.restart_required;
+      await load();
+    } catch (e) { toast.bad(e.message); }
+    finally { saving = false; }
+  }
+
+  function doDelete() {
+    if (confirmDel?.kind === 'provider') {
+      ai.providers = ai.providers.filter((p) => p.name !== confirmDel.name);
+    } else {
+      enrich = enrich.filter((s) => s.name !== confirmDel.name);
+    }
+    confirmDel = null;
+    toast.info(t(lang, 'deleted'));
+  }
+
+  const providerCount = $derived(ai.providers?.length ?? 0);
+  load();
+</script>
+
+<div class="page-head">
+  <div>
+    <h1>⚙️ {t(lang, 'settings')}</h1>
+    <div class="sub">{t(lang, 'aiProviders')} · {t(lang, 'enrichServices')}</div>
+  </div>
+  <button class="primary" onclick={save} disabled={saving || !loaded}>
+    {saving ? t(lang, 'loading') : t(lang, 'save')}
+  </button>
+</div>
+
+{#if needRestart}
+  <div class="card" style="border-color:var(--warn);margin-bottom:14px">
+    <span style="color:var(--warn)">⏳</span> {t(lang, 'restartHint')}
+  </div>
+{/if}
+
+<!-- L2 cloud providers -->
+<div class="card" style="margin-bottom:14px">
+  <div class="row" style="justify-content:space-between">
+    <div>
+      <strong>☁️ {t(lang, 'aiProviders')}</strong>
+      <p class="hint" style="margin:4px 0 0">{t(lang, 'aiProvidersDesc')}</p>
+    </div>
+    <button onclick={startProvider}>＋ {t(lang, 'newProvider')}</button>
+  </div>
+  {#if providerCount === 0}
+    <p class="muted" style="margin:12px 0 0">{t(lang, 'aiOff')}</p>
+  {:else}
+    <div class="grid2" style="margin-top:12px">
+      {#each ai.providers as p (p.name)}
+        <div class="item-card">
+          <div class="head">
+            <div class="ico">☁️</div>
+            <div class="ttl">
+              <div class="nm">{p.name}</div>
+              <div class="ty">{p.model || '—'}</div>
+            </div>
+          </div>
+          <div class="body">
+            <span class="chip mono">{p.base_url}</span>
+            {#if p.lang}<span class="chip">{p.lang}</span>{/if}
+          </div>
+          <div class="foot">
+            <span class="muted" style="font-size:11px">⏱ {p.timeout_seconds || 2}s</span>
+            <div class="right">
+              <button class="sm" onclick={() => editP(p)}>✎ {t(lang, 'edit')}</button>
+              <button class="sm danger" onclick={() => (confirmDel = { kind: 'provider', name: p.name })}>{t(lang, 'delete')}</button>
+            </div>
+          </div>
+        </div>
+      {/each}
+    </div>
+  {/if}
+</div>
+
+<!-- L1 local decision model -->
+<div class="card" style="margin-bottom:14px">
+  <div class="row" style="justify-content:space-between">
+    <div>
+      <strong>🧠 {t(lang, 'aiDecision')}</strong>
+      <p class="hint" style="margin:4px 0 0">{t(lang, 'aiDecisionDesc')}</p>
+    </div>
+    <label class="toggle">
+      <input type="checkbox" checked={!!ai.decision.enabled} onchange={(e) => (ai.decision.enabled = e.currentTarget.checked)} />
+      <span class="knob"></span>
+    </label>
+  </div>
+  {#if ai.decision.enabled}
+    <div style="margin-top:8px; display:flex; gap:8px; align-items:center">
+      <input type="checkbox" id="dec-embedded" checked={!!ai.decision.embedded} onchange={(e) => (ai.decision.embedded = e.currentTarget.checked)} />
+      <label for="dec-embedded" class="lbl" style="margin:0">{t(lang, 'aiDecisionEmbedded')}</label>
+    </div>
+    {#if ai.decision.embedded}
+      <div class="field-grid" style="margin-top:8px">
+        <div>
+          <label class="lbl">{t(lang, 'minConfidence')}</label>
+          <input type="number" step="0.05" min="0" max="1" bind:value={ai.decision.min_confidence} placeholder="0.7" />
+        </div>
+      </div>
+    {:else}
+      <div class="field-grid" style="margin-top:8px">
+        <div>
+          <label class="lbl">{t(lang, 'baseUrl')}<span class="req">*</span></label>
+          <input bind:value={ai.decision.base_url} placeholder="http://192.168.1.10:8000" />
+        </div>
+        <div>
+          <label class="lbl">{t(lang, 'model')}</label>
+          <input bind:value={ai.decision.model} placeholder="multilingual" />
+        </div>
+        <div>
+          <label class="lbl">{t(lang, 'minConfidence')}</label>
+          <input type="number" step="0.05" min="0" max="1" bind:value={ai.decision.min_confidence} placeholder="0.7" />
+        </div>
+        <div>
+          <label class="lbl">{t(lang, 'timeoutSec')}</label>
+          <input type="number" min="0" max="30" bind:value={ai.decision.timeout_seconds} placeholder="2" />
+        </div>
+      </div>
+    {/if}
+  {/if}
+</div>
+
+<!-- budget & cache -->
+<div class="card" style="margin-bottom:14px">
+  <strong>💰 {t(lang, 'budgetAndCache')}</strong>
+  <div class="field-grid" style="margin-top:8px">
+    <div>
+      <label class="lbl">{t(lang, 'dailyBudget')}</label>
+      <input type="number" min="0" bind:value={ai.daily_budget} />
+      <p class="hint">{t(lang, 'dailyBudgetHint')}</p>
+    </div>
+    <div>
+      <label class="lbl">{t(lang, 'cacheTtl')}</label>
+      <input type="number" min="0" bind:value={ai.cache_ttl_seconds} />
+    </div>
+  </div>
+</div>
+
+<!-- enrich endpoints -->
+<div class="card" style="margin-bottom:14px">
+  <div class="row" style="justify-content:space-between">
+    <div>
+      <strong>🔌 {t(lang, 'enrichServices')}</strong>
+      <p class="hint" style="margin:4px 0 0">{t(lang, 'enrichDesc')}</p>
+    </div>
+    <button onclick={startService}>＋ {t(lang, 'newService')}</button>
+  </div>
+  {#if (enrich ?? []).length === 0}
+    <p class="muted" style="margin:12px 0 0">—</p>
+  {:else}
+    <div class="grid2" style="margin-top:12px">
+      {#each enrich as s (s.name)}
+        <div class="item-card">
+          <div class="head">
+            <div class="ico">🔌</div>
+            <div class="ttl">
+              <div class="nm">{s.name}</div>
+              <div class="ty mono">{s.url}</div>
+            </div>
+          </div>
+          <div class="foot">
+            <span class="muted" style="font-size:11px">⏱ {s.timeout_seconds || 10}s{#if s.stage} · {s.stage}{/if}</span>
+            <div class="right">
+              <button class="sm" onclick={() => editS(s)}>✎ {t(lang, 'edit')}</button>
+              <button class="sm danger" onclick={() => (confirmDel = { kind: 'service', name: s.name })}>{t(lang, 'delete')}</button>
+            </div>
+          </div>
+        </div>
+      {/each}
+    </div>
+  {/if}
+</div>
+
+{#if confirmDel}
+  <ConfirmDialog
+    {lang}
+    title={t(lang, confirmDel.kind === 'provider' ? 'deleteProviderTitle' : 'deleteServiceTitle')}
+    desc={t(lang, confirmDel.kind === 'provider' ? 'deleteProviderDesc' : 'deleteServiceDesc')}
+    onconfirm={doDelete}
+    oncancel={() => (confirmDel = null)}
+  />
+{/if}
+
+{#if editProvider}
+  <Modal title={t(lang, 'newProvider')} onclose={() => (editProvider = null)}>
+    <div class="field-grid">
+      <div>
+        <label class="lbl">{t(lang, 'providerName')}<span class="req">*</span></label>
+        <input bind:value={editProvider.name} placeholder="deepseek" />
+      </div>
+      <div>
+        <label class="lbl">{t(lang, 'model')}</label>
+        <input bind:value={editProvider.model} placeholder="deepseek-chat" />
+      </div>
+    </div>
+    <label class="lbl">{t(lang, 'baseUrl')}<span class="req">*</span></label>
+    <input bind:value={editProvider.base_url} placeholder="https://api.deepseek.com/v1" />
+    <label class="lbl">{t(lang, 'apiKey')}</label>
+    <input type="password" bind:value={editProvider.api_key} placeholder="sk-…" autocomplete="off" />
+    {#if editProvider.api_key === '***'}<p class="hint">{t(lang, 'maskHint')}</p>{/if}
+    <div class="field-grid">
+      <div>
+        <label class="lbl">{t(lang, 'promptLang')}</label>
+        <select bind:value={editProvider.lang}>
+          <option value="zh-CN">zh-CN</option>
+          <option value="en-US">en-US</option>
+        </select>
+      </div>
+      <div>
+        <label class="lbl">{t(lang, 'timeoutSec')}</label>
+        <input type="number" min="0" max="30" bind:value={editProvider.timeout_seconds} />
+      </div>
+    </div>
+    {#snippet footer()}
+      <button onclick={() => (editProvider = null)}>{t(lang, 'cancel')}</button>
+      <button class="primary" onclick={() => {
+        if (!editProvider.name.trim() || !editProvider.base_url.trim()) { toast.bad(t(lang, 'requiredMissing')); return; }
+        const exists = ai.providers.some((p) => p.name === editProvider.name);
+        ai.providers = exists
+          ? ai.providers.map((p) => (p.name === editProvider.name ? editProvider : p))
+          : [...ai.providers, editProvider];
+        editProvider = null;
+      }}>{t(lang, 'confirm')}</button>
+    {/snippet}
+  </Modal>
+{/if}
+
+{#if editService}
+  <Modal title={t(lang, 'newService')} onclose={() => (editService = null)}>
+    <div class="field-grid">
+      <div>
+        <label class="lbl">{t(lang, 'serviceName')}<span class="req">*</span></label>
+        <input bind:value={editService.name} placeholder="cmdb-tagger" />
+      </div>
+      <div>
+        <label class="lbl">{t(lang, 'stage')}</label>
+        <select bind:value={editService.stage}>
+          <option value="">pre_dispatch
+</option>
+          <option value="pre_route">pre_route</option>
+          <option value="post_route">post_route</option>
+        </select>
+      </div>
+    </div>
+    <label class="lbl">{t(lang, 'serviceUrl')}<span class="req">*</span></label>
+    <input bind:value={editService.url} placeholder="http://steward:8080/api/enrich" />
+    <label class="lbl">{t(lang, 'headers')}</label>
+    <textarea class="code" rows="3" bind:value={editService.headersText} placeholder="Authorization: Bearer xxx"></textarea>
+    <p class="hint">{t(lang, 'headersHint')}</p>
+    <label class="lbl">{t(lang, 'timeoutSec')}</label>
+    <input type="number" min="0" max="30" bind:value={editService.timeout_seconds} />
+    {#snippet footer()}
+      <button onclick={() => (editService = null)}>{t(lang, 'cancel')}</button>
+      <button class="primary" onclick={() => {
+        if (!editService.name.trim() || !editService.url.trim()) { toast.bad(t(lang, 'requiredMissing')); return; }
+        const item = { name: editService.name, url: editService.url, headers: headersFromText(editService.headersText), timeout_seconds: editService.timeout_seconds, stage: editService.stage };
+        const exists = enrich.some((s) => s.name === item.name);
+        enrich = exists ? enrich.map((s) => (s.name === item.name ? item : s)) : [...enrich, item];
+        editService = null;
+      }}>{t(lang, 'confirm')}</button>
+    {/snippet}
+  </Modal>
+{/if}

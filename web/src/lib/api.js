@@ -1,0 +1,119 @@
+// API client: token storage (localStorage), fetch wrappers, login flow.
+const TOKEN_KEY = 'mibeebell_token';
+
+export function getToken() {
+  return globalThis.localStorage?.getItem(TOKEN_KEY) ?? '';
+}
+
+export function setToken(token) {
+  globalThis.localStorage?.setItem(TOKEN_KEY, token);
+}
+
+export function clearToken() {
+  globalThis.localStorage?.removeItem(TOKEN_KEY);
+}
+
+export async function request(method, path, body, token) {
+  const headers = { 'Content-Type': 'application/json' };
+  const tok = token ?? getToken();
+  if (tok) headers.Authorization = `Bearer ${tok}`;
+  // Relative base: under the fnOS gateway the document lives at
+  // /app/mibee-bell/, so 'api/v1/...' resolves inside the app prefix;
+  // at the server root it resolves to /api/v1 as before. Never absolute.
+  const resp = await fetch(`api/v1${path}`, {
+    method,
+    headers,
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  if (resp.status === 401) {
+    clearToken();
+    let msg = 'unauthorized';
+    try {
+      const data = await resp.json();
+      msg = data?.error?.message ?? msg;
+    } catch { /* keep default */ }
+    const err = new Error(msg);
+    err.status = 401;
+    throw err;
+  }
+  if (!resp.ok) {
+    let msg = `${resp.status}`;
+    try {
+      const data = await resp.json();
+      msg = data?.error?.message ?? msg;
+    } catch { /* keep status */ }
+    const err = new Error(msg);
+    err.status = resp.status;
+    throw err;
+  }
+  return resp.json();
+}
+
+// Gateway probe (fnOS desktop embed): when no token is stored, ask the
+// backend how this caller is authenticated. 200 + via=gateway means the
+// request arrived through the NAS unified gateway with a verified desktop
+// session — no login screen needed. 401 falls through to the Login page.
+export async function probeSession() {
+  return request('GET', '/auth/session', undefined, '');
+}
+
+export async function login(password) {
+  const data = await request('POST', '/auth/login', { password }, '');
+  setToken(data.token);
+  return data;
+}
+
+export const api = {
+  mesh: () => request('GET', '/mesh'),
+  events: (q = '') => request('GET', `/events${q}`),
+  notifications: (q = '') => request('GET', `/notifications${q}`),
+  deliveries: (id) => request('GET', `/deliveries?notification_id=${encodeURIComponent(id)}`),
+  listRules: () => request('GET', '/rules'),
+  createRule: (r) => request('POST', '/rules', r),
+  updateRule: (id, r) => request('PUT', `/rules/${id}`, r),
+  deleteRule: (id) => request('DELETE', `/rules/${id}`),
+  listChannels: () => request('GET', '/channels'),
+  createChannel: (c) => request('POST', '/channels', c),
+  updateChannel: (id, c) => request('PUT', `/channels/${id}`, c),
+  deleteChannel: (id) => request('DELETE', `/channels/${id}`),
+  testChannel: (name) => request('POST', `/channels/${encodeURIComponent(name)}/test`, {}),
+  listSilences: () => request('GET', '/silences'),
+  quickSilence: (dedupKey, duration = '1h') =>
+    request('POST', '/silences', { dedup_key: dedupKey, duration }),
+  createSilence: (body) => request('POST', '/silences', body),
+  deleteSilence: (id) => request('DELETE', `/silences/${id}`),
+  markRead: (id) => request('POST', `/notifications/${encodeURIComponent(id)}/read`, {}),
+  getAISettings: () => request('GET', '/settings/ai'),
+  putAISettings: (body) => request('PUT', '/settings/ai', body),
+  feedback: (eventId, useful) =>
+    request('POST', `/events/${encodeURIComponent(eventId)}/feedback`, { useful }),
+};
+
+export function severityClass(sev) {
+  return {
+    info: 'sev-info',
+    warning: 'sev-warning',
+    error: 'sev-error',
+    critical: 'sev-critical',
+  }[sev] || 'sev-info';
+}
+
+// sevColor pairs a severity with the CSS color token used for the
+// notification left bar and icon tint.
+export function sevColor(sev) {
+  return {
+    info: 'var(--info)',
+    warning: 'var(--warn)',
+    error: '#ff9c6e',
+    critical: 'var(--bad)',
+  }[sev] || 'var(--muted)';
+}
+
+export function sevIcon(sev) {
+  return {
+    info: 'ℹ',
+    warning: '⚠',
+    error: '⚑',
+    critical: '☠',
+  }[sev] || '🔔';
+}

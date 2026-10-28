@@ -1,0 +1,285 @@
+<script>
+  import { api } from '../lib/api.js';
+  import { t } from '../lib/i18n.js';
+  import { toast } from '../lib/toast.js';
+  import { channelSchemas, schemaFor, fieldLabel } from '../lib/channelSchema.js';
+  import Modal from '../components/Modal.svelte';
+  import ConfirmDialog from '../components/ConfirmDialog.svelte';
+  import EmptyState from '../components/EmptyState.svelte';
+
+  let { lang = 'zh-CN' } = $props();
+
+  let channels = $state([]);
+  let picking = $state(false);   // type-picker modal for "new"
+  let editing = $state(null);    // {ID?, Name, Type, Enabled, fields, jsonMode, configText}
+  let confirmDel = $state(null);
+  let saving = $state(false);
+  let testing = $state('');      // channel name being tested
+  let testResult = $state({});   // name -> 'ok' | 'fail:msg'
+
+  const TYPES = Object.keys(channelSchemas);
+
+  async function load() {
+    try {
+      const c = await api.listChannels();
+      channels = c.channels ?? [];
+    } catch (e) { toast.bad(e.message); }
+  }
+
+  function healthOf(c) {
+    return c.HealthStatus === 'ok' ? 'ok' : c.HealthStatus ? 'bad' : 'unknown';
+  }
+
+  function startNew(type) {
+    picking = false;
+    editing = {
+      Name: '', Type: type, Enabled: true,
+      fields: Object.fromEntries((schemaFor(type)?.fields ?? []).map((f) => [f.key, ''])),
+      jsonMode: false, configText: '{}',
+    };
+  }
+
+  function edit(c) {
+    let cfg = {};
+    try { cfg = JSON.parse(c.ConfigJSON || '{}'); } catch { cfg = {}; }
+    const fields = {};
+    for (const f of schemaFor(c.Type)?.fields ?? []) {
+      fields[f.key] = cfg[f.key] ?? '';
+    }
+    editing = {
+      ...JSON.parse(JSON.stringify(c)),
+      fields, jsonMode: false,
+      configText: c.ConfigJSON || '{}',
+      extraKeys: Object.keys(cfg).filter((k) => !fields.hasOwnProperty(k)),
+    };
+  }
+
+  function syncJsonFromFields() {
+    const cfg = { ...editing.fields };
+    for (const [k, v] of Object.entries(cfg)) {
+      if (v === '') delete cfg[k];
+    }
+    // keep unrecognized keys from the original config (round-trip safe)
+    for (const k of editing.extraKeys ?? []) {
+      try { const orig = JSON.parse(editing.configText); if (k in orig) cfg[k] = orig[k]; } catch { /* fresh */ }
+    }
+    editing.configText = JSON.stringify(cfg, null, 2);
+  }
+
+  function syncFieldsFromJson() {
+    try {
+      const cfg = JSON.parse(editing.configText);
+      for (const f of schemaFor(editing.Type)?.fields ?? []) {
+        if (editing.fields[f.key] === '' || editing.fields[f.key] === '***') {
+          editing.fields[f.key] = cfg[f.key] ?? '';
+        }
+      }
+    } catch { /* leave fields as-is; validation happens on save */ }
+  }
+
+  function missingRequired() {
+    const sch = schemaFor(editing.Type);
+    if (!sch) return [];
+    return sch.fields.filter((f) => f.required && !(editing.jsonMode ? safeJson()[f.key] : editing.fields[f.key])).map((f) => fieldLabel(f, lang));
+  }
+
+  function safeJson() {
+    try { return JSON.parse(editing.configText); } catch { return null; }
+  }
+
+  async function save() {
+    if (!editing.Name.trim()) { toast.bad(t(lang, 'requiredMissing')); return; }
+    const miss = missingRequired();
+    if (miss.length) { toast.bad(`${t(lang, 'requiredMissing')}: ${miss.join(', ')}`); return; }
+    if (editing.jsonMode && !safeJson()) { toast.bad('JSON ✕'); return; }
+    saving = true;
+    try {
+      const cfg = editing.jsonMode ? safeJson() : (() => {
+        syncJsonFromFields();
+        return JSON.parse(editing.configText);
+      })();
+      const body = {
+        Name: editing.Name, Type: editing.Type, Enabled: editing.Enabled,
+        ConfigJSON: JSON.stringify(cfg),
+      };
+      if (editing.ID) await api.updateChannel(editing.ID, { ...editing, ...body });
+      else await api.createChannel(body);
+      editing = null;
+      toast.ok(t(lang, 'channelSaved'));
+      await load();
+    } catch (e) { toast.bad(e.message); }
+    finally { saving = false; }
+  }
+
+  async function toggleEnabled(c) {
+    try {
+      await api.updateChannel(c.ID, { ...c, Enabled: !c.Enabled });
+      c.Enabled = !c.Enabled;
+      channels = channels;
+    } catch (e) { toast.bad(e.message); }
+  }
+
+  async function test(c) {
+    testing = c.Name;
+    try {
+      await api.testChannel(c.Name);
+      testResult = { ...testResult, [c.Name]: 'ok' };
+      toast.ok(`${c.Name}: ${t(lang, 'testOk')}`);
+    } catch (e) {
+      testResult = { ...testResult, [c.Name]: `fail:${e.message}` };
+      toast.bad(`${c.Name}: ${e.message}`);
+    } finally { testing = ''; }
+  }
+
+  async function doDelete() {
+    try {
+      await api.deleteChannel(confirmDel);
+      confirmDel = null;
+      toast.ok(t(lang, 'deleted'));
+      await load();
+    } catch (e) { toast.bad(e.message); }
+  }
+
+  function typeMeta(ty) {
+    return channelSchemas[ty] || { icon: '❓', label: { zh: ty, en: ty }, desc: { zh: '', en: '' } };
+  }
+
+  load();
+</script>
+
+<div class="page-head">
+  <div>
+    <h1>📡 {t(lang, 'navChannels')}</h1>
+    <div class="sub">{channels.length} channel(s)</div>
+  </div>
+  <button class="primary" onclick={() => (picking = true)}>＋ {t(lang, 'newChannel')}</button>
+</div>
+
+{#if channels.length === 0}
+  <EmptyState art="📡" title={t(lang, 'emptyChannelTitle')} desc={t(lang, 'emptyChannelDesc')}>
+    {#snippet action()}
+      <button class="primary" onclick={() => (picking = true)}>{t(lang, 'newChannel')}</button>
+    {/snippet}
+  </EmptyState>
+{:else}
+  <div class="grid2">
+    {#each channels as c (c.ID)}
+      {@const meta = typeMeta(c.Type)}
+      <div class="item-card" class:off={!c.Enabled}>
+        <div class="head">
+          <div class="ico">{meta.icon}</div>
+          <div class="ttl">
+            <div class="nm">{c.Name}</div>
+            <div class="ty">{lang === 'en-US' ? meta.label.en : meta.label.zh}</div>
+          </div>
+          <span class="health {healthOf(c)}">
+            <span class="dot"></span>
+            {t(lang, healthOf(c) === 'ok' ? 'healthOk' : healthOf(c) === 'bad' ? 'healthBad' : 'healthUnknown')}
+          </span>
+        </div>
+        <div class="body">
+          <span class="chip">{c.Type}</span>
+          {#if testResult[c.Name]}
+            <span class="chip {testResult[c.Name] === 'ok' ? 'accent' : ''}">
+              {testResult[c.Name] === 'ok' ? '✓' : '✕'} {testResult[c.Name] === 'ok' ? t(lang, 'testOk') : testResult[c.Name].slice(5)}
+            </span>
+          {/if}
+        </div>
+        <div class="foot">
+          <label class="toggle" title={t(lang, c.Enabled ? 'enabled' : 'disabled')}>
+            <input type="checkbox" checked={c.Enabled} onchange={() => toggleEnabled(c)} />
+            <span class="knob"></span>
+          </label>
+          <span class="muted" style="font-size:11px">ID {c.ID}</span>
+          <div class="right">
+            <button class="sm" onclick={() => test(c)} disabled={testing === c.Name}>
+              {#if testing === c.Name}<span class="spin"></span>{/if}
+              {t(lang, 'test')}
+            </button>
+            <button class="sm" onclick={() => edit(c)}>✎ {t(lang, 'edit')}</button>
+            <button class="sm danger" onclick={() => (confirmDel = c.ID)}>{t(lang, 'delete')}</button>
+          </div>
+        </div>
+      </div>
+    {/each}
+  </div>
+{/if}
+
+{#if picking}
+  <Modal title={t(lang, 'pickType')} onclose={() => (picking = false)}>
+    <div class="grid2" style="margin-top:8px">
+      {#each TYPES as ty}
+        {@const meta = channelSchemas[ty]}
+        <button class="item-card" style="text-align:left;cursor:pointer" onclick={() => startNew(ty)}>
+          <div class="head">
+            <div class="ico">{meta.icon}</div>
+            <div class="ttl">
+              <div class="nm">{lang === 'en-US' ? meta.label.en : meta.label.zh}</div>
+              <div class="ty mono">{ty}</div>
+            </div>
+          </div>
+          <div class="muted" style="font-size:12px">{lang === 'en-US' ? meta.desc.en : meta.desc.zh}</div>
+        </button>
+      {/each}
+    </div>
+  </Modal>
+{/if}
+
+{#if confirmDel}
+  <ConfirmDialog
+    {lang}
+    title={t(lang, 'deleteChannelTitle')}
+    desc={t(lang, 'deleteChannelDesc')}
+    onconfirm={doDelete}
+    oncancel={() => (confirmDel = null)}
+  />
+{/if}
+
+{#if editing}
+  <Modal title={editing.ID ? `#${editing.ID} · ${editing.Name}` : `${t(lang, 'newChannel')} · ${typeMeta(editing.Type).label[lang === 'en-US' ? 'en' : 'zh']}`} onclose={() => (editing = null)}>
+    <label class="lbl">{t(lang, 'channelName')}<span class="req">*</span></label>
+    <input bind:value={editing.Name} placeholder="wecom-ops" />
+
+    {#if !editing.jsonMode}
+      {#each schemaFor(editing.Type)?.fields ?? [] as f}
+        <label class="lbl">{fieldLabel(f, lang)}{#if f.required}<span class="req">*</span>{/if}</label>
+        <input
+          type={f.type === 'secret' ? 'password' : 'text'}
+          bind:value={editing.fields[f.key]}
+          placeholder={f.placeholder ?? ''}
+          autocomplete="off"
+        />
+        {#if f.type === 'secret' && editing.fields[f.key] === '***'}
+          <p class="hint">{t(lang, 'maskHint')}</p>
+        {/if}
+      {/each}
+      {#if (editing.extraKeys ?? []).length}
+        <p class="hint mono">+{editing.extraKeys.join(', ')}</p>
+      {/if}
+    {:else}
+      <label class="lbl">config (JSON)</label>
+      <textarea class="code" rows="8" bind:value={editing.configText}></textarea>
+    {/if}
+
+    <div class="row" style="margin-top:14px">
+      <label class="toggle">
+        <input type="checkbox" checked={editing.Enabled} onchange={(e) => (editing.Enabled = e.currentTarget.checked)} />
+        <span class="knob"></span>
+      </label>
+      <span>{t(lang, editing.Enabled ? 'enabled' : 'disabled')}</span>
+      <button class="sm ghost" style="margin-left:auto"
+        onclick={() => {
+          if (editing.jsonMode) syncFieldsFromJson();
+          else syncJsonFromFields();
+          editing.jsonMode = !editing.jsonMode;
+        }}>
+        {editing.jsonMode ? `← ${t(lang, 'formMode')}` : `${t(lang, 'jsonMode')} →`}
+      </button>
+    </div>
+
+    {#snippet footer()}
+      <button onclick={() => (editing = null)}>{t(lang, 'cancel')}</button>
+      <button class="primary" onclick={save} disabled={saving}>{saving ? t(lang, 'loading') : t(lang, 'save')}</button>
+    {/snippet}
+  </Modal>
+{/if}

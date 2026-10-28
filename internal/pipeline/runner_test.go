@@ -1,0 +1,250 @@
+package pipeline
+
+import (
+	"context"
+	"testing"
+	"time"
+
+	"github.com/Mi-Bee-Studio/MiBeeBell/internal/rule"
+	"github.com/Mi-Bee-Studio/MiBeeBell/internal/store"
+	"github.com/Mi-Bee-Studio/MiBeeBell/pkg/bellapi"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+type testRig struct {
+	db     *store.DB
+	runner *Runner
+	esc    *Service
+	clock  func() time.Time
+	now    time.Time
+}
+
+func newRig(t *testing.T, rl *rule.Rule) *testRig {
+	t.Helper()
+	db := newTestStore(t)
+	ctx := context.Background()
+	if rl != nil {
+		require.NoError(t, db.InsertRule(ctx, rl))
+	}
+	rig := &testRig{db: db, now: time.Now()}
+	rig.clock = func() time.Time { return rig.now }
+	rig.esc = NewService(db, nil, rig.clock)
+	rig.runner = NewRunner(Config{
+		Store: db, Clock: rig.clock, Esc: rig.esc,
+		RulesTTL: time.Hour, // stable rules within a test
+	})
+	return rig
+}
+
+func offlineRule() *rule.Rule {
+	return &rule.Rule{
+		Name: "nvr-camera-offline", Match: rule.Match{Source: "mibee-nvr", Type: "health.lost"},
+		Channels: []string{"wecom-ops"}, CooldownSeconds: 300, DedupSeconds: 60,
+		EscalateAfterSeconds: 900, EscalateTo: []string{"dingtalk-oncall"},
+		NotifyResolved: true, Enabled: true, Priority: 100,
+	}
+}
+
+func offlineEvent(at time.Time) *bellapi.Event {
+	return &bellapi.Event{
+		ID: bellapi.NewEventID(), Source: "mibee-nvr", SourceRef: "cam-1",
+		Type: "health.lost", Severity: bellapi.SeverityError,
+		Title: "客厅摄像头离线", Body: "NVR-01 失联",
+		DedupKey: bellapi.AutoDedupKey("mibee-nvr", "health.lost", "cam-1"),
+		FiredAt:  at, CreatedAt: at,
+	}
+}
+
+// handle inserts the event (production sink order) then runs the pipeline.
+func (r *testRig) handle(t *testing.T, ev *bellapi.Event) {
+	t.Helper()
+	ctx := context.Background()
+	// notifications carry an FK to events(id): insert first, as the sink does
+	require.NoError(t, r.db.InsertEvent(ctx, ev))
+	r.runner.Handle(ctx, ev)
+}
+
+// M3 acceptance: 30 events in 30 seconds collapse into ONE notification.
+func TestThirtyEventsCollapseIntoOneNotification(t *testing.T) {
+	rig := newRig(t, offlineRule())
+	ctx := context.Background()
+
+	for i := 0; i < 30; i++ {
+		rig.now = rig.now.Add(time.Second)
+		rig.handle(t, offlineEvent(rig.now))
+	}
+
+	notifs, err := rig.db.ListNotifications(ctx, store.NotificationFilter{})
+	require.NoError(t, err)
+	require.Len(t, notifs, 1, "30 events in 30s → exactly 1 notification")
+	assert.Equal(t, bellapi.SeverityError, notifs[0].Severity)
+	assert.NotZero(t, notifs[0].RuleID)
+
+	// merged count written back onto the newest events row
+	events, err := rig.db.ListEvents(ctx, store.EventFilter{DedupKey: bellapi.AutoDedupKey("mibee-nvr", "health.lost", "cam-1")})
+	require.NoError(t, err)
+	require.NotEmpty(t, events)
+	assert.Equal(t, 30, events[0].DedupCount, "all 30 merged occurrences recorded on the newest row")
+}
+
+func TestNoRuleNoNotification(t *testing.T) {
+	rig := newRig(t, nil)
+	rig.handle(t, offlineEvent(rig.now))
+	notifs, err := rig.db.ListNotifications(context.Background(), store.NotificationFilter{})
+	require.NoError(t, err)
+	assert.Empty(t, notifs)
+}
+
+func TestCooldownThrottlesAcrossKeys(t *testing.T) {
+	rig := newRig(t, offlineRule())
+	ctx := context.Background()
+
+	rig.handle(t, offlineEvent(rig.now)) // notifies
+
+	// same rule, different dedup key (different event type), same ref → cooldown drops
+	rig.now = rig.now.Add(10 * time.Second)
+	other := offlineEvent(rig.now)
+	other.Type = "health.freeze"
+	other.DedupKey = bellapi.AutoDedupKey("mibee-nvr", "health.freeze", "cam-1")
+	rig.handle(t, other)
+
+	notifs, err := rig.db.ListNotifications(ctx, store.NotificationFilter{})
+	require.NoError(t, err)
+	assert.Len(t, notifs, 1, "cooldown suppresses the flap despite a new dedup key")
+
+	// after the cooldown window it passes again
+	rig.now = rig.now.Add(6 * time.Minute)
+	rig.handle(t, offlineEvent(rig.now))
+	notifs, err = rig.db.ListNotifications(ctx, store.NotificationFilter{})
+	require.NoError(t, err)
+	assert.Len(t, notifs, 2)
+}
+
+func TestResolvedCancelsEscalationAndNotifies(t *testing.T) {
+	rl := offlineRule()
+	rl.EscalateAfterSeconds = 60 // short for the test
+	rig := newRig(t, rl)
+	ctx := context.Background()
+
+	rig.handle(t, offlineEvent(rig.now))
+
+	escs, err := rig.db.DueEscalations(ctx, rig.now.Add(time.Hour), 10)
+	require.NoError(t, err)
+	require.Len(t, escs, 1, "escalation scheduled for error event")
+
+	// resolved before due → cancelled + resolve notification
+	rig.now = rig.now.Add(30 * time.Second)
+	resolved := offlineEvent(rig.now)
+	rt := rig.now
+	resolved.ResolvedAt = &rt
+	rig.handle(t, resolved)
+
+	escs, err = rig.db.DueEscalations(ctx, rig.now.Add(time.Hour), 10)
+	require.NoError(t, err)
+	assert.Empty(t, escs, "resolve cancelled the pending timer")
+
+	notifs, err := rig.db.ListNotifications(ctx, store.NotificationFilter{})
+	require.NoError(t, err)
+	assert.Len(t, notifs, 2, "alert + resolve notification")
+}
+
+func TestEscalationFiresWhenUnresolved(t *testing.T) {
+	rl := offlineRule()
+	rl.EscalateAfterSeconds = 1
+	rig := newRig(t, rl)
+	ctx := context.Background()
+
+	rig.handle(t, offlineEvent(rig.now))
+
+	rig.now = rig.now.Add(2 * time.Second)
+	require.NoError(t, rig.esc.Sweep(ctx))
+
+	notifs, err := rig.db.ListNotifications(ctx, store.NotificationFilter{})
+	require.NoError(t, err)
+	require.Len(t, notifs, 1)
+	assert.Equal(t, bellapi.SeverityCritical, notifs[0].Severity, "escalated to critical")
+	assert.True(t, notifs[0].Escalated)
+
+	// second sweep is a no-op
+	rig.now = rig.now.Add(time.Minute)
+	require.NoError(t, rig.esc.Sweep(ctx))
+	notifs, err = rig.db.ListNotifications(ctx, store.NotificationFilter{})
+	require.NoError(t, err)
+	assert.Len(t, notifs, 1)
+}
+
+func TestNotifyResolvedDisabled(t *testing.T) {
+	rl := offlineRule()
+	rl.NotifyResolved = false
+	rig := newRig(t, rl)
+	ctx := context.Background()
+
+	rig.handle(t, offlineEvent(rig.now))
+	rt := rig.now
+	resolved := offlineEvent(rig.now)
+	resolved.ResolvedAt = &rt
+	rig.handle(t, resolved)
+
+	notifs, err := rig.db.ListNotifications(ctx, store.NotificationFilter{})
+	require.NoError(t, err)
+	assert.Len(t, notifs, 1, "resolve notification suppressed by rule")
+}
+
+func TestSilenceBlocksAlert(t *testing.T) {
+	rig := newRig(t, offlineRule())
+	ctx := context.Background()
+
+	require.NoError(t, rig.db.InsertSilence(ctx, &store.Silence{
+		Match:    rule.Match{Source: "mibee-nvr"},
+		StartsAt: rig.now.Add(-time.Minute),
+		EndsAt:   rig.now.Add(time.Hour),
+	}))
+
+	rig.now = rig.now.Add(2 * time.Second)
+	rig.handle(t, offlineEvent(rig.now))
+
+	notifs, err := rig.db.ListNotifications(ctx, store.NotificationFilter{})
+	require.NoError(t, err)
+	assert.Empty(t, notifs, "silenced window eats the alert")
+}
+
+func TestPanickingProcessorSkippedChainContinues(t *testing.T) {
+	rig := newRig(t, offlineRule())
+	ctx := context.Background()
+
+	// a broken gate must fail open: skipped, event still notifies
+	rig.runner.procs["panic"] = panicProcessor{}
+	rig.runner.postRoute = []string{"panic", "silence", "dedup", "cooldown"}
+
+	rig.handle(t, offlineEvent(rig.now))
+
+	notifs, err := rig.db.ListNotifications(ctx, store.NotificationFilter{})
+	require.NoError(t, err)
+	require.Len(t, notifs, 1, "broken gate skipped, alert still delivered")
+	assert.NotContains(t, notifs[0].Title, "降级")
+}
+
+func TestDegradedNotifyFallback(t *testing.T) {
+	rig := newRig(t, offlineRule())
+	ctx := context.Background()
+
+	// core-level panic fallback (Handle's recover) — invoked directly here
+	ev := offlineEvent(rig.now)
+	require.NoError(t, rig.db.InsertEvent(ctx, ev))
+	rig.runner.degradedNotify(ctx, ev)
+
+	notifs, err := rig.db.ListNotifications(ctx, store.NotificationFilter{})
+	require.NoError(t, err)
+	require.Len(t, notifs, 1)
+	assert.Contains(t, notifs[0].Title, "[管道降级]")
+	assert.Zero(t, notifs[0].RuleID)
+}
+
+type panicProcessor struct{}
+
+func (panicProcessor) Name() string         { return "panic" }
+func (panicProcessor) Stage() bellapi.Stage { return bellapi.StagePreRoute }
+func (panicProcessor) Process(_ context.Context, _ *bellapi.Event, _ bellapi.PipelineState) (bellapi.Decision, error) {
+	panic("boom")
+}

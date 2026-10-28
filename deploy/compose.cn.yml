@@ -1,0 +1,14 @@
+# 国内拓扑：全部国内渠道直连；Telegram 等海外渠道经渠道级代理（config.yaml 每渠道 proxy 字段）。
+services:
+  mibee-bell:
+    build: ..
+    # image: ghcr.io/mi-bee-studio/mibee-bell:latest
+    container_name: mibee-bell
+    restart: unless-stopped
+    ports:
+      - "9080:9080"
+    volumes:
+      - ./data:/data
+      # MQTT broker 若也在本机：host.docker.internal
+    environment:
+      TZ: Asia/Shanghai

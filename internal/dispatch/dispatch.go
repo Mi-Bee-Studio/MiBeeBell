@@ -1,0 +1,340 @@
+// Package dispatch owns delivery: per-channel queues with token-bucket
+// pacing, exponential-backoff retries, delivery audit rows, and channel
+// health tracking (degraded after 5 consecutive failures). Adapters stay
+// dumb (docs/channels.md §3).
+package dispatch
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"log/slog"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/Mi-Bee-Studio/MiBeeBell/internal/channel"
+	"github.com/Mi-Bee-Studio/MiBeeBell/internal/render"
+	"github.com/Mi-Bee-Studio/MiBeeBell/internal/store"
+	"github.com/Mi-Bee-Studio/MiBeeBell/pkg/bellapi"
+)
+
+const (
+	maxAttempts    = 5
+	healthFailMax  = 5
+	defaultQueueSz = 256
+)
+
+// Dispatcher fans notifications out to configured channels.
+type Dispatcher struct {
+	store    *store.DB
+	logger   *slog.Logger
+	renderer *render.Renderer
+
+	// OnEvent broadcasts to the SSE hub (may be nil in tests).
+	OnEvent func(kind string, payload any)
+
+	// ClaimGate + OnClaim wire the mesh (ADR-029): before delivering, the
+	// gate reports whether this node may send for the dedup key; a grant
+	// then publishes the claim lease to the peers. Both may be nil
+	// (single-node mode).
+	ClaimGate func(dedupKey string) bool
+	OnClaim   func(dedupKey string)
+
+	mu        sync.Mutex
+	channels  map[string]bellapi.Channel // name → live instance
+	health    map[string]int             // consecutive failures
+	nextAllow map[string]time.Time       // token-bucket pacing floor
+	queues    map[string]chan job
+	retryBase time.Duration
+	clock     func() time.Time
+	queueSize int
+	wg        sync.WaitGroup
+}
+
+type job struct {
+	notification store.Notification
+	channelName  string
+	source       string
+	sourceRef    string
+	snapshotURL  string
+	dedupCount   int
+	dedupKey     string
+}
+
+// Config assembles the dispatcher.
+type Config struct {
+	Store     *store.DB
+	Logger    *slog.Logger
+	Renderer  *render.Renderer
+	OnEvent   func(kind string, payload any)
+	ClaimGate func(dedupKey string) bool // mesh: may this node deliver?
+	OnClaim   func(dedupKey string)      // mesh: publish the claim lease
+	RetryBase time.Duration              // default 1s (tests use milliseconds)
+	Clock     func() time.Time
+	QueueSize int
+}
+
+// New builds the dispatcher; call Reload before it delivers anything.
+func New(cfg Config) *Dispatcher {
+	logger := cfg.Logger
+	if logger == nil {
+		logger = slog.Default()
+	}
+	if cfg.Renderer == nil {
+		cfg.Renderer = &render.Renderer{}
+	}
+	retry := cfg.RetryBase
+	if retry <= 0 {
+		retry = time.Second
+	}
+	clock := cfg.Clock
+	if clock == nil {
+		clock = time.Now
+	}
+	qs := cfg.QueueSize
+	if qs <= 0 {
+		qs = defaultQueueSz
+	}
+	return &Dispatcher{
+		store: cfg.Store, logger: logger, renderer: cfg.Renderer, OnEvent: cfg.OnEvent,
+		ClaimGate: cfg.ClaimGate, OnClaim: cfg.OnClaim,
+		channels: map[string]bellapi.Channel{}, health: map[string]int{},
+		nextAllow: map[string]time.Time{}, queues: map[string]chan job{},
+		retryBase: retry, clock: clock, queueSize: qs,
+	}
+}
+
+// Reload (re)builds channel instances from enabled DB rows; starts one
+// worker goroutine per channel. Existing workers drain on stop.
+func (d *Dispatcher) Reload(ctx context.Context) error {
+	rows, err := d.store.ListEnabledChannels(ctx)
+	if err != nil {
+		return err
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	next := map[string]bellapi.Channel{}
+	for _, row := range rows {
+		var cfgMap map[string]string
+		if row.ConfigJSON != "" {
+			if err := json.Unmarshal([]byte(row.ConfigJSON), &cfgMap); err != nil {
+				d.logger.Warn("channel config not JSON, skipping", "name", row.Name, "err", err)
+				continue
+			}
+		}
+		ch, err := channel.Build(row.Type, cfgMap)
+		if err != nil {
+			d.logger.Warn("channel build failed, skipping", "name", row.Name, "type", row.Type, "err", err)
+			continue
+		}
+		next[row.Name] = ch
+		if _, running := d.queues[row.Name]; !running {
+			q := make(chan job, d.queueSize)
+			d.queues[row.Name] = q
+			d.wg.Add(1)
+			go d.worker(row.Name, q)
+		}
+	}
+	// stop workers whose channels disappeared
+	for name, q := range d.queues {
+		if _, ok := next[name]; !ok {
+			close(q)
+			delete(d.queues, name)
+		}
+	}
+	d.channels = next
+	d.logger.Info("channels loaded", "count", len(next))
+	return nil
+}
+
+// Notify enqueues a notification to the named channels (async, never
+// blocks the pipeline; full queues record skipped audit rows).
+func (d *Dispatcher) Notify(n *store.Notification, channelNames []string, ev *bellapi.Event) {
+	for _, name := range channelNames {
+		j := job{notification: *n, channelName: name}
+		if ev != nil {
+			j.source, j.sourceRef, j.snapshotURL, j.dedupCount, j.dedupKey = ev.Source, ev.SourceRef, ev.SnapshotURL, ev.DedupCount, ev.DedupKey
+		}
+		d.mu.Lock()
+		_, known := d.channels[name]
+		q := d.queues[name]
+		d.mu.Unlock()
+		if !known || q == nil {
+			d.audit(&j, 0, 0, "skipped:unknown_channel", fmt.Errorf("channel %q not loaded", name))
+			continue
+		}
+		select {
+		case q <- j:
+		default:
+			d.audit(&j, 0, 0, "skipped:queue_full", fmt.Errorf("channel %q queue full", name))
+		}
+	}
+}
+
+// SetClaimGate wires the mesh claim protocol after construction (main
+// starts the mesh before the dispatcher exists; nil gate = single node).
+func (d *Dispatcher) SetClaimGate(gate func(dedupKey string) bool, claim func(dedupKey string)) {
+	d.ClaimGate = gate
+	d.OnClaim = claim
+}
+
+// Close stops all channel workers and waits for them to drain.
+func (d *Dispatcher) Close() {
+	d.mu.Lock()
+	for name, q := range d.queues {
+		close(q)
+		delete(d.queues, name)
+	}
+	d.mu.Unlock()
+	d.wg.Wait()
+}
+
+func (d *Dispatcher) worker(name string, q chan job) {
+	defer d.wg.Done()
+	for j := range q {
+		d.deliver(name, j)
+	}
+}
+
+func (d *Dispatcher) deliver(name string, j job) {
+	d.mu.Lock()
+	ch := d.channels[name]
+	d.mu.Unlock()
+	if ch == nil {
+		d.audit(&j, 0, 0, "skipped:unknown_channel", fmt.Errorf("channel %q vanished", name))
+		return
+	}
+
+	// mesh claim gate (ADR-029 §2): a peer holding a fresh lease means it
+	// is delivering; we stand down (duplicate suppression, not alert loss —
+	// the peer has the event via multicast ingest too)
+	if d.ClaimGate != nil && j.dedupKey != "" {
+		if !d.ClaimGate(j.dedupKey) {
+			d.audit(&j, 0, 0, "skipped:mesh_claim", fmt.Errorf("peer holds the claim for %s", j.dedupKey))
+			return
+		}
+		if d.OnClaim != nil {
+			d.OnClaim(j.dedupKey)
+		}
+	}
+
+	msg := d.renderer.Render(j.notification.Lang, render.Input{
+		Title:       stripRenderedTitle(j.notification.Title),
+		Body:        j.notification.Body,
+		Severity:    j.notification.Severity,
+		Source:      j.source,
+		SourceRef:   j.sourceRef,
+		SnapshotURL: j.snapshotURL,
+		DedupCount:  j.dedupCount,
+		EventID:     j.notification.EventID,
+		Escalated:   j.notification.Escalated,
+	}, true)
+
+	// token-bucket pacing: minimum interval = window/burst
+	burst, window := ch.RateLimit()
+	minInterval := window / time.Duration(max(burst, 1))
+
+	var lastErr error
+	for attempt := 1; attempt <= maxAttempts; attempt++ {
+		// pace
+		d.mu.Lock()
+		waitUntil := d.nextAllow[name]
+		now := d.clock()
+		if now.Before(waitUntil) {
+			d.nextAllow[name] = waitUntil.Add(minInterval)
+		} else {
+			d.nextAllow[name] = now.Add(minInterval)
+		}
+		d.mu.Unlock()
+		if sleep := waitUntil.Sub(now); sleep > 0 {
+			time.Sleep(sleep)
+		}
+
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		err := ch.Send(ctx, msg)
+		cancel()
+		if err == nil {
+			d.audit(&j, attempt, 200, "sent", nil)
+			d.markHealth(name, true)
+			if d.OnEvent != nil {
+				d.OnEvent("delivery", map[string]any{"notification_id": j.notification.ID, "channel": name, "status": "sent"})
+			}
+			return
+		}
+		lastErr = err
+		d.audit(&j, attempt, 0, "failed", err)
+		if attempt < maxAttempts && retryable(err) {
+			time.Sleep(d.retryBase * time.Duration(1<<(attempt-1)))
+			continue
+		}
+		break
+	}
+	d.markHealth(name, false)
+	if d.OnEvent != nil {
+		d.OnEvent("delivery", map[string]any{"notification_id": j.notification.ID, "channel": name, "status": "failed"})
+	}
+	d.logger.Error("delivery failed", "channel", name, "notification_id", j.notification.ID, "err", lastErr)
+}
+
+func (d *Dispatcher) markHealth(name string, okSend bool) {
+	d.mu.Lock()
+	if okSend {
+		if d.health[name] > 0 {
+			d.health[name] = 0
+			if err := d.store.UpdateChannelHealth(context.Background(), name, "ok"); err != nil {
+				d.logger.Warn("health reset failed", "channel", name, "err", err)
+			}
+		}
+	} else {
+		d.health[name]++
+		if d.health[name] == healthFailMax {
+			if err := d.store.UpdateChannelHealth(context.Background(), name, "degraded"); err != nil {
+				d.logger.Warn("health mark failed", "channel", name, "err", err)
+			}
+			d.logger.Warn("channel degraded", "channel", name, "consecutive_failures", d.health[name])
+		}
+	}
+	d.mu.Unlock()
+}
+
+func (d *Dispatcher) audit(j *job, attempt, code int, status string, err error) {
+	errStr := ""
+	if err != nil {
+		errStr = err.Error()
+	}
+	dl := &store.Delivery{
+		NotificationID: j.notification.ID, ChannelName: j.channelName,
+		Status: status, Attempt: attempt, ResponseCode: code, Error: errStr,
+	}
+	if aerr := d.store.InsertDelivery(context.Background(), dl); aerr != nil {
+		d.logger.Warn("delivery audit insert failed", "err", aerr)
+	}
+}
+
+// retryable decides whether an error is worth retrying: network errors and
+// 5xx/429 yes; definite 4xx configuration errors no (the adapter strings
+// carry the status as "http NNN").
+func retryable(err error) bool {
+	s := err.Error()
+	if len(s) >= 8 && s[:5] == "http " {
+		switch {
+		case s[5:8] == "429":
+			return true
+		case s[5] >= '5':
+			return true
+		default:
+			return false
+		}
+	}
+	return true // network / platform errors retry
+}
+
+// stripRenderedTitle removes an existing severity prefix when re-rendering
+// an escalated notification (the renderer adds a fresh one).
+func stripRenderedTitle(title string) string {
+	if i := strings.Index(title, "】"); i >= 0 && i < 24 {
+		return title[i+len("】"):]
+	}
+	return title
+}

@@ -1,0 +1,86 @@
+# MiBeeBell 蜂铃
+
+<p align="center">
+  <img src="web/public/favicon.svg" width="120" alt="MiBeeBell logo" />
+</p>
+
+[![CI](https://img.shields.io/github/actions/workflow/status/Mi-Bee-Studio/MiBeeBell/ci.yml?style=flat&label=CI)](https://github.com/Mi-Bee-Studio/MiBeeBell/actions/workflows/ci.yml)
+[![Go](https://img.shields.io/badge/Go-00ADD8?style=flat&logo=go&logoColor=white)](https://go.dev/)
+[![Svelte](https://img.shields.io/badge/Svelte-FF3E00?style=flat&logo=svelte&logoColor=white)](https://svelte.dev/)
+[![SQLite](https://img.shields.io/badge/SQLite-003B57?style=flat&logo=sqlite&logoColor=white)](https://www.sqlite.org/)
+[![MQTT](https://img.shields.io/badge/MQTT-660066?style=flat)](https://mqtt.org/)
+[![Docker](https://img.shields.io/badge/Docker-2496ED?style=flat&logo=docker&logoColor=white)](https://www.docker.com/)
+[![ARM](https://img.shields.io/badge/ARM-0091BD?style=flat&logo=arm&logoColor=white)](https://www.arm.com/)
+[![Coverage](https://img.shields.io/badge/Coverage-85%25%2B_gate-2ea44f?style=flat)](docs/quality.md)
+[![License: AGPL-3.0-only](https://img.shields.io/badge/License-AGPL--3.0--only-blue?style=flat)](LICENSE)
+[![Contributors](https://img.shields.io/github/contributors/Mi-Bee-Studio/MiBeeBell?style=flat&label=Contributors)](https://github.com/Mi-Bee-Studio/MiBeeBell/graphs/contributors)
+
+MiBee 生态统一告警通知中心：**事件进（通用 Webhook / MQTT / Alertmanager 兼容 / PagerDuty Events v2 兼容 / Grafana 原生 / 简单 JSON（ntfy·Gotify 形）/ Bark 兼容路由——七类入口见 [接入指南](docs/ingest-guide.md)）→ 去抖 / 冷却 / 升级 / 静默 → 通知出（国内外多渠道 + MiBeeScout 闭环）**。
+
+> 状态：立项于 2026-10-23，v0.1 开发中。开源整备已完成（泄密清理 / 历史收敛 / CI 门禁），公开时点由 owner 决定，计划 v1.0 正式转正（生态第四个公开项目）。
+> 立项依据：2026-10-22 全网调研与自建评估（内部存档）。
+
+## 为什么是 MiBeeBell（生存位）
+
+2026-10 全网调研结论：没有任何一个开源项目同时占据以下位置——
+
+| 能力 | ntfy | Gotify | 夜莺 | Alertmanager | **MiBeeBell** |
+|---|---|---|---|---|---|
+| 单二进制 SQLite，树莓派可跑 | ✅ | ✅ | ❌ 需 MySQL+Redis | ✅ | ✅ |
+| 告警管道（去抖/聚合/冷却/静默/升级） | ❌ | ❌ | ✅ | ✅ | ✅ |
+| 国内渠道（企微/钉钉/飞书） | ❌ | ❌ | ✅ | ❌ | ✅ |
+| MQTT 摄取一等公民 | ❌ | ❌ | ❌ | ❌ | ✅ |
+| 自有 App 闭环 | 官方 App | 仅 Android | ❌ | ❌ | MiBeeScout |
+
+同时，赛道正值动荡窗口：Opsgenie 2027-04 停服、Grafana OnCall 自托管版已归档、PushDeer 停更——**"还活着的轻量自托管告警中心"本身成了稀缺标签**。
+
+## 设计铁律（来自竞品尸检）
+
+1. **真自托管 = 零云依赖**：任何功能不依赖运营方云服务中转；渠道凭证全部落用户本地磁盘。本软件的每个功能在**断网、官方域名失效、公司消失**三种情况下依然完整可用。
+2. **单一代码库，开源即产品**：AGPL-3.0 全量开源，无社区版/企业版双轨。
+3. **渠道层可替换**：一个渠道一个文件一个接口；任何渠道平台政策变化，死的只是那个适配器，不是项目。
+4. **AI 只做增强不做闸门**：L0 纯算法层永远在线；L1/L2 可插拔可关闭；降级丢的是"增强"，不丢事件。
+5. **最小维护面**：不做监控、不做拨测、不做 on-call 排班、不做自研 App 客户端（Scout 承担生态位）。
+
+## 路线图
+
+| 版本 | 范围 | 验收标准 |
+|---|---|---|
+| **v0.1** | MQTT + 通用 webhook + Alertmanager 兼容 + Bark 兼容路由摄取；企微/钉钉/飞书/SMTP + Telegram/Slack/Discord 渠道；dedup/cooldown/silence；L0 算法层全量；SQLite 历史 + SSE + 嵌入式 UI（规则/渠道/历史） | 摄像头离线 → 企微/TG 收到且不重复轰炸；树莓派 3B 常驻内存 < 80MB；30 秒 30 条移动侦测 → 1 条聚合通知 |
+| **v0.2** | escalation 升级链；Bark/ntfy/Pushover 渠道；MiBeeScout 在线推送 + 通知中心 API；渠道级出站代理；/metrics | Scout 收到侦测通知点击跳 NVR 回放；国内实例经代理发 TG 成功 |
+| **v0.3** | 付费 critical 通道（Twilio/PagerDuty/Opsgenie）；企微应用消息；LINE Messaging API；Scout 海外版 FCM+APNs；AI 增强包（~~L1 嵌入聚类~~ → **已提前落地为 L1 System One 决策模型：内嵌蒸馏学生 + 远端 laya 双形态**；L2 LLM 摘要走 openai_compat） | 国内外全渠道；海外真机推送；AI 熔断演练通过 |
+| **v1.0** | 通知分组按人路由、多 Bell 联邦、中英双语文档、GitHub Release + Docker + install.sh；**转公开** | 国内外用户零成本起步 |
+
+## 技术栈
+
+Go 1.26 · `CGO_ENABLED=0` 单二进制 · [modernc.org/sqlite](https://github.com/modernc.org/sqlite)（纯 Go）· paho.mqtt.golang · Svelte 5 + `go:embed` 嵌入式 UI · AGPL-3.0
+
+```bash
+go build -o mibee-bell ./cmd/mibee-bell
+./mibee-bell -listen :9080
+curl http://127.0.0.1:9080/healthz
+```
+
+## 快速验证（v0.1 设计目标）
+
+```bash
+curl -X POST "http://192.168.1.10:9080/api/ingest/webhook/steward-xxxx" \
+  -H "Content-Type: application/json" \
+  -d '{"type":"device_lost","severity":"warning","title":"客厅摄像头离线",
+       "body":"NVR-01 已失联 10 分钟","source_ref":"cam-livingroom"}'
+```
+
+## 文档
+
+**设计已锁定（2026-10-23 owner 评审拍板，ADR 全量见决策记录）：**
+
+- [总体架构](docs/architecture.md) · [管道设计（四道闸 + L0）](docs/pipeline.md) · [渠道适配器规范](docs/channels.md)
+- [扩展架构（渠道/算法/AI 接入模型）](docs/extensibility.md) · [质量规范（TDD + 85% 覆盖率门禁）](docs/quality.md) · [Mesh 高可用设计](docs/mesh.md)
+- [数据模型与配置](docs/data-model.md)（含 PostgreSQL 可迁移约束）· [API 契约](docs/api.md) · [v0.1 任务分解](docs/roadmap-v0.1.md)
+- [接入指南](docs/ingest-guide.md)（七类摄取入口 + Bell 信封契约 + 业界系统适配矩阵）
+- [决策记录 ADR](docs/decisions.md)
+- [集成指南：MiBeeNvr](docs/integrations/mibeenvr.md)（告警摄取直连 + 推荐规则包）
+
+## License
+
+AGPL-3.0（与 MiBeeNvr / MiBeeSteward 一致）

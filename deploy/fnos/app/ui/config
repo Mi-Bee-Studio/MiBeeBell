@@ -1,0 +1,14 @@
+{
+  ".url": {
+    "mibee-bell.Application": {
+      "title": "MiBeeBell",
+      "icon": "images/bello_{0}.png",
+      "type": "iframe",
+      "protocol": "",
+      "gatewayPrefix": "/app/mibee-bell",
+      "gatewaySocket": "app.sock",
+      "url": "/app/mibee-bell/",
+      "allUsers": true
+    }
+  }
+}

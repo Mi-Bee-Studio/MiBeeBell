@@ -1,0 +1,49 @@
+{
+  "title": "MiBeeBell 蜂铃",
+  "uid": "mibee-bell",
+  "tags": ["mibee"],
+  "timezone": "browser",
+  "refresh": "30s",
+  "time": { "from": "now-6h", "to": "now" },
+  "panels": [
+    {
+      "id": 1,
+      "title": "事件摄取 (by source)",
+      "type": "timeseries",
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 0 },
+      "targets": [{ "expr": "sum by (source) (rate(bell_events_ingested_total[5m]))", "legendFormat": "{{source}}" }],
+      "fieldConfig": { "defaults": { "unit": "ops" } }
+    },
+    {
+      "id": 2,
+      "title": "通知产生 (by severity)",
+      "type": "timeseries",
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 0 },
+      "targets": [{ "expr": "sum by (severity) (rate(bell_notifications_total[5m]))", "legendFormat": "{{severity}}" }],
+      "fieldConfig": { "defaults": { "unit": "ops" } }
+    },
+    {
+      "id": 3,
+      "title": "渠道投递 (sent vs failed)",
+      "type": "timeseries",
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 8 },
+      "targets": [
+        { "expr": "sum by (channel) (rate(bell_deliveries_total{status=\"sent\"}[5m]))", "legendFormat": "{{channel}} sent" },
+        { "expr": "sum by (channel) (rate(bell_deliveries_total{status=\"failed\"}[5m]))", "legendFormat": "{{channel}} failed" }
+      ],
+      "fieldConfig": { "defaults": { "unit": "ops" } }
+    },
+    {
+      "id": 4,
+      "title": "待升级计时器 / 总线丢弃",
+      "type": "stat",
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 8 },
+      "targets": [
+        { "expr": "bell_escalation_pending", "legendFormat": "pending escalations" },
+        { "expr": "bell_events_dropped_total_gauge", "legendFormat": "bus dropped" }
+      ]
+    }
+  ],
+  "schemaVersion": 39,
+  "version": 1
+}

@@ -1,0 +1,217 @@
+// Package simple parses the ntfy/Gotify-shaped "simple JSON" family
+// (POST /api/ingest/simple): {title, message, priority, tags} with tolerant
+// aliases (body/text, severity, source_ref). Homelab bridges that cannot
+// customize payloads attach here without an adapter (issue #5).
+package simple
+
+import (
+	"encoding/json"
+	"io"
+	"net/http"
+	"time"
+
+	"github.com/Mi-Bee-Studio/MiBeeBell/internal/ingest/httpx"
+	"github.com/Mi-Bee-Studio/MiBeeBell/pkg/bellapi"
+)
+
+// Publisher is satisfied by *eventbus.Bus.
+type Publisher interface {
+	Publish(*bellapi.Event)
+}
+
+const maxBodyBytes = 1 << 20
+
+// Handler serves POST /api/ingest/simple.
+type Handler struct {
+	bus  Publisher
+	node string
+	now  func() time.Time
+}
+
+// New builds the handler.
+func New(bus Publisher, node string) *Handler {
+	return &Handler{bus: bus, node: node, now: time.Now}
+}
+
+type payload struct {
+	Title     string          `json:"title"`
+	Message   string          `json:"message"`
+	Body      string          `json:"body"`
+	Text      string          `json:"text"`
+	Severity  string          `json:"severity"`
+	Priority  json.RawMessage `json:"priority"` // ntfy 1..5, gotify 0..10, or a word
+	Tags      json.RawMessage `json:"tags"`     // ntfy: array; gotify extras: object
+	SourceRef string          `json:"source_ref"`
+	Topic     string          `json:"topic"` // ntfy convention, used as source_ref fallback
+}
+
+// SeverityFromPriority maps the numeric/string priority soup of the simple
+// family onto Bell severities. Numbers: ntfy 1-5 and gotify 0-10 share the
+// reading "bigger = worse" — 0-3 info, 4-6 warning, 7-10 critical. Strings
+// match Bell vocab first, then common synonyms.
+func SeverityFromPriority(raw json.RawMessage) string {
+	if len(raw) == 0 {
+		return ""
+	}
+	var n int
+	if err := json.Unmarshal(raw, &n); err == nil {
+		switch {
+		case n >= 7:
+			return bellapi.SeverityCritical
+		case n >= 4:
+			return bellapi.SeverityWarning
+		default:
+			return bellapi.SeverityInfo
+		}
+	}
+	var s string
+	if err := json.Unmarshal(raw, &s); err == nil {
+		switch s {
+		case "min", "low", "default", "info":
+			return bellapi.SeverityInfo
+		case "high":
+			return bellapi.SeverityWarning
+		case "urgent", "max", "critical", "error":
+			return bellapi.SeverityCritical
+		}
+	}
+	return ""
+}
+
+// TagsFromRaw flattens both shapes into k/v tags: ntfy ["warning","fire"] →
+// {fire:""} style (tag names kept under simple_tag_<n> plus severity word
+// consumed separately), gotify {"client::display": {...}} object → stringified
+// shallow entries.
+func TagsFromRaw(raw json.RawMessage) map[string]string {
+	out := map[string]string{}
+	if len(raw) == 0 {
+		return out
+	}
+	var arr []string
+	if err := json.Unmarshal(raw, &arr); err == nil {
+		for i, t := range arr {
+			out["tag_"+t] = ""
+			_ = i
+		}
+		return out
+	}
+	var obj map[string]any
+	if err := json.Unmarshal(raw, &obj); err == nil {
+		for k, v := range obj {
+			if s, ok := v.(string); ok {
+				out[k] = s
+			} else if v != nil {
+				out[k] = jsonNumberToString(v)
+			}
+		}
+	}
+	return out
+}
+
+func jsonNumberToString(v any) string {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return ""
+	}
+	return string(b)
+}
+
+// BuildEvent converts a simple payload to a normalized Bell event (exported
+// for tests). Severity precedence: explicit severity field > severity-word
+// inside tags (ntfy convention: tags:["warning"]) > priority > info.
+func BuildEvent(now time.Time, p payload) *bellapi.Event {
+	title := p.Title
+	if title == "" {
+		title = "notification"
+	}
+	body := p.Message
+	if body == "" {
+		body = p.Body
+	}
+	if body == "" {
+		body = p.Text
+	}
+
+	sev := p.Severity
+	switch sev {
+	case bellapi.SeverityCritical, bellapi.SeverityError,
+		bellapi.SeverityWarning, bellapi.SeverityInfo:
+	default:
+		sev = ""
+	}
+	tags := TagsFromRaw(p.Tags)
+	if sev == "" {
+		for t := range tags {
+			switch t {
+			case "tag_" + bellapi.SeverityCritical, "tag_" + bellapi.SeverityError,
+				"tag_" + bellapi.SeverityWarning, "tag_" + bellapi.SeverityInfo:
+				sev = stringsTrimPrefix(t)
+			}
+			if sev != "" {
+				break
+			}
+		}
+	}
+	if sev == "" {
+		sev = SeverityFromPriority(p.Priority)
+	}
+	if sev == "" {
+		sev = bellapi.SeverityInfo
+	}
+
+	sourceRef := p.SourceRef
+	if sourceRef == "" {
+		sourceRef = p.Topic
+	}
+
+	return &bellapi.Event{
+		ID:        bellapi.NewEventID(),
+		Source:    "simple",
+		SourceRef: sourceRef,
+		Type:      "simple",
+		Severity:  sev,
+		Title:     title,
+		Body:      body,
+		Tags:      tags,
+		DedupKey:  "simple/" + title + "/" + sourceRef,
+		Node:      "",
+		FiredAt:   now,
+		CreatedAt: now,
+	}
+}
+
+func stringsTrimPrefix(tag string) string {
+	const prefix = "tag_"
+	if len(tag) > len(prefix) && tag[:len(prefix)] == prefix {
+		return tag[len(prefix):]
+	}
+	return tag
+}
+
+func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		httpx.Error(w, http.StatusMethodNotAllowed, "method_not_allowed", "POST only")
+		return
+	}
+	body, err := io.ReadAll(io.LimitReader(r.Body, maxBodyBytes))
+	if err != nil {
+		httpx.Error(w, http.StatusBadRequest, "read_body", err.Error())
+		return
+	}
+	var p payload
+	if err := json.Unmarshal(body, &p); err != nil {
+		httpx.Error(w, http.StatusBadRequest, "bad_json", "not a JSON object: "+err.Error())
+		return
+	}
+	if p.Title == "" && p.Message == "" && p.Body == "" && p.Text == "" {
+		httpx.Error(w, http.StatusBadRequest, "empty", "at least one of title/message/body/text is required")
+		return
+	}
+	ev := BuildEvent(h.now(), p)
+	ev.Node = h.node
+	if raw, err := json.Marshal(p); err == nil {
+		ev.RawJSON = string(raw)
+	}
+	h.bus.Publish(ev)
+	httpx.JSON(w, http.StatusAccepted, map[string]any{"event_id": ev.ID})
+}

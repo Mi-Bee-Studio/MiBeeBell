@@ -1,0 +1,22 @@
+# Release builds (five targets, CGO-free). Triggered ONLY by an owner tag —
+# agents never tag (see AGENTS.md).
+version: 2
+project_name: mibee-bell
+builds:
+  - id: mibee-bell
+    main: ./cmd/mibee-bell
+    env: [CGO_ENABLED=0]
+    goos: [linux, windows]
+    goarch: [arm64, arm, amd64]
+    goarm: ["6"]
+    ldflags: ["-s -w -X main.version={{.Version}}"]
+archives:
+  - formats: [tar.gz]
+    name_template: "{{ .ProjectName }}_{{ .Os }}_{{ .Arch }}{{ if .Arm }}v{{ .Arm }}{{ end }}"
+    format_overrides:
+      - goos: windows
+        formats: [zip]
+checksum:
+  name_template: checksums.txt
+release:
+  draft: true

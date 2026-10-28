@@ -1,0 +1,21 @@
+[Unit]
+Description=MiBeeBell (蜂铃) — MiBee ecosystem alert notification hub
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=mibee
+Group=mibee
+ExecStart=/opt/mibee-bell/mibee-bell --config /opt/mibee-bell/config.yaml
+WorkingDirectory=/opt/mibee-bell
+Restart=on-failure
+RestartSec=5
+# hardening
+NoNewPrivileges=true
+ProtectSystem=strict
+ReadWritePaths=/opt/mibee-bell
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

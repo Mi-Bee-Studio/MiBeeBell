@@ -1,0 +1,172 @@
+// Package webhook implements the generic token-authenticated ingest endpoint
+// POST /api/ingest/webhook/{token} (docs/api.md §1). Handlers never block on
+// the pipeline: normalize, publish to the bus, reply 202.
+package webhook
+
+import (
+	"encoding/json"
+	"io"
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/Mi-Bee-Studio/MiBeeBell/internal/ingest/httpx"
+	"github.com/Mi-Bee-Studio/MiBeeBell/pkg/bellapi"
+)
+
+// Publisher is satisfied by *eventbus.Bus.
+type Publisher interface {
+	Publish(*bellapi.Event)
+}
+
+const maxBodyBytes = 1 << 20 // 1 MiB
+
+// Handler serves POST /api/ingest/webhook/{token}.
+type Handler struct {
+	tokens map[string]string // token → default source
+	bus    Publisher
+	node   string
+	now    func() time.Time
+}
+
+// New builds a Handler; tokens maps ingest tokens to their default source
+// (empty source falls back to "custom").
+func New(tokens map[string]string, bus Publisher, node string) *Handler {
+	return &Handler{tokens: tokens, bus: bus, node: node, now: time.Now}
+}
+
+type payload struct {
+	Type        string            `json:"type"`
+	Severity    string            `json:"severity"`
+	Title       string            `json:"title"`
+	Body        string            `json:"body"`
+	SourceRef   string            `json:"source_ref"`
+	Tags        map[string]string `json:"tags"`
+	Resolved    bool              `json:"resolved"`
+	SnapshotURL string            `json:"snapshot_url"`
+	DedupKey    string            `json:"dedup_key"`
+}
+
+// Source returns the default source bound to a token.
+func (h *Handler) Source(token string) (string, bool) {
+	src, ok := h.tokens[token]
+	return src, ok
+}
+
+func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		httpx.Error(w, http.StatusMethodNotAllowed, "method_not_allowed", "POST only")
+		return
+	}
+	token := strings.TrimPrefix(r.URL.Path, "/api/ingest/webhook/")
+	token = strings.Trim(token, "/")
+	source, ok := h.Source(token)
+	if !ok {
+		httpx.Error(w, http.StatusNotFound, "unknown_token", "ingest token not found")
+		return
+	}
+	if source == "" {
+		source = "custom"
+	}
+
+	body, err := io.ReadAll(io.LimitReader(r.Body, maxBodyBytes))
+	if err != nil {
+		httpx.Error(w, http.StatusBadRequest, "read_body", err.Error())
+		return
+	}
+	var p payload
+	if err := json.Unmarshal(body, &p); err != nil {
+		httpx.Error(w, http.StatusBadRequest, "bad_json", "body must be a JSON object: "+err.Error())
+		return
+	}
+	if p.Title == "" && p.Type == "" {
+		httpx.Error(w, http.StatusBadRequest, "missing_fields", "at least one of title/type is required")
+		return
+	}
+	severity := p.Severity
+	if severity == "" {
+		severity = bellapi.SeverityWarning
+	} else {
+		// Synonym tolerance (issue #5): known industry words map onto the
+		// Bell vocabulary; genuinely unknown words still 400.
+		severity = normalizeSeverity(severity)
+		if severity == "" {
+			httpx.Error(w, http.StatusBadRequest, "bad_severity", "severity must be info|warning|error|critical")
+			return
+		}
+	}
+	if bellapi.SeverityRank(severity) == 0 {
+		httpx.Error(w, http.StatusBadRequest, "bad_severity", "severity must be info|warning|error|critical")
+		return
+	}
+
+	now := h.now()
+	ev := &bellapi.Event{
+		ID:          bellapi.NewEventID(),
+		Source:      source,
+		SourceRef:   p.SourceRef,
+		Type:        p.Type,
+		Severity:    severity,
+		Title:       p.Title,
+		Body:        p.Body,
+		Tags:        p.Tags,
+		SnapshotURL: p.SnapshotURL,
+		Node:        h.node,
+		FiredAt:     now,
+		CreatedAt:   now,
+		RawJSON:     string(body),
+	}
+	if ev.Type == "" {
+		ev.Type = "custom"
+	}
+	if ev.Title == "" {
+		ev.Title = ev.Type
+	}
+	if p.Resolved {
+		resolved := now
+		ev.ResolvedAt = &resolved
+	}
+	if p.DedupKey != "" {
+		ev.DedupKey = p.DedupKey
+	} else {
+		ev.DedupKey = bellapi.AutoDedupKey(ev.Source, ev.Type, ev.SourceRef)
+	}
+
+	h.bus.Publish(ev)
+	httpx.JSON(w, http.StatusAccepted, map[string]string{"event_id": ev.ID})
+}
+
+// severitySynonyms widens tolerance for scripted senders that speak other
+// vocabularies (issue #5): exact Bell names win; common industry synonyms
+// (case-insensitive, trimmed) map onto them; anything else returns "" so the
+// caller keeps its validation behavior.
+var severitySynonyms = map[string]string{
+	// critical tier
+	"crit": "critical", "fatal": "critical", "emergency": "critical",
+	"down": "critical", "sev1": "critical", "urgent": "critical",
+	"disaster": "critical", "page": "critical",
+	// error tier
+	"err": "error", "fail": "error", "failing": "error", "failed": "error",
+	"major": "error", "sev2": "error", "high": "error", "alert": "error",
+	// warning tier
+	"warn": "warning", "degraded": "warning", "caution": "warning",
+	"minor": "warning", "sev3": "warning", "average": "warning",
+	"medium": "warning", "notice": "warning",
+	// info tier
+	"information": "info", "low": "info", "min": "info", "ok": "info",
+	"up": "info", "verbose": "info", "debug": "info",
+}
+
+// normalizeSeverity canonicalizes a severity word to the Bell vocabulary.
+func normalizeSeverity(s string) string {
+	if s == "" {
+		return ""
+	}
+	if bellapi.SeverityRank(s) > 0 {
+		return s // exact (incl. proper case)
+	}
+	if v, ok := severitySynonyms[strings.ToLower(strings.TrimSpace(s))]; ok {
+		return v
+	}
+	return ""
+}

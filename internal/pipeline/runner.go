@@ -1,0 +1,316 @@
+package pipeline
+
+import (
+	"context"
+	"fmt"
+	"log/slog"
+	"sync"
+	"time"
+
+	"github.com/Mi-Bee-Studio/MiBeeBell/internal/rule"
+	"github.com/Mi-Bee-Studio/MiBeeBell/internal/store"
+	"github.com/Mi-Bee-Studio/MiBeeBell/pkg/bellapi"
+)
+
+// Default chain order (ADR-028: the config may append, never remove the
+// built-in gates — see docs/extensibility.md §3).
+var (
+	defaultPreRoute    = []string{"ewma_tagger"}
+	defaultPostRoute   = []string{"silence", "persist_filter", "dedup", "cooldown"}
+	defaultPreDispatch = []string{"simagg", "common_cause", "dependency_suppress", "enrich"}
+)
+
+// Runner drives one event through the chain and creates the notification
+// (and escalation timer) when everything passes.
+type Runner struct {
+	store    *store.DB
+	logger   *slog.Logger
+	lang     string
+	clock    func() time.Time
+	state    *State
+	esc      *Service
+	onNotify func(ctx context.Context, n *store.Notification, ev *bellapi.Event, r *rule.Rule)
+
+	ruleMu    sync.Mutex
+	rules     []rule.Rule
+	rulesAt   time.Time
+	rulesTTL  time.Duration
+	silences  func(ctx context.Context) ([]store.Silence, error)
+	preRoute  []string
+	postRoute []string
+	preDispt  []string
+	procs     map[string]bellapi.Processor
+	cooldown  *cooldownGate
+}
+
+// Config assembles the Runner.
+type Config struct {
+	Store       *store.DB
+	Logger      *slog.Logger
+	Lang        string
+	Clock       func() time.Time
+	Esc         *Service
+	OnNotify    func(ctx context.Context, n *store.Notification, ev *bellapi.Event, r *rule.Rule)
+	Silences    func(ctx context.Context) ([]store.Silence, error)
+	RulesTTL    time.Duration
+	PreRoute    []string
+	PostRoute   []string
+	PreDispatch []string
+	AI          AIConfig
+}
+
+// NewRunner builds a Runner with the default chain.
+func NewRunner(cfg Config) *Runner {
+	logger := cfg.Logger
+	if logger == nil {
+		logger = slog.Default()
+	}
+	clock := cfg.Clock
+	if clock == nil {
+		clock = time.Now
+	}
+	lang := cfg.Lang
+	if lang == "" {
+		lang = "zh-CN"
+	}
+	silences := cfg.Silences
+	if silences == nil && cfg.Store != nil {
+		s := cfg.Store
+		silences = func(ctx context.Context) ([]store.Silence, error) { return s.ListSilences(ctx) }
+	}
+	ttl := cfg.RulesTTL
+	if ttl <= 0 {
+		ttl = 10 * time.Second
+	}
+	pre := cfg.PreRoute
+	if pre == nil {
+		pre = defaultPreRoute
+	}
+	post := cfg.PostRoute
+	if post == nil {
+		post = defaultPostRoute
+	}
+	pred := cfg.PreDispatch
+	if pred == nil {
+		pred = defaultPreDispatch
+	}
+
+	// Build this runner's gate instances (the global registry only
+	// enumerates them for /api/v1/extensions; lookups prefer local ones so
+	// multiple runners with different clocks coexist in tests).
+	silenceGate := newSilenceGate(silences, logger, clock)
+	cooldownGate := newCooldownGate(cfg.Store, logger, clock)
+	procs := map[string]bellapi.Processor{
+		"ewma_tagger":         newEWMATagger(0.3, clock),
+		"silence":             silenceGate,
+		"persist_filter":      newPersistFilter(10*time.Minute, 3, clock),
+		"dedup":               newDedupGate(cfg.Store, time.Minute, clock),
+		"cooldown":            cooldownGate,
+		"simagg":              newSimAgg(time.Minute, 0.85),
+		"common_cause":        newCommonCause(time.Minute, 3),
+		"dependency_suppress": newDependencySuppress(5 * time.Minute),
+		"enrich":              newEnrichGate(cfg.AI),
+	}
+	for _, p := range procs {
+		RegisterIfAbsent(p)
+	}
+
+	return &Runner{
+		store: cfg.Store, logger: logger, lang: lang, clock: clock,
+		state: NewState(clock), esc: cfg.Esc, onNotify: cfg.OnNotify,
+		rulesTTL: ttl, silences: silences,
+		preRoute: pre, postRoute: post, preDispt: pred,
+		procs: procs, cooldown: cooldownGate,
+	}
+}
+
+// State exposes the shared state (tests and future processors).
+func (r *Runner) State() *State { return r.state }
+
+// Handle processes one event. It must not panic: recovery falls back to a
+// degraded-mode notification (pipeline failure must not swallow alerts).
+func (r *Runner) Handle(ctx context.Context, ev *bellapi.Event) {
+	defer func() {
+		if p := recover(); p != nil {
+			r.logger.Error("pipeline panic, falling back to degraded notify",
+				"event_id", ev.ID, "panic", p)
+			r.degradedNotify(ctx, ev)
+		}
+	}()
+
+	r.state.Append(ev)
+
+	for _, name := range r.preRoute {
+		if drop := r.runProcessor(ctx, name, ev); drop {
+			return
+		}
+	}
+
+	rl := r.pickRule(ctx, ev)
+	if rl == nil {
+		return // no rule: event stays recorded, no notification (by design)
+	}
+	r.state.SetRule(rl)
+
+	if ev.IsResolved() {
+		r.handleResolved(ctx, ev, rl)
+		return
+	}
+
+	for _, name := range r.postRoute {
+		if drop := r.runProcessor(ctx, name, ev); drop {
+			return
+		}
+	}
+	for _, name := range r.preDispt {
+		if drop := r.runProcessor(ctx, name, ev); drop {
+			return
+		}
+	}
+
+	if r.store != nil {
+		if err := r.store.UpdateRuleLastTriggered(ctx, rl.ID, r.clock()); err != nil {
+			r.logger.Warn("cooldown anchor persist failed", "rule", rl.Name, "err", err)
+		}
+	}
+	if r.cooldown != nil {
+		r.cooldown.MarkPassed(rl.ID, ev.SourceRef, r.clock())
+	}
+
+	r.notify(ctx, ev, rl, false)
+}
+
+// runProcessor executes one named processor and reports whether the event
+// was dropped. Local instances win over the global registry; a missing name
+// or a panicking processor skips that stage; gates fail open (a broken gate
+// must not silently eat alerts).
+func (r *Runner) runProcessor(ctx context.Context, name string, ev *bellapi.Event) (dropped bool) {
+	p, ok := r.procs[name]
+	if !ok {
+		p, ok = Lookup(name)
+	}
+	if !ok {
+		r.logger.Warn("processor not registered, skipping", "name", name)
+		return false
+	}
+	var (
+		d   bellapi.Decision
+		err error
+	)
+	func() {
+		defer func() {
+			if rec := recover(); rec != nil {
+				r.logger.Error("processor panic, skipping it", "name", name, "panic", rec)
+				err = fmt.Errorf("processor %s panicked", name)
+				d = bellapi.Decision{}
+			}
+		}()
+		d, err = p.Process(ctx, ev, r.state)
+	}()
+	if err != nil {
+		r.logger.Warn("processor error, continuing chain", "name", name, "err", err)
+		return false
+	}
+	if d.Drop {
+		r.logger.Info("event dropped by gate", "gate", name, "reason", d.Reason, "event_id", ev.ID)
+	}
+	return d.Drop
+}
+
+func (r *Runner) pickRule(ctx context.Context, ev *bellapi.Event) *rule.Rule {
+	if r.store == nil {
+		return nil
+	}
+	r.ruleMu.Lock()
+	if r.clock().Sub(r.rulesAt) > r.rulesTTL {
+		rules, err := r.store.ListRules(ctx)
+		if err != nil {
+			r.logger.Warn("reload rules failed, using cache", "err", err)
+		} else {
+			r.rules = rules
+			r.rulesAt = r.clock()
+		}
+	}
+	cached := r.rules
+	r.ruleMu.Unlock()
+	return rule.Pick(cached, ev)
+}
+
+// handleResolved: resolved events bypass dedup/cooldown (design §2.3),
+// cancel pending escalations, and only pass the silence gate.
+func (r *Runner) handleResolved(ctx context.Context, ev *bellapi.Event, rl *rule.Rule) {
+	if r.store != nil {
+		if n, err := r.store.CancelEscalationsByKey(ctx, ev.DedupKey); err != nil {
+			r.logger.Warn("cancel escalations failed", "dedup_key", ev.DedupKey, "err", err)
+		} else if n > 0 {
+			r.logger.Info("escalations cancelled by resolve", "dedup_key", ev.DedupKey, "count", n)
+		}
+	}
+	if !rl.NotifyResolved {
+		return
+	}
+	if drop := r.runProcessor(ctx, "silence", ev); drop {
+		return
+	}
+	r.notify(ctx, ev, rl, false)
+}
+
+func (r *Runner) notify(ctx context.Context, ev *bellapi.Event, rl *rule.Rule, escalated bool) {
+	n := &store.Notification{
+		ID: bellapi.NewEventID(), EventID: ev.ID,
+		Severity: ev.Severity, Title: ev.Title, Body: ev.Body,
+		Lang: r.lang, Escalated: escalated,
+		SnapshotURL: ev.SnapshotURL, Source: ev.Source, SourceRef: ev.SourceRef,
+	}
+	if rl != nil {
+		n.RuleID = rl.ID
+	}
+	if r.store != nil {
+		if err := r.store.InsertNotification(ctx, n); err != nil {
+			r.logger.Error("insert notification failed", "event_id", ev.ID, "err", err)
+			return
+		}
+	}
+	// resolved events never schedule escalations (they cancel them)
+	if r.esc != nil && rl != nil && rl.EscalateAfterSeconds > 0 && !ev.IsResolved() &&
+		bellapi.SeverityRank(ev.Severity) >= bellapi.SeverityRank(bellapi.SeverityError) {
+		if err := r.esc.Schedule(ctx, n.ID, ev.DedupKey, time.Duration(rl.EscalateAfterSeconds)*time.Second); err != nil {
+			r.logger.Warn("schedule escalation failed", "event_id", ev.ID, "err", err)
+		}
+	}
+	if r.onNotify != nil {
+		r.onNotify(ctx, n, ev, rl)
+	}
+}
+
+// degradedNotify is the panic fallback: straight notification, no gates.
+func (r *Runner) degradedNotify(ctx context.Context, ev *bellapi.Event) {
+	n := &store.Notification{
+		ID: bellapi.NewEventID(), EventID: ev.ID,
+		Severity:    ev.Severity,
+		Title:       "[管道降级] " + ev.Title,
+		Body:        fmt.Sprintf("%s\n(pipeline degraded: notification bypassed all gates)\n%s", ev.Body, ev.Source),
+		Lang:        r.lang,
+		SnapshotURL: ev.SnapshotURL, Source: ev.Source, SourceRef: ev.SourceRef,
+	}
+	if r.store != nil {
+		if err := r.store.InsertNotification(ctx, n); err != nil {
+			r.logger.Error("degraded notification insert failed", "err", err)
+		}
+	}
+	if r.onNotify != nil {
+		r.onNotify(ctx, n, ev, nil)
+	}
+}
+
+// DefaultChains returns copies of the built-in stage orders. main appends
+// config-driven processors (http_enrich) to them — append-only by ADR-028.
+func DefaultChains() (pre, post, preDispatch []string) {
+	out := make([]string, len(defaultPreRoute))
+	copy(out, defaultPreRoute)
+	p := make([]string, len(defaultPostRoute))
+	copy(p, defaultPostRoute)
+	d := make([]string, len(defaultPreDispatch))
+	copy(d, defaultPreDispatch)
+	return out, p, d
+}

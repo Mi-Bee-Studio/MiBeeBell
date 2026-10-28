@@ -1,0 +1,84 @@
+# HTTP / SSE API 契约（v0.1 设计稿，供评审）
+
+> 约定：除摄取端点与管理登录外，全部 `/api/v1/*` 需 `Authorization: Bearer <JWT>`。
+> 错误响应统一 `{"error":{"code":"...","message":"..."}}`；时间戳 unix ms；分页 `?limit=`（`before=` 游标未实现，列表按时间倒序取最近 N 条）。
+
+## 1. 摄取端点（免 JWT，走 token）
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| POST | `/api/ingest/webhook/{token}` | 通用事件：`{"type","severity","title","body","source_ref","tags":{},"resolved":false,"dedup_key":"","snapshot_url":""}`；token 在 `ingest.webhook_tokens` 注册，`source` 取 token 绑定值。`dedup_key` 覆盖默认去重键（`source/type/source_ref`）——配对型告警（故障↔恢复）两侧必须同 key；`snapshot_url` 原样进通知（含 `?api_key=` 类查询串，渠道/Scout 直接可拉）。两者均为 v0.1 已实现字段（2026-10 核码补录） |
+| POST | `/api/ingest/alertmanager` | Alertmanager webhook JSON 原生格式（Prometheus/Grafana 免改造）；`firing→error|warning`（按 label severity 映射），`resolved` 配对 `groupKey` |
+| POST | `/{key}/{title}/{body}`<br>POST `/{key}`（JSON body） | Bark 兼容路由：`key` 匹配渠道名或默认渠道组；参数兼容 Bark（sound/group/copy/autoCopy 等原样透传，未知参数忽略不报错）——**白嫖存量 Bark 生态**（NAS/Docker 脚本零改造迁入） |
+| GET | `/healthz` | 存活 + 版本（骨架已实现） |
+
+> `server.base_url` 当前为保留键（未参与快照/深链拼接），配置无副作用。 |
+
+响应语义：摄取成功 = 事件已入总线（`202 {"event_id":"..."}`），**不代表已通知**（通知结果看 notifications/deliveries）——摄取与分发异步，接口永不因渠道故障而 5xx。
+
+## 2. 管理端点
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| POST | `/api/v1/auth/login` | `{"password":"..."}` → `{"token":JWT,"stream_token":"..."}`（生态同款单管理员 admin） |
+| GET | `/api/v1/events` | `?since=&until=&source=&type=&severity=&dedup_key=&limit=` |
+| GET | `/api/v1/notifications` | `?since=&severity=&limit=`；含聚合送达状态摘要 |
+| GET | `/api/v1/deliveries?notification_id=` | 投递审计明细 |
+| GET/POST/PUT/DELETE | `/api/v1/rules[/{id}]` | 规则 CRUD（match/channels/cooldown/escalate） |
+| GET/POST/PUT/DELETE | `/api/v1/channels[/{id}]` | 渠道 CRUD；返回时凭证脱敏 `***` |
+| POST | `/api/v1/channels/{name}/test` | 发测试通知（渲染 "MiBeeBell 测试" + 当前时间） |
+| GET/POST/DELETE | `/api/v1/silences[/{id}]` | 静默窗口；POST 支持 `{"dedup_key":"...","duration":"1h"}` 快捷一键静默，或 `{"cron":"23:00-06:00"}` **每日时间窗**（支持跨午夜） |
+| POST | `/api/v1/events/{id}/feedback` | `{"action":"confirm|false_positive|ack"}`（已实现 M8：event→最新通知解析，actor 可选） |
+| GET/PUT | `/api/v1/settings/ai` | AI 设置读写（见 §2.1）；落盘回 bell.yaml 的 `ai:`/`enrich:` 段，重启生效 |
+| GET | `/api/v1/auth/session` | 会话探测：`{"via":"jwt"}` 或经网关 `{"via":"gateway","username":...,"admin":...}` |
+| GET | `/api/v1/auth/stream-token` | 刷新 SSE 短票 |
+| GET | `/api/v1/mesh` | Mesh 集群视图（未启用时 `{"enabled":false}`） |
+| GET | `/metrics` | Prometheus（免 JWT，内网监听面） |
+
+### 2.1 AI 设置（GET/PUT `/api/v1/settings/ai`）
+
+```json
+{
+  "ai": {
+    "daily_budget": 100,
+    "cache_ttl_seconds": 600,
+    "decision": {
+      "enabled": true, "embedded": true,
+      "name": "", "base_url": "", "model": "",
+      "timeout_seconds": 0, "instructions": "", "criteria": {},
+      "downgrade_choices": [], "min_confidence": 0.7
+    },
+    "providers": [ { "name": "...", "base_url": "...", "api_key": "***", "model": "...", "lang": "", "timeout_seconds": 0 } ]
+  },
+  "enrich": null
+}
+```
+
+- `decision.embedded: true` = 内嵌 System One 学生模型（编译进二进制，仅默认分诊问题——`instructions`/`criteria`/`downgrade_choices` 必须为空，否则 400）；false/缺省走 `base_url` 远端形态。详见 [决策模型文档](decision-model.md)。
+- 凭证字段（`providers[].api_key`、`enrich[].headers`）读侧恒回 `***`；PUT 回传 `***` = 保留原值（keep-if-masked，与渠道凭证同语义）。
+- 校验失败 400 `{"error":{"code":"invalid"}}`；落盘成功 200 回读侧形状。
+
+## 3. SSE 流
+
+```
+GET /api/stream?token=<stream_token>&since=<unix-ms>
+```
+
+- `stream_token`：登录返回，5 分钟有效，可通过 `POST /api/v1/auth/stream-token` 刷新（EventSource 无法带 header、不便轮换主 JWT，故独立短票）。
+- 事件类型（SSE `event:` 字段）：
+  - `notification` —— 新通知（含 title/body/severity/snapshot_url，Scout 前台消费同一流）
+  - `delivery` —— 送达状态变更（渠道 ok/degraded）
+  - `silence` / `escalation` —— 窗口生效/升级触发（UI 实时徽标）
+- 断线重连：客户端带 `Last-Event-ID` **请求头**（服务端按通知 id 续传）；服务端保留内存环形缓冲最近 512 条。`since=` 查询参数未实现。
+
+## 4. Scout 通知中心 API（M8 已实现）
+
+- `GET /api/v1/notifications?since=&unread=1` 分页拉取：`unread=1` 只返回未读；行内含 `SnapshotURL`/`Source`/`SourceRef`（稳定承诺字段）与 `ReadAt`（null=未读）。
+- `POST /api/v1/notifications/{id}/read` 标记已读（幂等；未知 id 404）。
+- SSE `notification` 事件（§3）与上述行字段一致（同一结构序列化）。
+- Scout 深链协议（点击跳 NVR 回放）在 Scout 侧定义，Bell 只保证 `snapshot_url` 与事件源引用字段稳定。
+
+## 5. 兼容性承诺
+
+- 摄取端点（§1）从 v0.1 起视为**对外稳定契约**：字段只增不改语义。
+- `/api/v1/*` 在 v0.x 阶段允许破坏性调整（生态内唯一消费者是 Scout/UI），v1.0 起冻结。

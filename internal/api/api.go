@@ -1,0 +1,800 @@
+// REST endpoints (docs/api.md §2). JWT for /api/v1/*, stream token for
+// /api/stream. JSON in/out; credentials masked on channel reads.
+package api
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"strconv"
+	"strings"
+	"time"
+
+	"golang.org/x/crypto/bcrypt"
+
+	"github.com/Mi-Bee-Studio/MiBeeBell/internal/auth"
+	"github.com/Mi-Bee-Studio/MiBeeBell/internal/channel"
+	"github.com/Mi-Bee-Studio/MiBeeBell/internal/config"
+	"github.com/Mi-Bee-Studio/MiBeeBell/internal/pipeline"
+	"github.com/Mi-Bee-Studio/MiBeeBell/internal/rule"
+	"github.com/Mi-Bee-Studio/MiBeeBell/internal/store"
+	"github.com/Mi-Bee-Studio/MiBeeBell/pkg/bellapi"
+)
+
+// Handler serves the management API.
+type Handler struct {
+	db              *store.DB
+	auth            *auth.Manager
+	hub             *Hub
+	loginLimiter    *loginLimiter
+	password        string                           // bcrypt hash
+	onReload        func()                           // dispatcher reload hook (may be nil)
+	onSilenceChange func(op string, s store.Silence) // mesh sync hook (may be nil)
+	meshStatusFn    func() any                       // /api/v1/mesh source (may be nil)
+	baseCfg         *config.Config                   // settings API source of truth
+	cfgPath         string                           // yaml path the settings API persists to
+}
+
+// Config assembles the handler.
+type Config struct {
+	DB              *store.DB
+	Auth            *auth.Manager
+	Hub             *Hub
+	Password        string                           // bcrypt hash from config
+	OnReload        func()                           // called after rule/channel mutations (dispatcher reload)
+	OnSilenceChange func(op string, s store.Silence) // mesh sync hook
+	MeshStatus      func() any                       // /api/v1/mesh source
+	BaseCfg         *config.Config                   // settings API source of truth
+	CfgPath         string                           // yaml path for settings persistence
+}
+
+// New builds the handler.
+func New(cfg Config) *Handler {
+	return &Handler{db: cfg.DB, auth: cfg.Auth, hub: cfg.Hub, password: cfg.Password,
+		onReload: cfg.OnReload, onSilenceChange: cfg.OnSilenceChange, meshStatusFn: cfg.MeshStatus,
+		baseCfg: cfg.BaseCfg, cfgPath: cfg.CfgPath, loginLimiter: newLoginLimiter()}
+}
+
+// Register mounts everything under mux.
+func (h *Handler) Register(mux *http.ServeMux) {
+	mux.HandleFunc("/api/v1/auth/login", h.login)
+	mux.HandleFunc("/api/v1/auth/session", h.authed(h.session))
+	mux.HandleFunc("/api/v1/auth/stream-token", h.authed(h.streamToken))
+	mux.HandleFunc("/api/v1/events", h.authed(h.listEvents))
+	mux.HandleFunc("/api/v1/events/", h.authed(h.eventsByID))
+	mux.HandleFunc("/api/v1/notifications", h.authed(h.listNotifications))
+	mux.HandleFunc("/api/v1/notifications/", h.authed(h.notificationsByID))
+	mux.HandleFunc("/api/v1/deliveries", h.authed(h.listDeliveries))
+	mux.HandleFunc("/api/v1/rules", h.authed(h.rules))
+	mux.HandleFunc("/api/v1/rules/", h.authed(h.rulesByID))
+	mux.HandleFunc("/api/v1/channels", h.authed(h.channels))
+	mux.HandleFunc("/api/v1/channels/", h.authed(h.channelsByID))
+	mux.HandleFunc("/api/v1/silences", h.authed(h.silences))
+	mux.HandleFunc("/api/v1/silences/", h.authed(h.silencesByID))
+	mux.HandleFunc("/api/v1/extensions", h.authed(h.extensions))
+	mux.HandleFunc("/api/v1/settings/ai", h.authed(h.settingsAI))
+	mux.HandleFunc("/api/v1/mesh", h.authed(h.meshStatus))
+	mux.HandleFunc("/api/stream", h.stream)
+}
+
+// ── helpers ────────────────────────────────────────────────────────────
+
+func writeJSON(w http.ResponseWriter, status int, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(v)
+}
+
+func writeErr(w http.ResponseWriter, status int, code, msg string) {
+	writeJSON(w, status, map[string]any{"error": map[string]string{"code": code, "message": msg}})
+}
+
+func (h *Handler) authed(next func(http.ResponseWriter, *http.Request)) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		// fnOS gateway path: identity headers are only trusted on the
+		// Unix-socket listener (GatewayAuthMiddleware mount point), where
+		// the gateway has already validated the fnOS desktop session. A
+		// gateway admin passes without any Bell password configured — the
+		// "manage from the NAS desktop, no second login" contract. A fnOS
+		// non-admin user gets a clear 403 (Bell is a single-admin model).
+		if id := gatewayIdentityFrom(r.Context()); id != nil {
+			if !id.Admin {
+				writeErr(w, http.StatusForbidden, "forbidden", "fnOS admin required")
+				return
+			}
+			next(w, r)
+			return
+		}
+		token := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
+		if token == "" || h.auth == nil || h.auth.VerifyToken(token) != nil {
+			writeErr(w, http.StatusUnauthorized, "unauthorized", "valid Bearer token required")
+			return
+		}
+		next(w, r)
+	}
+}
+
+func decodeBody(w http.ResponseWriter, r *http.Request, v any) bool {
+	body, err := io.ReadAll(io.LimitReader(r.Body, 1<<20))
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, "read_body", err.Error())
+		return false
+	}
+	if err := json.Unmarshal(body, v); err != nil {
+		writeErr(w, http.StatusBadRequest, "bad_json", err.Error())
+		return false
+	}
+	return true
+}
+
+func pathID(suffix string) (int64, string) {
+	trimmed := strings.Trim(strings.TrimPrefix(suffix, "/"), "/")
+	if trimmed == "" {
+		return 0, ""
+	}
+	parts := strings.SplitN(trimmed, "/", 2)
+	id, _ := strconv.ParseInt(parts[0], 10, 64)
+	rest := ""
+	if len(parts) > 1 {
+		rest = parts[1]
+	}
+	return id, rest
+}
+
+// ── auth ───────────────────────────────────────────────────────────────
+
+func (h *Handler) login(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeErr(w, http.StatusMethodNotAllowed, "method", "POST only")
+		return
+	}
+	key := clientKey(r)
+	if h.loginLimiter.locked(key) {
+		writeErr(w, http.StatusTooManyRequests, "locked", "too many failed attempts; try again later")
+		return
+	}
+	var req struct {
+		Password string `json:"password"`
+	}
+	if !decodeBody(w, r, &req) {
+		return
+	}
+	if bcrypt.CompareHashAndPassword([]byte(h.password), []byte(req.Password)) != nil {
+		h.loginLimiter.recordFailure(key)
+		writeErr(w, http.StatusUnauthorized, "bad_credentials", "wrong password")
+		return
+	}
+	h.loginLimiter.recordSuccess(key)
+	token, err1 := h.auth.IssueToken()
+	stream, err2 := h.auth.IssueStreamToken()
+	if err1 != nil || err2 != nil {
+		writeErr(w, http.StatusInternalServerError, "issue", "token generation failed")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"token": token, "stream_token": stream})
+}
+
+func (h *Handler) streamToken(w http.ResponseWriter, _ *http.Request) {
+	stream, err := h.auth.IssueStreamToken()
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "issue", err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"stream_token": stream})
+}
+
+// ── read endpoints ─────────────────────────────────────────────────────
+
+func (h *Handler) listEvents(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		writeErr(w, http.StatusMethodNotAllowed, "method", "GET only")
+		return
+	}
+	q := r.URL.Query()
+	limit, _ := strconv.Atoi(q.Get("limit"))
+	evs, err := h.db.ListEvents(r.Context(), store.EventFilter{
+		Since:    parseMS(q.Get("since")),
+		Until:    parseMS(q.Get("until")),
+		Source:   q.Get("source"),
+		Type:     q.Get("type"),
+		Severity: q.Get("severity"),
+		DedupKey: q.Get("dedup_key"),
+		Limit:    limit,
+	})
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "db", err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"events": evs})
+}
+
+func (h *Handler) listNotifications(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		writeErr(w, http.StatusMethodNotAllowed, "method", "GET only")
+		return
+	}
+	q := r.URL.Query()
+	limit, _ := strconv.Atoi(q.Get("limit"))
+	ns, err := h.db.ListNotifications(r.Context(), store.NotificationFilter{
+		Since: parseMS(q.Get("since")), Limit: limit,
+		UnreadOnly: q.Get("unread") == "1" || q.Get("unread") == "true",
+	})
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "db", err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"notifications": ns})
+}
+
+func (h *Handler) listDeliveries(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		writeErr(w, http.StatusMethodNotAllowed, "method", "GET only")
+		return
+	}
+	id := r.URL.Query().Get("notification_id")
+	if id == "" {
+		writeErr(w, http.StatusBadRequest, "missing", "notification_id required")
+		return
+	}
+	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
+	rows, err := h.db.ListDeliveries(r.Context(), id, limit)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "db", err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"deliveries": rows})
+}
+
+// ── rules CRUD ─────────────────────────────────────────────────────────
+
+func (h *Handler) rules(w http.ResponseWriter, r *http.Request) {
+	switch r.Method {
+	case http.MethodGet:
+		rs, err := h.db.ListRules(r.Context())
+		if err != nil {
+			writeErr(w, http.StatusInternalServerError, "db", err.Error())
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"rules": rs})
+	case http.MethodPost:
+		var rl rule.Rule
+		if !decodeBody(w, r, &rl) {
+			return
+		}
+		if rl.Name == "" || len(rl.Channels) == 0 {
+			writeErr(w, http.StatusBadRequest, "missing", "name and channels required")
+			return
+		}
+		rl.Enabled = true
+		rl.NotifyResolved = true
+		if err := h.db.InsertRule(r.Context(), &rl); err != nil {
+			writeErr(w, http.StatusInternalServerError, "db", err.Error())
+			return
+		}
+		h.reload()
+		writeJSON(w, http.StatusCreated, rl)
+	default:
+		writeErr(w, http.StatusMethodNotAllowed, "method", "GET/POST only")
+	}
+}
+
+func (h *Handler) rulesByID(w http.ResponseWriter, r *http.Request) {
+	id, rest := pathID(r.URL.Path[len("/api/v1/rules/"):])
+	if id == 0 {
+		writeErr(w, http.StatusBadRequest, "bad_id", "numeric id required")
+		return
+	}
+	switch r.Method {
+	case http.MethodPut:
+		var rl rule.Rule
+		if !decodeBody(w, r, &rl) {
+			return
+		}
+		rl.ID = id
+		if err := h.db.UpdateRule(r.Context(), &rl); err != nil {
+			statusAndWrite(w, err)
+			return
+		}
+		h.reload()
+		writeJSON(w, http.StatusOK, rl)
+	case http.MethodDelete:
+		if err := h.db.DeleteRule(r.Context(), id); err != nil {
+			statusAndWrite(w, err)
+			return
+		}
+		h.reload()
+		writeJSON(w, http.StatusOK, map[string]string{"status": "deleted"})
+	default:
+		if rest == "" && r.Method == http.MethodGet {
+			rs, _ := h.db.ListRules(r.Context())
+			for i := range rs {
+				if rs[i].ID == id {
+					writeJSON(w, http.StatusOK, rs[i])
+					return
+				}
+			}
+			writeErr(w, http.StatusNotFound, "not_found", "no such rule")
+			return
+		}
+		writeErr(w, http.StatusMethodNotAllowed, "method", "PUT/DELETE/GET only")
+	}
+}
+
+// ── channels CRUD (+test) ──────────────────────────────────────────────
+
+// maskSentinel is the placeholder maskConfig writes over credential values.
+const maskSentinel = "***"
+
+// mergeMaskedConfig restores stored values for incoming values equal to the
+// mask sentinel, so an edit round-trip of an untouched secret is a no-op.
+// Any other JSON shape or parse failure returns the incoming string as-is.
+func mergeMaskedConfig(stored, incoming string) string {
+	if stored == "" || incoming == "" {
+		return incoming
+	}
+	var s, n map[string]string
+	if json.Unmarshal([]byte(stored), &s) != nil || json.Unmarshal([]byte(incoming), &n) != nil {
+		return incoming
+	}
+	changed := false
+	for k, v := range n {
+		if v == maskSentinel {
+			if sv, ok := s[k]; ok && sv != "" {
+				n[k] = sv
+				changed = true
+			}
+		}
+	}
+	if !changed {
+		return incoming
+	}
+	b, err := json.Marshal(n)
+	if err != nil {
+		return incoming
+	}
+	return string(b)
+}
+
+// maskConfig blanks credential-ish keys for API responses.
+func maskConfig(cfgJSON string) string {
+	var m map[string]string
+	if json.Unmarshal([]byte(cfgJSON), &m) != nil {
+		return cfgJSON
+	}
+	for _, k := range []string{"key", "token", "secret", "password", "webhook", "url"} {
+		if v, ok := m[k]; ok && v != "" {
+			m[k] = "***"
+		}
+	}
+	out, _ := json.Marshal(m)
+	return string(out)
+}
+
+func (h *Handler) channels(w http.ResponseWriter, r *http.Request) {
+	switch r.Method {
+	case http.MethodGet:
+		cs, err := h.db.ListChannels(r.Context())
+		if err != nil {
+			writeErr(w, http.StatusInternalServerError, "db", err.Error())
+			return
+		}
+		for i := range cs {
+			cs[i].ConfigJSON = maskConfig(cs[i].ConfigJSON)
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"channels": cs})
+	case http.MethodPost:
+		var c store.Channel
+		if !decodeBody(w, r, &c) {
+			return
+		}
+		if c.Name == "" || c.Type == "" {
+			writeErr(w, http.StatusBadRequest, "missing", "name and type required")
+			return
+		}
+		c.Enabled = true
+		if err := h.db.InsertChannel(r.Context(), &c); err != nil {
+			writeErr(w, http.StatusInternalServerError, "db", err.Error())
+			return
+		}
+		h.reload()
+		writeJSON(w, http.StatusCreated, c)
+	default:
+		writeErr(w, http.StatusMethodNotAllowed, "method", "GET/POST only")
+	}
+}
+
+func (h *Handler) channelsByID(w http.ResponseWriter, r *http.Request) {
+	rest := strings.Trim(r.URL.Path[len("/api/v1/channels/"):], "/")
+	parts := strings.SplitN(rest, "/", 2)
+	nameOrID := parts[0]
+	action := ""
+	if len(parts) > 1 {
+		action = parts[1]
+	}
+
+	if action == "test" {
+		h.channelTest(w, r, nameOrID)
+		return
+	}
+	id, _ := strconv.ParseInt(nameOrID, 10, 64)
+	if id == 0 {
+		writeErr(w, http.StatusBadRequest, "bad_id", "numeric id required")
+		return
+	}
+	switch r.Method {
+	case http.MethodPut:
+		var c store.Channel
+		if !decodeBody(w, r, &c) {
+			return
+		}
+		c.ID = id
+		// keep-if-masked: reads mask credential-ish values with "***", so an
+		// edit round-trip that did not touch the secret must not destroy the
+		// stored config — substitute stored values back for masked ones.
+		if existing, err := h.db.GetChannel(r.Context(), id); err == nil {
+			c.ConfigJSON = mergeMaskedConfig(existing.ConfigJSON, c.ConfigJSON)
+		}
+		if err := h.db.UpdateChannel(r.Context(), &c); err != nil {
+			statusAndWrite(w, err)
+			return
+		}
+		h.reload()
+		writeJSON(w, http.StatusOK, c)
+	case http.MethodDelete:
+		if err := h.db.DeleteChannel(r.Context(), id); err != nil {
+			statusAndWrite(w, err)
+			return
+		}
+		h.reload()
+		writeJSON(w, http.StatusOK, map[string]string{"status": "deleted"})
+	default:
+		writeErr(w, http.StatusMethodNotAllowed, "method", "PUT/DELETE only")
+	}
+}
+
+// channelTest sends a test message through a stored channel, synchronously
+// (bypasses the dispatcher so the caller sees the error).
+func (h *Handler) channelTest(w http.ResponseWriter, r *http.Request, name string) {
+	cs, err := h.db.ListChannels(r.Context())
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "db", err.Error())
+		return
+	}
+	var row *store.Channel
+	for i := range cs {
+		if cs[i].Name == name {
+			row = &cs[i]
+			break
+		}
+	}
+	if row == nil {
+		writeErr(w, http.StatusNotFound, "not_found", "no such channel")
+		return
+	}
+	var cfg map[string]string
+	_ = json.Unmarshal([]byte(row.ConfigJSON), &cfg)
+	ch, err := channel.Build(row.Type, cfg)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, "build", err.Error())
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
+	defer cancel()
+	msg := bellapi.RenderedMessage{
+		Title: "🧪【信息】MiBeeBell 测试通知", Body: "channel test\n— MiBeeBell · admin",
+		Severity: bellapi.SeverityInfo, Lang: "zh-CN",
+	}
+	if err := ch.Send(ctx, msg); err != nil {
+		writeErr(w, http.StatusBadGateway, "send", err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"status": "sent", "channel": name})
+}
+
+// parseDailyWindowAPI validates the "HH:MM-HH:MM" daily silence window
+// (mirrors the pipeline gate's parser; kept local so the API layer does not
+// reach into pipeline internals).
+func parseDailyWindowAPI(s string) (int, int, error) {
+	parts := strings.SplitN(s, "-", 2)
+	if len(parts) != 2 {
+		return 0, 0, fmt.Errorf("bad daily window %q", s)
+	}
+	parse := func(hm string) (int, error) {
+		ps := strings.SplitN(strings.TrimSpace(hm), ":", 2)
+		if len(ps) != 2 {
+			return 0, fmt.Errorf("bad time %q", hm)
+		}
+		h, err1 := strconv.Atoi(strings.TrimSpace(ps[0]))
+		m, err2 := strconv.Atoi(strings.TrimSpace(ps[1]))
+		if err1 != nil || err2 != nil || h < 0 || h > 23 || m < 0 || m > 59 {
+			return 0, fmt.Errorf("bad time %q", hm)
+		}
+		return h*60 + m, nil
+	}
+	start, err := parse(parts[0])
+	if err != nil {
+		return 0, 0, err
+	}
+	end, err := parse(parts[1])
+	if err != nil {
+		return 0, 0, err
+	}
+	return start, end, nil
+}
+
+// ── silences ───────────────────────────────────────────────────────────
+
+func (h *Handler) silences(w http.ResponseWriter, r *http.Request) {
+	switch r.Method {
+	case http.MethodGet:
+		ss, err := h.db.ListSilences(r.Context())
+		if err != nil {
+			writeErr(w, http.StatusInternalServerError, "db", err.Error())
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"silences": ss})
+	case http.MethodPost:
+		var req struct {
+			Match    rule.Match `json:"match"`
+			DedupKey string     `json:"dedup_key"`
+			Duration string     `json:"duration"`
+			StartsAt int64      `json:"starts_at"`
+			EndsAt   int64      `json:"ends_at"`
+			Cron     string     `json:"cron"` // daily window "HH:MM-HH:MM", wraps midnight
+			Comment  string     `json:"comment"`
+		}
+		if !decodeBody(w, r, &req) {
+			return
+		}
+		now := time.Now()
+		s := &store.Silence{Match: req.Match, StartsAt: now, Comment: req.Comment, CreatedBy: "admin"}
+		if req.DedupKey != "" && req.Duration != "" {
+			d, err := time.ParseDuration(req.Duration)
+			if err != nil {
+				writeErr(w, http.StatusBadRequest, "bad_duration", err.Error())
+				return
+			}
+			s.Match.Tags = nil
+			s.EndsAt = now.Add(d)
+			s.Comment = fmt.Sprintf("quick silence %s (%s)", req.DedupKey, req.Duration)
+		} else {
+			if req.StartsAt > 0 {
+				s.StartsAt = time.UnixMilli(req.StartsAt)
+			}
+			if req.EndsAt > 0 {
+				s.EndsAt = time.UnixMilli(req.EndsAt)
+			} else {
+				s.EndsAt = now.Add(time.Hour)
+			}
+		}
+		if req.Cron != "" {
+			if _, _, err := parseDailyWindowAPI(req.Cron); err != nil {
+				writeErr(w, http.StatusBadRequest, "bad_cron", err.Error())
+				return
+			}
+			s.CronExpr = req.Cron
+			// A daily window ignores the absolute bounds; keep the row honest
+			// with a nominal day so list views still sort sensibly.
+			s.StartsAt = now
+			s.EndsAt = now.Add(24 * time.Hour)
+		}
+		if !s.EndsAt.After(s.StartsAt) {
+			writeErr(w, http.StatusBadRequest, "bad_window", "ends must be after starts")
+			return
+		}
+		if err := h.db.InsertSilence(r.Context(), s); err != nil {
+			writeErr(w, http.StatusInternalServerError, "db", err.Error())
+			return
+		}
+		if h.onSilenceChange != nil {
+			h.onSilenceChange("upsert", *s)
+		}
+		writeJSON(w, http.StatusCreated, s)
+	default:
+		writeErr(w, http.StatusMethodNotAllowed, "method", "GET/POST only")
+	}
+}
+
+func (h *Handler) silencesByID(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodDelete {
+		writeErr(w, http.StatusMethodNotAllowed, "method", "DELETE only")
+		return
+	}
+	id, _ := strconv.ParseInt(strings.Trim(r.URL.Path[len("/api/v1/silences/"):], "/"), 10, 64)
+	if id == 0 {
+		writeErr(w, http.StatusBadRequest, "bad_id", "numeric id required")
+		return
+	}
+	// fetch before delete so mesh deletion can match by content
+	deleted := h.findSilence(id)
+	if err := h.db.DeleteSilence(r.Context(), id); err != nil {
+		statusAndWrite(w, err)
+		return
+	}
+	if h.onSilenceChange != nil && deleted != nil {
+		h.onSilenceChange("delete", *deleted)
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"status": "deleted"})
+}
+
+func (h *Handler) findSilence(id int64) *store.Silence {
+	list, err := h.db.ListSilences(context.Background())
+	if err != nil {
+		return nil
+	}
+	for i := range list {
+		if list[i].ID == id {
+			return &list[i]
+		}
+	}
+	return nil
+}
+
+// ── extensions (ADR-028 audit) ─────────────────────────────────────────
+
+func (h *Handler) extensions(w http.ResponseWriter, _ *http.Request) {
+	writeJSON(w, http.StatusOK, map[string]any{
+		"channel_types": channel.Types(),
+		"processors":    pipeline.Names(),
+	})
+}
+
+// meshStatus reports the cluster view (nil when mesh is disabled).
+func (h *Handler) meshStatus(w http.ResponseWriter, _ *http.Request) {
+	if h.meshStatusFn == nil {
+		writeJSON(w, http.StatusOK, map[string]any{"enabled": false})
+		return
+	}
+	writeJSON(w, http.StatusOK, h.meshStatusFn())
+}
+
+// ── SSE stream ─────────────────────────────────────────────────────────
+
+func (h *Handler) stream(w http.ResponseWriter, r *http.Request) {
+	token := r.URL.Query().Get("token")
+	if token == "" || h.auth == nil || h.auth.VerifyStreamToken(token) != nil {
+		writeErr(w, http.StatusUnauthorized, "unauthorized", "valid stream_token required")
+		return
+	}
+	flusher, ok := w.(http.Flusher)
+	if !ok {
+		writeErr(w, http.StatusInternalServerError, "streaming", "streaming unsupported")
+		return
+	}
+	w.Header().Set("Content-Type", "text/event-stream")
+	w.Header().Set("Cache-Control", "no-cache")
+	w.Header().Set("Connection", "keep-alive")
+
+	after := uint64(0)
+	if v, err := strconv.ParseUint(r.Header.Get("Last-Event-ID"), 10, 64); err == nil {
+		after = v
+	}
+	for _, ev := range h.hub.Replay(after) {
+		writeSSE(w, ev)
+	}
+	flusher.Flush()
+
+	ch, cancel := h.hub.Subscribe()
+	defer cancel()
+	heartbeat := time.NewTicker(15 * time.Second)
+	defer heartbeat.Stop()
+	for {
+		select {
+		case <-r.Context().Done():
+			return
+		case ev := <-ch:
+			writeSSE(w, ev)
+			flusher.Flush()
+		case <-heartbeat.C:
+			_, _ = io.WriteString(w, ": ping\n\n")
+			flusher.Flush()
+		}
+	}
+}
+
+func writeSSE(w io.Writer, ev hubEvent) {
+	_, _ = fmt.Fprintf(w, "id: %d\nevent: %s\ndata: %s\n\n", ev.ID, ev.Kind, ev.Data)
+}
+
+// ── misc ───────────────────────────────────────────────────────────────
+
+func (h *Handler) reload() {
+	if h.onReload != nil {
+		h.onReload()
+	}
+}
+
+func statusAndWrite(w http.ResponseWriter, err error) {
+	if errors.Is(err, sql.ErrNoRows) {
+		writeErr(w, http.StatusNotFound, "not_found", "no such row")
+		return
+	}
+	writeErr(w, http.StatusInternalServerError, "db", err.Error())
+}
+
+func parseMS(s string) int64 {
+	if s == "" {
+		return 0
+	}
+	v, err := strconv.ParseInt(s, 10, 64)
+	if err != nil {
+		return 0
+	}
+	return v
+}
+
+// notificationsByID serves the Scout notification-center sub-resources
+// (api.md §4): POST /api/v1/notifications/{id}/read.
+func (h *Handler) notificationsByID(w http.ResponseWriter, r *http.Request) {
+	rest := strings.Trim(strings.TrimPrefix(r.URL.Path, "/api/v1/notifications/"), "/")
+	id, action, _ := strings.Cut(rest, "/")
+	if id == "" {
+		writeErr(w, http.StatusBadRequest, "bad_id", "notification id required")
+		return
+	}
+	if action != "read" || r.Method != http.MethodPost {
+		writeErr(w, http.StatusMethodNotAllowed, "method", "POST /{id}/read only")
+		return
+	}
+	if err := h.db.MarkNotificationRead(r.Context(), id); err != nil {
+		statusAndWrite(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"status": "read", "id": id})
+}
+
+// eventsByID serves POST /api/v1/events/{id}/feedback (api.md §2, Scout
+// reaction buttons). The event's latest notification receives the feedback
+// (feedback.notification_id FK, ADR-020).
+func (h *Handler) eventsByID(w http.ResponseWriter, r *http.Request) {
+	rest := strings.Trim(strings.TrimPrefix(r.URL.Path, "/api/v1/events/"), "/")
+	id, action, _ := strings.Cut(rest, "/")
+	if id == "" {
+		writeErr(w, http.StatusBadRequest, "bad_id", "event id required")
+		return
+	}
+	if action != "feedback" || r.Method != http.MethodPost {
+		writeErr(w, http.StatusMethodNotAllowed, "method", "POST /{id}/feedback only")
+		return
+	}
+	var req struct {
+		Action string `json:"action"`
+		Actor  string `json:"actor"`
+	}
+	if !decodeBody(w, r, &req) {
+		return
+	}
+	switch req.Action {
+	case "confirm", "false_positive", "ack":
+	default:
+		writeErr(w, http.StatusBadRequest, "action", "action must be confirm|false_positive|ack")
+		return
+	}
+	n, err := h.db.LatestNotificationForEvent(r.Context(), id)
+	if err != nil {
+		statusAndWrite(w, err)
+		return
+	}
+	if err := h.db.InsertFeedback(r.Context(), n.ID, req.Action, req.Actor); err != nil {
+		writeErr(w, http.StatusInternalServerError, "db", err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"status": "recorded", "notification_id": n.ID})
+}
+
+// session reports how the caller is authenticated. The SPA probes it on
+// startup when no stored token exists: a 200 via the fnOS gateway means the
+// app was opened from the NAS desktop and needs no login screen.
+func (h *Handler) session(w http.ResponseWriter, r *http.Request) {
+	if id := gatewayIdentityFrom(r.Context()); id != nil {
+		writeJSON(w, http.StatusOK, map[string]any{
+			"via": "gateway", "username": id.Username, "admin": id.Admin,
+		})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"via": "jwt", "admin": true})
+}

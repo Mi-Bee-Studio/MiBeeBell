@@ -1,0 +1,15 @@
+/mibee-bell
+/mibee-bell.exe
+*.db
+*.db-wal
+*.db-shm
+coverage.out
+/dist/
+/web/node_modules/
+*.log
+config.local.yaml
+bin/
+deploy/fnos/out/
+
+# 本地 agent 说明，绝不入库（含内网信息）
+AGENTS.md

@@ -1,0 +1,51 @@
+# 决策记录（ADR）
+
+> 更新：2026-10-23 owner 评审拍板（"SQLite 路线 + 预留 psql 迁移；其余按推荐；TDD ≥85% 覆盖率 + 质量门禁；渠道/算法/AI 接入式扩展"）——原 OPEN-1~12 全部转正为 ADR-014~025，新增要求落为 ADR-026~028。**设计已锁定，开发按 [roadmap-v0.1.md](roadmap-v0.1.md) M1 开工。**
+
+## 已定决策（DECIDED）
+
+### 立项层（调研已定）
+
+| # | 决策 | 依据 |
+|---|---|---|
+| ADR-001 | Go 1.26 单二进制、CGO_ENABLED=0、linux/arm64+armv7+amd64 | 调研 C1；树莓派 3B 512MB 常驻 <80MB |
+| ADR-002 | SQLite 用 modernc.org/sqlite（纯 Go），内嵌迁移 | 生态同款（NVR/Steward） |
+| ADR-003 | AGPL-3.0，无非商用条款 | 生态一致性；PushDeer 许可自伤的反面 |
+| ADR-004 | **零云依赖**：任何功能不依赖运营方云服务中转 | Grafana OnCall"伪自托管"尸检结论 |
+| ADR-005 | MQTT 摄取一等公民（订阅 `mibee/health/+`、`mibee/event/+`） | NVR 已在 MQTT 上发事件；全网无竞品满足 |
+| ADR-006 | 兼容白嫖三件套：Alertmanager JSON、Bark 路由、通用 webhook | 存量生态零成本接入 |
+| ADR-007 | 背压策略：有界队列满丢最旧，永不阻塞发布者 | NVR eventbus 同款语义 |
+| ADR-008 | 渠道插件化（一渠道一文件一接口），重试/限速/审计集中在 dispatch | 平台政策风险隔离 |
+| ADR-009 | L0 纯算法永远在线；AI（L1/L2）只增强、可关闭、日预算熔断 | 调研 §6 三铁律 |
+| ADR-010 | 不做：监控/拨测/排班/多租户/自研 App 客户端 | 最小维护面 |
+| ADR-011 | 单一代码库，开源即产品；商业化（若有）只挂生态增值 | 双轨制成本死法免疫 |
+| ADR-012 | 命名 MiBeeBell（蜂铃），端口 :9080 | 已检索无同名；与生态既有服务端口错开 |
+| ADR-013 | 双远端：GitHub（主）+ 自建 Gitea（镜像），推送两端 | 2026-10-23 立项建仓 |
+
+### 评审拍板（2026-10-23，原 OPEN-1~12）
+
+| # | 决策（原问题） | 结论 |
+|---|---|---|
+| ADR-014 | 规则/渠道存储 | **方案 A**：v0.1 起存 SQLite，config.yaml 仅首启 seed + 引导配置；UI 从第一天可编辑；`export` 子命令反向导出 YAML |
+| ADR-015 | 认证 | 单管理员 admin + bcrypt + JWT 12h（生态同款）；按人路由留 v1.0 |
+| ADR-016 | Bark 范围 | v0.1 仅路由兼容（转发用户自建/公共服务）；内置 APNs 直推 v0.3 评估 |
+| ADR-017 | 恢复通知 | 只发给发过对应告警的渠道（配对 dedup_key）+ rule 级 `notify_resolved`（默认 true） |
+| ADR-018 | SSE 鉴权 | 5 分钟 stream_token（可刷新）；不引入内网免鉴权模式 |
+| ADR-019 | 升级计时 | 持久化 `escalations` 表，重启恢复 |
+| ADR-020 | 保留策略 | events 30d / notifications 90d / deliveries 30d / feedback 永久，每日清理 |
+| ADR-021 | v0.1 渠道 | 8 个：wecom/dingtalk/feishu 机器人、SMTP、Telegram、Slack、Discord、通用 Webhook + `scout` 占位 |
+| ADR-022 | 前端 | Svelte 5 + Vite + go:embed，暗色优先，zh/en，三页 + 登录 |
+| ADR-023 | CI | GitHub Actions：lint → vet → test+coverage 门禁 → build 矩阵；tag 触发 goreleaser；Gitea 端无 CI |
+| ADR-024 | 验收环境 | 局域网 ARM64 小主机双节点（端口 9080 与其他服务不冲突）承载 v0.1 端到端验收 |
+| ADR-025 | MQTT 白名单 | `health/*`、`camera.added`、`camera.quality`、`storage.health.changed`；AI 侦测类走 NVR webhook 直投；实现时对 NVR `status_publisher` 再核一遍 |
+
+### 新增要求（2026-10-23 owner 提出）
+
+| # | 决策 | 落点 |
+|---|---|---|
+| ADR-026 | **SQLite 为 v0.1 唯一驱动，但存储层第一天起按 PostgreSQL 可迁移设计**：仓储走 `database/sql`（不绑 modernc API）；SQL 全 ANSI（unix-ms 整数时间戳、TEXT JSON 应用侧编解码、`RETURNING id`）；占位符写 `?` 由 rebind 层转 `$n`；迁移文件 `migrations/sqlite/` 与 `migrations/postgres/` 双目录同步维护；`storage.driver` 配置位预留（填 `postgres` 时 v0.1 fail-fast 提示未实现）。禁用 SQLite 方言函数（json_extract/strftime 等） | [data-model.md](data-model.md) §1a |
+| ADR-027 | **TDD + 覆盖率门禁 ≥85% + 质量门禁**：红-绿-重构流程；`internal/` 总覆盖率 ≥85%，pipeline/rule/dispatch/store 每包 ≥80%（atomic 模式，CI 硬门禁）；golangci-lint 全套门禁（errcheck/staticcheck/revive/gosec 等）不过即拒 | [quality.md](quality.md) |
+| ADR-028 | **扩展架构三轴，全部接入式**：①渠道（Channel 插件注册）②算法（Processor 插件接入管道，四道闸与 L0 自身也实现该接口）③AI（Analyzer 中间入口，L1/L2 供应商经注册 + OpenAI 兼容配置接入，永不闸门化）；另有运行时 HTTP 接入（免编译）：webhook 渠道 + `http_enrich` processor（v0.2） | [extensibility.md](extensibility.md) |
+| ADR-029 | **Mesh 高可用（owner 2026-10-23："告警通知的不能挂"）**：全活无主 mesh（2–5 节点全自治 + MQTT 天然多播摄取 + webhook 多端点）+ 跨节点 claim 租约协议（通知唯一性 + 死亡接管）+ 死亡开关（peer 心跳互告 node_down，外部 watchdog 兜底全灭）+ silences 强制同步/rules drift 检测；**重复通知优于静默**；单机模式仍为一等公民（mesh 空配置）。v0.1 预留 `events.node` 与 `mesh:` 配置段，落地 v0.2 M6 | [mesh.md](mesh.md) |
+| ADR-030 | **渠道凭证落库加密（AES-256-GCM）**：`internal/secret` 提供 `enc:<base64(nonce+ct)>` 封装；主密钥 `crypto.key`（base64 32 字节）配置于 config.yaml，`MIBEEBELL_KEY` 环境变量可覆盖；store 层写时加密敏感键（key/token/secret/password/webhook/url）、读时按前缀解密（任意键名的 enc: 值均可解）；无密钥 = 明文直通（向后兼容），已加密库缺/错密钥在启动 channels load 时 fail-fast；`mibee-bell encrypt-config` 子命令生成密钥 + 存量迁移（幂等）；API/日志输出仍一律 `***` 脱敏 | [data-model.md](data-model.md) §4 |
+| ADR-031 | **AI 增强包 L2（openai_compat Analyzer）**：`ai.providers` 配 OpenAI 兼容端点（api_key 支持 enc: 密文）；enrich Processor（ADR-028 轴三挂点）内置调研 §6.5 五机制——日预算熔断（UTC 日计数，触顶发 `mibee-bell/ai.budget_exhausted` 内部事件走普通管道）、簇键缓存（dedup_key TTL 复用）、漏斗由四闸前置结构性保证；三铁律=默认关闭/永不闸门/2s 超时降级 L0；severity_hint 只降不升且原值入 `ai_severity_from` 标签；反馈闭环调参留 v1.0 | [extensibility.md](extensibility.md) §4 |

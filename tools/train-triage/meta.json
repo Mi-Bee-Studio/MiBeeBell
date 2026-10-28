@@ -1,0 +1,14 @@
+{
+ "train_n": 902,
+ "held_n": 99,
+ "agreement": 0.6263,
+ "per_class": {
+  "likely_false_alarm": "18/27",
+  "normal_fluctuation": "31/52",
+  "needs_attention": "13/20"
+ },
+ "buckets": 131072,
+ "min_conf": 0.1,
+ "held_conf_p10": 0.55,
+ "held_conf_median": 0.849
+}

@@ -1,0 +1,292 @@
+package pipeline
+
+import (
+	"context"
+	"fmt"
+	"log/slog"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/Mi-Bee-Studio/MiBeeBell/internal/store"
+	"github.com/Mi-Bee-Studio/MiBeeBell/pkg/bellapi"
+)
+
+// ── gate 1: silence ────────────────────────────────────────────────────
+
+// silenceGate drops events inside a maintenance window (docs/pipeline.md
+// §2.1). Resolved events never silence (a resolve must stay visible).
+// The gate fails open: on lookup error the event passes.
+type silenceGate struct {
+	source func(ctx context.Context) ([]store.Silence, error)
+	logger *slog.Logger
+	clock  func() time.Time
+}
+
+func newSilenceGate(source func(ctx context.Context) ([]store.Silence, error), logger *slog.Logger, clock func() time.Time) *silenceGate {
+	if logger == nil {
+		logger = slog.Default()
+	}
+	if clock == nil {
+		clock = time.Now
+	}
+	return &silenceGate{source: source, logger: logger, clock: clock}
+}
+
+func (g *silenceGate) Name() string         { return "silence" }
+func (g *silenceGate) Stage() bellapi.Stage { return bellapi.StagePostRoute }
+
+func (g *silenceGate) Process(ctx context.Context, ev *bellapi.Event, _ bellapi.PipelineState) (bellapi.Decision, error) {
+	if ev.IsResolved() {
+		return bellapi.Decision{}, nil
+	}
+	list, err := g.source(ctx)
+	if err != nil {
+		g.logger.Warn("silence lookup failed, failing open", "err", err)
+		return bellapi.Decision{}, nil
+	}
+	now := g.clock()
+	for _, s := range list {
+		if !activeWindow(s, now) {
+			continue
+		}
+		if s.Match.Matches(ev) {
+			return bellapi.Decision{Drop: true, Reason: fmt.Sprintf("silence #%d", s.ID)}, nil
+		}
+	}
+	return bellapi.Decision{}, nil
+}
+
+// activeWindow reports whether a silence covers now: an absolute
+// starts_at..ends_at window, or the daily "HH:MM-HH:MM" cron form
+// (wrapping midnight supported).
+func activeWindow(s store.Silence, now time.Time) bool {
+	if s.CronExpr != "" {
+		start, end, err := parseDailyWindow(s.CronExpr)
+		if err != nil {
+			return false
+		}
+		m := now.Hour()*60 + now.Minute()
+		if start <= end {
+			return m >= start && m < end
+		}
+		return m >= start || m < end // e.g. 23:00-06:00
+	}
+	return !now.Before(s.StartsAt) && now.Before(s.EndsAt)
+}
+
+// parseDailyWindow parses "HH:MM-HH:MM" into minutes of day.
+func parseDailyWindow(s string) (int, int, error) {
+	parts := strings.SplitN(s, "-", 2)
+	if len(parts) != 2 {
+		return 0, 0, fmt.Errorf("bad daily window %q", s)
+	}
+	start, err := parseHM(parts[0])
+	if err != nil {
+		return 0, 0, err
+	}
+	end, err := parseHM(parts[1])
+	if err != nil {
+		return 0, 0, err
+	}
+	return start, end, nil
+}
+
+func parseHM(s string) (int, error) {
+	parts := strings.SplitN(strings.TrimSpace(s), ":", 2)
+	if len(parts) != 2 {
+		return 0, fmt.Errorf("bad HH:MM %q", s)
+	}
+	h, err := strconv.Atoi(parts[0])
+	if err != nil || h < 0 || h > 23 {
+		return 0, fmt.Errorf("bad hour in %q", s)
+	}
+	m, err := strconv.Atoi(parts[1])
+	if err != nil || m < 0 || m > 59 {
+		return 0, fmt.Errorf("bad minute in %q", s)
+	}
+	return h*60 + m, nil
+}
+
+// ── gate 2: dedup ──────────────────────────────────────────────────────
+
+// dedupGate merges repeated events with the same dedup key within the rule's
+// window: the first passes, repeats drop while the merged count is written
+// back onto the newest events row (×N history). Resolved events bypass.
+type dedupGate struct {
+	window time.Duration // fallback when the rule has no override
+	db     *store.DB
+	clock  func() time.Time
+
+	mu     sync.Mutex
+	seen   map[string]time.Time
+	counts map[string]int
+}
+
+func newDedupGate(db *store.DB, window time.Duration, clock func() time.Time) *dedupGate {
+	if window <= 0 {
+		window = time.Minute
+	}
+	if clock == nil {
+		clock = time.Now
+	}
+	return &dedupGate{window: window, db: db, clock: clock, seen: map[string]time.Time{}, counts: map[string]int{}}
+}
+
+func (g *dedupGate) Name() string         { return "dedup" }
+func (g *dedupGate) Stage() bellapi.Stage { return bellapi.StagePostRoute }
+
+func (g *dedupGate) Process(ctx context.Context, ev *bellapi.Event, st bellapi.PipelineState) (bellapi.Decision, error) {
+	if ev.IsResolved() {
+		return bellapi.Decision{}, nil
+	}
+	window := g.window
+	if fs, ok := st.(*State); ok {
+		if rl := fs.Rule(); rl != nil && rl.DedupSeconds > 0 {
+			window = time.Duration(rl.DedupSeconds) * time.Second
+		}
+	}
+	now := g.clock()
+	key := ev.DedupKey
+
+	g.mu.Lock()
+	last, seen := g.seen[key]
+	if seen && now.Sub(last) < window {
+		g.counts[key]++
+		count := g.counts[key]
+		g.seen[key] = now
+		g.mu.Unlock()
+		if g.db != nil {
+			if err := g.db.UpdateEventDedupCount(ctx, key, count); err != nil {
+				return bellapi.Decision{}, fmt.Errorf("dedup count writeback: %w", err)
+			}
+		}
+		return bellapi.Decision{Drop: true, Reason: fmt.Sprintf("dedup ×%d", count)}, nil
+	}
+	g.seen[key] = now
+	g.counts[key] = 1
+	g.mu.Unlock()
+	return bellapi.Decision{}, nil
+}
+
+// ── gate 3: cooldown ───────────────────────────────────────────────────
+
+// cooldownGate throttles re-occurring alerts (anti-flap). Semantics:
+//   - in-process: per (rule × source_ref) precise window — different
+//     cameras under one rule never throttle each other;
+//   - after restart: the persisted rule-level anchor (rules.last_triggered_at,
+//     written by the runner on every pass) throttles the whole rule for the
+//     remaining window — same recovery semantics as Steward's
+//     notification_rules.cooldown_minutes.
+//
+// Resolved events bypass (they must never be throttled).
+type cooldownGate struct {
+	db     *store.DB
+	clock  func() time.Time
+	logger *slog.Logger
+
+	mu   sync.Mutex
+	last map[string]time.Time // "ruleID|sourceRef" → last pass
+}
+
+func newCooldownGate(db *store.DB, logger *slog.Logger, clock func() time.Time) *cooldownGate {
+	if logger == nil {
+		logger = slog.Default()
+	}
+	if clock == nil {
+		clock = time.Now
+	}
+	return &cooldownGate{db: db, clock: clock, logger: logger, last: map[string]time.Time{}}
+}
+
+func (g *cooldownGate) Name() string         { return "cooldown" }
+func (g *cooldownGate) Stage() bellapi.Stage { return bellapi.StagePostRoute }
+
+func (g *cooldownGate) Process(ctx context.Context, ev *bellapi.Event, st bellapi.PipelineState) (bellapi.Decision, error) {
+	if ev.IsResolved() {
+		return bellapi.Decision{}, nil
+	}
+	fs, ok := st.(*State)
+	if !ok {
+		return bellapi.Decision{}, nil
+	}
+	rl := fs.Rule()
+	if rl == nil {
+		return bellapi.Decision{}, nil
+	}
+	window := time.Duration(rl.CooldownSeconds) * time.Second
+	now := g.clock()
+	key := fmt.Sprintf("%d|%s", rl.ID, ev.SourceRef)
+
+	g.mu.Lock()
+	if t, seen := g.last[key]; seen && now.Sub(t) < window {
+		g.mu.Unlock()
+		return bellapi.Decision{Drop: true, Reason: fmt.Sprintf("cooldown %s of %s (ref)", now.Sub(t).Truncate(time.Second), window)}, nil
+	}
+	g.mu.Unlock()
+
+	// restart path: rule-level persisted anchor
+	if g.db != nil {
+		anchor, err := g.db.RuleLastTriggered(ctx, rl.ID)
+		if err != nil {
+			g.logger.Warn("cooldown anchor read failed, failing open", "rule", rl.Name, "err", err)
+		} else if !anchor.IsZero() && now.Sub(anchor) < window {
+			return bellapi.Decision{Drop: true, Reason: fmt.Sprintf("cooldown %s of %s (restart anchor)", now.Sub(anchor).Truncate(time.Second), window)}, nil
+		}
+	}
+	return bellapi.Decision{}, nil
+}
+
+// MarkPassed records a pass so subsequent events of the same rule×ref are
+// throttled without touching the database (the runner also persists the
+// rule-level anchor separately).
+func (g *cooldownGate) MarkPassed(ruleID int64, sourceRef string, at time.Time) {
+	g.mu.Lock()
+	g.last[fmt.Sprintf("%d|%s", ruleID, sourceRef)] = at
+	g.mu.Unlock()
+}
+
+// ── sustained-N filter (L0, gate 0.5) ──────────────────────────────────
+
+// persistFilterGate requires N occurrences of a dedup key within its window
+// before warning-or-lower events may notify (single-sample glitches never
+// page anyone). error/critical always pass.
+type persistFilterGate struct {
+	window time.Duration
+	defltN int
+	clock  func() time.Time
+}
+
+func newPersistFilter(window time.Duration, defltN int, clock func() time.Time) *persistFilterGate {
+	if window <= 0 {
+		window = 10 * time.Minute
+	}
+	if defltN <= 0 {
+		defltN = 3
+	}
+	if clock == nil {
+		clock = time.Now
+	}
+	return &persistFilterGate{window: window, defltN: defltN, clock: clock}
+}
+
+func (g *persistFilterGate) Name() string         { return "persist_filter" }
+func (g *persistFilterGate) Stage() bellapi.Stage { return bellapi.StagePostRoute }
+
+func (g *persistFilterGate) Process(_ context.Context, ev *bellapi.Event, st bellapi.PipelineState) (bellapi.Decision, error) {
+	if ev.IsResolved() || bellapi.SeverityRank(ev.Severity) > bellapi.SeverityRank(bellapi.SeverityWarning) {
+		return bellapi.Decision{}, nil
+	}
+	n := g.defltN
+	if fs, ok := st.(*State); ok {
+		if rl := fs.Rule(); rl != nil && rl.PersistFilter > 0 {
+			n = rl.PersistFilter
+		}
+	}
+	count := len(st.RecentEvents(ev.DedupKey, g.window))
+	if count < n {
+		return bellapi.Decision{Drop: true, Reason: fmt.Sprintf("persist_filter %d/%d", count, n)}, nil
+	}
+	return bellapi.Decision{}, nil
+}

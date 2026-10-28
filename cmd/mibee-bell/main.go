@@ -1,0 +1,606 @@
+// Command mibee-bell is the MiBee ecosystem alert notification hub.
+//
+// Pipeline (docs/architecture.md §2):
+//
+//	ingest (MQTT / webhook / Alertmanager / Bark-compat)
+//	  → normalize Event → route rules → dedup / cooldown / escalation / silence
+//	  → channel dispatch (wecom / dingtalk / feishu / smtp / telegram / ... + scout)
+package main
+
+import (
+	"bufio"
+	"context"
+	"encoding/base64"
+	"errors"
+	"flag"
+	"fmt"
+	"log/slog"
+	"net"
+	"net/http"
+	"os"
+	"os/signal"
+	"strings"
+	"syscall"
+	"time"
+
+	"github.com/Mi-Bee-Studio/MiBeeBell/internal/ai"
+	"github.com/Mi-Bee-Studio/MiBeeBell/internal/ai/embedded"
+	"github.com/Mi-Bee-Studio/MiBeeBell/internal/api"
+	"github.com/Mi-Bee-Studio/MiBeeBell/internal/auth"
+	"github.com/Mi-Bee-Studio/MiBeeBell/internal/channel"
+	"github.com/Mi-Bee-Studio/MiBeeBell/internal/config"
+	"github.com/Mi-Bee-Studio/MiBeeBell/internal/dispatch"
+	"github.com/Mi-Bee-Studio/MiBeeBell/internal/eventbus"
+	"github.com/Mi-Bee-Studio/MiBeeBell/internal/ingest/alertmanager"
+	"github.com/Mi-Bee-Studio/MiBeeBell/internal/ingest/bark"
+	"github.com/Mi-Bee-Studio/MiBeeBell/internal/ingest/grafana"
+	"github.com/Mi-Bee-Studio/MiBeeBell/internal/ingest/mqtt"
+	"github.com/Mi-Bee-Studio/MiBeeBell/internal/ingest/pagerduty"
+	"github.com/Mi-Bee-Studio/MiBeeBell/internal/ingest/simple"
+	"github.com/Mi-Bee-Studio/MiBeeBell/internal/ingest/webhook"
+	"github.com/Mi-Bee-Studio/MiBeeBell/internal/mesh"
+	"github.com/Mi-Bee-Studio/MiBeeBell/internal/metrics"
+	"github.com/Mi-Bee-Studio/MiBeeBell/internal/pipeline"
+	"github.com/Mi-Bee-Studio/MiBeeBell/internal/render"
+	"github.com/Mi-Bee-Studio/MiBeeBell/internal/rule"
+	"github.com/Mi-Bee-Studio/MiBeeBell/internal/secret"
+	"github.com/Mi-Bee-Studio/MiBeeBell/internal/seed"
+	"github.com/Mi-Bee-Studio/MiBeeBell/internal/store"
+	"github.com/Mi-Bee-Studio/MiBeeBell/pkg/bellapi"
+	"github.com/Mi-Bee-Studio/MiBeeBell/web"
+)
+
+var version = "dev"
+
+func main() {
+	os.Exit(run(os.Args[1:]))
+}
+
+func run(args []string) int {
+	if len(args) > 0 && args[0] == "hash-password" {
+		return runHashPassword(args[1:])
+	}
+	if len(args) > 0 && args[0] == "encrypt-config" {
+		return runEncryptConfig(args[1:])
+	}
+
+	fs := flag.NewFlagSet("mibee-bell", flag.ExitOnError)
+	configPath := fs.String("config", "config.yaml", "config file path (missing file = zero-config defaults)")
+	listen := fs.String("listen", "", "override server.listen")
+	showVersion := fs.Bool("version", false, "print version and exit")
+	_ = fs.Parse(args)
+
+	if *showVersion {
+		fmt.Println("mibee-bell", version)
+		return 0
+	}
+
+	logger := slog.New(slog.NewTextHandler(os.Stderr, nil))
+	slog.SetDefault(logger)
+
+	cfg, err := config.Load(*configPath)
+	if err != nil {
+		logger.Error("config", "err", err)
+		return 1
+	}
+	if *listen != "" {
+		cfg.Server.Listen = *listen
+	}
+	if cfg.Auth.PasswordHash == "" {
+		logger.Warn("auth.password_hash empty: API/UI login disabled until you run `mibee-bell hash-password` and set it in config.yaml")
+	}
+
+	db, err := store.Open(cfg.Storage)
+	if err != nil {
+		logger.Error("storage", "err", err)
+		return 1
+	}
+	var dbCrypto *secret.Cipher
+	defer func() { _ = db.Close() }()
+	// Channel-credential cipher (data-model.md §4): optional until the
+	// operator sets crypto.key; enc: rows fail loudly without it.
+	if key := cfg.Crypto.EffectiveKey(); key != "" {
+		c, err := secret.FromBase64(key)
+		if err != nil {
+			logger.Error("crypto.key", "err", err)
+			return 1
+		}
+		db.SetCrypto(c)
+		dbCrypto = c
+	}
+	if err := db.Migrate(context.Background()); err != nil {
+		logger.Error("migrate", "err", err)
+		return 1
+	}
+
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	// First-boot seed (ADR-014)
+	if err := seed.Run(ctx, db, cfg, logger); err != nil {
+		logger.Error("seed", "err", err)
+		return 1
+	}
+
+	node := cfg.Mesh.NodeName
+	if node == "" {
+		if hn, err := os.Hostname(); err == nil {
+			node = hn
+		}
+	}
+
+	// SSE hub: runner + dispatcher publish, /api/stream subscribes
+	hub := api.NewHub(512)
+
+	// The event bus exists before the mesh so lifecycle events (node_down)
+	// flow through the same sink + pipeline as any source.
+	bus := eventbus.New(1024)
+
+	// Mesh HA (ADR-029): all-active cluster, claim leases, dead-man switch.
+	var meshNode *mesh.Node
+	if cfg.Mesh.Enabled {
+		meshNode = mesh.New(mesh.Config{
+			BindAddr: "0.0.0.0", NodeName: node, BindPort: cfg.Mesh.BindPort,
+			Peers: cfg.Mesh.Peers, Bus: bus, DB: db, Logger: logger,
+		})
+		if err := meshNode.Start(); err != nil {
+			logger.Error("mesh start failed", "err", err)
+			return 1
+		}
+		logger.Info("mesh enabled", "node", node, "bind_port", cfg.Mesh.BindPort, "peers", cfg.Mesh.Peers)
+	}
+
+	// Renderer (SMTP bodies share the HTML wrapper)
+	renderer := &render.Renderer{}
+	channel.SetBodyRenderer(renderer.HTML)
+
+	// Dispatcher (delivery worker pool)
+	disp := dispatch.New(dispatch.Config{
+		Store: db, Logger: logger, Renderer: renderer,
+		OnEvent: func(kind string, payload any) {
+			hub.Publish(kind, payload)
+			if m, ok := payload.(map[string]any); ok {
+				if ch, _ := m["channel"].(string); ch != "" {
+					if st, _ := m["status"].(string); st != "" {
+						metrics.Deliveries.WithLabelValues(ch, st).Inc()
+					}
+				}
+			}
+		},
+	})
+	if meshNode != nil {
+		gate := meshNode
+		disp.SetClaimGate(gate.CanDeliver, gate.Claim)
+	}
+	if err := disp.Reload(ctx); err != nil {
+		logger.Error("channels load", "err", err)
+		return 1
+	}
+
+	// Retention: daily prune per ADR-020 (feedback rows keep their
+	// notifications; deliveries are children and go first).
+	retentionDone := make(chan struct{})
+	go func() {
+		defer close(retentionDone)
+		run := func() {
+			cctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			defer cancel()
+			d := 24 * time.Hour
+			if n, err := db.DeleteEventsOlderThan(cctx, time.Now().Add(-d).UnixMilli()); err != nil {
+				logger.Warn("events retention failed", "err", err)
+			} else if n > 0 {
+				logger.Info("retention pruned events", "count", n)
+			}
+			if _, err := db.DeleteDeliveriesOlderThan(cctx, time.Now().Add(-d).UnixMilli()); err != nil {
+				logger.Warn("deliveries retention failed", "err", err)
+			}
+			if _, err := db.DeleteNotificationsOlderThan(cctx, time.Now().Add(-90*24*time.Hour).UnixMilli()); err != nil {
+				logger.Warn("notifications retention failed", "err", err)
+			}
+		}
+		t := time.NewTicker(24 * time.Hour)
+		defer t.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-t.C:
+				run()
+			}
+		}
+	}()
+
+	// Escalation sweeper: fires → notify escalate_to channels
+	esc := pipeline.NewService(db, logger, nil)
+	esc.OnFire = func(fctx context.Context, e store.Escalation) {
+		n, err := db.GetNotification(fctx, e.NotificationID)
+		if err != nil {
+			logger.Warn("escalation notification missing", "id", e.NotificationID, "err", err)
+			return
+		}
+		channelsTo := []string{}
+		if n.RuleID > 0 {
+			if rl, err := db.GetRule(fctx, n.RuleID); err == nil {
+				channelsTo = rl.EscalateTo
+			}
+		}
+		logger.Warn("escalation dispatching", "notification_id", n.ID, "channels", channelsTo)
+		disp.Notify(n, channelsTo, nil)
+		hub.Publish("escalation", map[string]any{"notification_id": n.ID, "dedup_key": e.DedupKey})
+	}
+	escDone := make(chan struct{})
+	go func() {
+		esc.Run(ctx, 30*time.Second)
+		close(escDone)
+	}()
+
+	// Runtime HTTP enrichment (M9, ADR-028): register config-driven
+	// http_enrich instances and append them after the built-in gates.
+	preChain, postChain, preDispatch := pipeline.DefaultChains()
+	for _, ep := range cfg.Enrich {
+		if ep.Disabled {
+			continue
+		}
+		timeout := ep.TimeoutSeconds
+		if timeout == 0 {
+			timeout = 10
+		}
+		p := pipeline.NewHTTPEnricher(pipeline.EnricherConfig{
+			Name: ep.Name, URL: ep.URL, Headers: ep.Headers,
+			Timeout: time.Duration(timeout) * time.Second,
+		})
+		pipeline.RegisterIfAbsent(p)
+		logger.Info("http_enrich enabled", "name", ep.Name, "url", ep.URL, "stage", ep.Stage)
+		switch ep.Stage {
+		case "pre_route":
+			preChain = append(preChain, p.Name())
+		case "post_route":
+			postChain = append(postChain, p.Name())
+		default:
+			preDispatch = append(preDispatch, p.Name())
+		}
+	}
+	// AI analyzers (M10, ADR-028 axis three): tier-1 local System One
+	// decision model first (cheaper, 33ms-class), then L2 OpenAI-compatible
+	// providers. The enrich gate calls them in order, first success wins.
+	var analyzers []bellapi.Analyzer
+	if d := cfg.AI.Decision; d.Enabled && d.Embedded {
+		// in-process distilled student (weights compiled in) — no external
+		// laya-serve, default triage question only (config validation
+		// rejects custom question fields in embedded mode)
+		dec, err := embedded.NewDecision(d.MinConfidence)
+		if err != nil {
+			logger.Error("embedded decision model", "err", err)
+			return 1
+		}
+		analyzers = append(analyzers, dec)
+		logger.Info("ai analyzer enabled", "tier", 1, "name", "embedded",
+			"model", embedded.ModelName, "daily_budget", cfg.AI.DailyBudget)
+	} else if d := cfg.AI.Decision; d.Enabled && d.BaseURL != "" {
+		analyzers = append(analyzers, ai.NewDecisionAnalyzer(ai.DecisionConfig{
+			Name:    d.Name,
+			BaseURL: d.BaseURL,
+			Model:   d.Model,
+			Timeout: time.Duration(d.TimeoutSeconds) * time.Second,
+			Question: ai.DecisionQuestion{
+				Instructions:     d.Instructions,
+				Criteria:         d.Criteria,
+				DowngradeChoices: d.DowngradeChoices,
+			},
+			MinConfidence: d.MinConfidence,
+		}))
+		logger.Info("ai analyzer enabled", "tier", 1, "name", d.Name,
+			"base_url", d.BaseURL, "model", d.Model, "daily_budget", cfg.AI.DailyBudget)
+	}
+	for _, p := range cfg.AI.Providers {
+		key := p.APIKey
+		if strings.HasPrefix(key, secret.Prefix) {
+			if dbCrypto == nil {
+				logger.Error("ai.providers: api_key is enc: but no crypto.key configured")
+				return 1
+			}
+			plain, err := dbCrypto.Decrypt(key)
+			if err != nil {
+				logger.Error("ai.providers: decrypt api_key failed", "name", p.Name, "err", err)
+				return 1
+			}
+			key = plain
+		}
+		timeout := time.Duration(p.TimeoutSeconds) * time.Second
+		if p.TimeoutSeconds == 0 {
+			timeout = ai.DefaultTimeout
+		}
+		analyzers = append(analyzers, ai.NewOpenAICompat(ai.ProviderConfig{
+			Name: p.Name, BaseURL: p.BaseURL, APIKey: key, Model: p.Model,
+			Lang: p.Lang, Timeout: timeout,
+		}))
+		logger.Info("ai analyzer enabled", "tier", 2, "name", p.Name, "model", p.Model,
+			"daily_budget", cfg.AI.DailyBudget)
+	}
+
+	// Pipeline runner
+	runner := pipeline.NewRunner(pipeline.Config{
+		Store: db, Logger: logger, Lang: cfg.Render.DefaultLang, Esc: esc,
+		AI: pipeline.AIConfig{
+			Analyzers: analyzers, DailyBudget: cfg.AI.DailyBudget,
+			CacheTTL: time.Duration(cfg.AI.CacheTTLSeconds) * time.Second,
+			OnBudgetExhausted: func(at time.Time) {
+				// research §6.5 mechanism 5: trip notification flows through the
+				// same pipeline as any source (deduped per day)
+				bus.Publish(&bellapi.Event{
+					Source: "mibee-bell", Type: "ai.budget_exhausted", Severity: bellapi.SeverityWarning,
+					Title: "AI 日预算已熔断", Body: fmt.Sprintf("今日 %d 次云分析（tier-2）预算耗尽，已停用云分析；本地 tier-1 模型不受影响。", cfg.AI.DailyBudget),
+					DedupKey: "ai-budget-" + at.UTC().Format("2006-01-02"), Node: node,
+					FiredAt: at, CreatedAt: time.Now(),
+				})
+			},
+		},
+		PreRoute: preChain, PostRoute: postChain, PreDispatch: preDispatch,
+		OnNotify: func(_ context.Context, n *store.Notification, ev *bellapi.Event, rl *rule.Rule) {
+			metrics.NotificationsTotal.WithLabelValues(n.Severity).Inc()
+			hub.Publish("notification", n)
+			if rl != nil {
+				disp.Notify(n, rl.Channels, ev)
+			}
+		},
+	})
+
+	// Event bus → sink: persist every event, then run the pipeline
+	sinkDone := make(chan struct{})
+	go func() {
+		bus.Consume(ctx, func(ev *bellapi.Event) {
+			ictx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			metrics.EventsIngested.WithLabelValues(ev.Source).Inc()
+			if err := db.InsertEvent(ictx, ev); err != nil {
+				logger.Error("event sink insert failed", "event_id", ev.ID, "err", err)
+				return
+			}
+			runner.Handle(ictx, ev)
+		})
+		close(sinkDone)
+	}()
+
+	// HTTP surface
+	mux := http.NewServeMux()
+	mux.HandleFunc("/healthz", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		dbErr := db.Ping(2 * time.Second)
+		status := "ok"
+		if dbErr != nil {
+			status = "degraded"
+		}
+		_, _ = fmt.Fprintf(w, `{"status":%q,"service":"mibee-bell","version":%q}`+"\n", status, version)
+	})
+	mux.Handle("/metrics", metrics.Handler())
+
+	tokens := make(map[string]string, len(cfg.Ingest.WebhookTokens))
+	for _, t := range cfg.Ingest.WebhookTokens {
+		tokens[t.Token] = t.DefaultSource
+	}
+	mux.Handle("/api/ingest/webhook/", webhook.New(tokens, bus, node))
+	if cfg.Ingest.Alertmanager {
+		mux.Handle("/api/ingest/alertmanager", alertmanager.New(bus, node))
+	}
+	if cfg.Ingest.PagerDuty {
+		mux.Handle("/api/ingest/pagerduty", pagerduty.New(bus, node))
+	}
+	if cfg.Ingest.Simple {
+		mux.Handle("/api/ingest/simple", simple.New(bus, node))
+	}
+	if cfg.Ingest.Grafana {
+		mux.Handle("/api/ingest/grafana", grafana.New(bus, node))
+	}
+
+	var subscribers []*mqtt.Subscriber
+	for _, b := range cfg.Ingest.MQTT {
+		sub := mqtt.New(b, bus, node, logger)
+		sub.Start()
+		subscribers = append(subscribers, sub)
+	}
+
+	// root: embedded SPA first; Bark-compat swallows /{key}/... paths
+	uiHandler := web.Handler()
+	barkHandler := bark.New(bus, node)
+	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		p := r.URL.Path
+		if strings.HasPrefix(p, "/api/") || p == "/healthz" || p == "/metrics" {
+			http.NotFound(w, r)
+			return
+		}
+		if cfg.Ingest.BarkCompat && !web.OwnsPath(p) {
+			barkHandler.ServeHTTP(w, r)
+			return
+		}
+		uiHandler.ServeHTTP(w, r)
+	})
+
+	// Management API + auth (only when a password hash is configured)
+	if cfg.Auth.PasswordHash != "" {
+		apiCfg := api.Config{
+			DB: db, Hub: hub, Password: cfg.Auth.PasswordHash,
+			Auth:     auth.New(cfg.Auth.PasswordHash, node),
+			OnReload: func() { _ = disp.Reload(context.Background()) },
+			BaseCfg:  &cfg,
+			CfgPath:  *configPath,
+		}
+		if meshNode != nil {
+			mn := meshNode
+			apiCfg.OnSilenceChange = func(op string, s store.Silence) {
+				switch op {
+				case "upsert":
+					mn.BroadcastSilenceUpsert(s)
+				case "delete":
+					mn.BroadcastSilenceDelete(s)
+				}
+			}
+			apiCfg.MeshStatus = func() any { return mn.Status() }
+		}
+		apiH := api.New(apiCfg)
+		apiH.Register(mux)
+	}
+
+	// live gauges
+	metrics.RegisterGaugeFunc("bell_events_dropped_total_gauge", "Events dropped by the bounded bus (gauge mirror).", func() float64 {
+		return float64(bus.Dropped())
+	})
+	metrics.RegisterGaugeFunc("bell_escalation_pending", "Pending escalation timers.", func() float64 {
+		n, _ := db.EscalationsPending(context.Background())
+		return float64(n)
+	})
+
+	srv := &http.Server{Addr: cfg.Server.Listen, Handler: mux, ReadHeaderTimeout: 5 * time.Second}
+	errCh := make(chan error, 1)
+	go func() { errCh <- srv.ListenAndServe() }()
+
+	// fnOS unified gateway (optional): a second listener on a Unix socket,
+	// wrapped with the gateway-identity middleware. Only requests arriving
+	// here trust the X-Trim-* headers — the TCP listener serves the same
+	// mux WITHOUT the wrapper, so the headers stay untrusted there.
+	var gwSrv *http.Server
+	if cfg.Server.UnixSocket != "" {
+		_ = os.Remove(cfg.Server.UnixSocket) // stale socket from an unclean stop
+		ln, err := new(net.ListenConfig).Listen(context.Background(), "unix", cfg.Server.UnixSocket)
+		if err != nil {
+			logger.Error("gateway unix socket", "path", cfg.Server.UnixSocket, "err", err)
+			return 1
+		}
+		// The fnOS gateway process may run under a different user than this
+		// app's dedicated run-as user (and that user cannot chgrp into the
+		// gateway's group), so open the socket to group+other. The enclosing
+		// app directory (/vol1/@appcenter/<name>) is the access boundary.
+		if err := os.Chmod(cfg.Server.UnixSocket, 0o666); err != nil { // #nosec G302 -- deliberate: gateway connects cross-user; the app dir is the boundary
+			logger.Warn("gateway unix socket chmod", "err", err)
+		}
+		gwSrv = &http.Server{
+			Handler:           api.GatewayAuthMiddleware(api.StripGatewayPrefix(mux)),
+			ReadHeaderTimeout: 5 * time.Second,
+		}
+		go func() { errCh <- gwSrv.Serve(ln) }()
+		logger.Info("gateway unix socket listening", "path", cfg.Server.UnixSocket)
+	}
+	logger.Info("mibee-bell listening",
+		"addr", cfg.Server.Listen, "version", version, "storage", cfg.Storage.Driver,
+		"mqtt_brokers", len(subscribers), "bark_compat", cfg.Ingest.BarkCompat,
+		"api", cfg.Auth.PasswordHash != "")
+
+	select {
+	case err := <-errCh:
+		if err != nil && !errors.Is(err, http.ErrServerClosed) {
+			logger.Error("http server", "err", err)
+			return 1
+		}
+	case <-ctx.Done():
+	}
+
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if gwSrv != nil {
+		if err := gwSrv.Shutdown(shutdownCtx); err != nil {
+			logger.Error("gateway shutdown", "err", err)
+		}
+		_ = os.Remove(cfg.Server.UnixSocket)
+	}
+	if err := srv.Shutdown(shutdownCtx); err != nil {
+		logger.Error("graceful shutdown", "err", err)
+	}
+	for _, sub := range subscribers {
+		sub.Stop()
+	}
+	if meshNode != nil {
+		meshNode.Stop() // clean leave: peers re-gossip without a dead-man alert
+	}
+	bus.Close()
+	select {
+	case <-sinkDone:
+	case <-time.After(3 * time.Second):
+		logger.Warn("event sink did not drain in time")
+	}
+	disp.Close()
+	<-escDone
+	<-retentionDone
+	logger.Info("bye")
+	return 0
+}
+
+// runHashPassword implements the `mibee-bell hash-password` subcommand:
+// reads the password from stdin and prints a bcrypt hash for config.yaml.
+func runHashPassword(args []string) int {
+	fs := flag.NewFlagSet("hash-password", flag.ExitOnError)
+	password := fs.String("password", "", "password (omit to read from stdin)")
+	_ = fs.Parse(args)
+
+	pass := *password
+	if pass == "" {
+		fmt.Fprint(os.Stderr, "password: ")
+		sc := bufio.NewScanner(os.Stdin)
+		if !sc.Scan() {
+			fmt.Fprintln(os.Stderr, "no password provided")
+			return 1
+		}
+		pass = sc.Text()
+	}
+	if pass == "" {
+		fmt.Fprintln(os.Stderr, "empty password not allowed")
+		return 1
+	}
+	hash, err := config.HashPassword(pass)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 1
+	}
+	fmt.Println(`{"password_hash":"` + hash + `"}`)
+	return 0
+}
+
+// runEncryptConfig implements `mibee-bell encrypt-config`: with no
+// crypto.key configured it generates one (paste into config.yaml or
+// export MIBEEBELL_KEY); with a key present it rewrites any plaintext
+// channel credentials in the database as enc: ciphertext (data-model.md §4).
+func runEncryptConfig(args []string) int {
+	fs := flag.NewFlagSet("encrypt-config", flag.ExitOnError)
+	configPath := fs.String("config", "config.yaml", "config file path")
+	_ = fs.Parse(args)
+
+	cfg, err := config.Load(*configPath)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "config:", err)
+		return 1
+	}
+	key := cfg.Crypto.EffectiveKey()
+	if key == "" {
+		fmt.Println("# no crypto.key configured — generated one:")
+		fmt.Println("#   1) add the two lines below to config.yaml (or export MIBEEBELL_KEY)")
+		fmt.Println("#   2) re-run: mibee-bell encrypt-config -config config.yaml")
+		fmt.Println("crypto:")
+		fmt.Printf("  key: %s\n", base64.StdEncoding.EncodeToString(secret.NewKey()))
+		return 0
+	}
+	c, err := secret.FromBase64(key)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "crypto.key:", err)
+		return 1
+	}
+	db, err := store.Open(cfg.Storage)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "storage:", err)
+		return 1
+	}
+	defer func() { _ = db.Close() }()
+	if err := db.Migrate(context.Background()); err != nil {
+		fmt.Fprintln(os.Stderr, "migrate:", err)
+		return 1
+	}
+	db.SetCrypto(c)
+	channels, fields, err := db.EncryptChannelSecrets(context.Background())
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "encrypt:", err)
+		return 1
+	}
+	if channels == 0 {
+		fmt.Println("all channel credentials were already encrypted (or none stored)")
+		return 0
+	}
+	fmt.Printf("encrypted %d credential field(s) across %d channel(s)\n", fields, channels)
+	return 0
+}

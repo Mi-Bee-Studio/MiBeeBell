@@ -1,0 +1,45 @@
+{"key": "mibee-nvr stream_lost error 码流中断 3 号摄像头码流中断 25 分钟，录像停止增长", "choice": "needs_attention"}
+{"key": "mibee-nvr stream_lost error 取流失败 RTSP 连接持续被拒绝，录像中断 40 分钟", "choice": "needs_attention"}
+{"key": "mibee-steward device_lost critical 核心交换机失联 核心交换机失联 30 分钟，全网下联设备不可达", "choice": "needs_attention"}
+{"key": "mibee-steward probe_failed error 拨测失败 官网拨测连续失败 5 次，状态持续 DOWN 超过 20 分钟", "choice": "needs_attention"}
+{"key": "mibee-nvr service_error critical 录像服务崩溃 录像服务今晨崩溃两次，重启无效", "choice": "needs_attention"}
+{"key": "mibee-nvr motion_detected critical 入侵告警 凌晨两点检测到有人翻越后院围栏", "choice": "needs_attention"}
+{"key": "mibee-nvr intrusion critical 人形检测 深夜仓库内检测到人形活动超过 3 分钟", "choice": "needs_attention"}
+{"key": "mibee-nvr intrusion critical 门禁强开 非工作时段后门被强制打开", "choice": "needs_attention"}
+{"key": "mibee-nvr motion_detected error 门口人员徘徊 有人在前门徘徊并尝试多把钥匙", "choice": "needs_attention"}
+{"key": "mibee-steward disk_health critical 磁盘故障 磁盘 5 重定位扇区一周内从 8 涨到 240", "choice": "needs_attention"}
+{"key": "mibee-steward network_down critical 机房断网 机房上联中断 40 分钟，双线路均失效", "choice": "needs_attention"}
+{"key": "mibee-steward service_error error 证书过期 HTTPS 证书过期导致全部接口失败", "choice": "needs_attention"}
+{"key": "mibee-nvr recording_stalled error 录像停滞 计划录像 1 小时无新增文件且无移动事件解释", "choice": "needs_attention"}
+{"key": "mibee-steward environment error 空调故障 机房温度 39 度持续 1 小时，空调停机", "choice": "needs_attention"}
+{"key": "mibee-steward device_lost error 门磁失联 门磁控制器失联 1 小时未恢复", "choice": "needs_attention"}
+{"key": "mibee-nvr stream_lost error 球机断流 球机取流中断 35 分钟，云台仍可控制", "choice": "needs_attention"}
+{"key": "mibee-steward power critical UPS 电池供电 UPS 市电丢失转电池供电已 50 分钟", "choice": "needs_attention"}
+{"key": "mibee-nvr camera offline critical 摄像头被拆 后院摄像头画面突然消失且外壳被打开", "choice": "needs_attention"}
+{"key": "mibee-nvr motion_detected warning 后院移动侦测 早晨树影随阳光摆动触发移动侦测", "choice": "likely_false_alarm"}
+{"key": "mibee-nvr motion_detected info 车灯掠过 夜间路边车灯扫过院子墙面触发一次移动侦测", "choice": "likely_false_alarm"}
+{"key": "mibee-nvr motion_detected info 飞虫红外 飞虫在红外镜头前悬停触发告警", "choice": "likely_false_alarm"}
+{"key": "mibee-nvr motion_detected info 雨滴噪点 暴雨夜画面噪点密集触发多次移动侦测", "choice": "likely_false_alarm"}
+{"key": "mibee-nvr motion_detected info 光斑晃动 百叶窗光斑随风扇转动缓慢晃动", "choice": "likely_false_alarm"}
+{"key": "mibee-nvr motion_detected info 树枝遮挡 风吹树枝反复遮挡镜头一角", "choice": "likely_false_alarm"}
+{"key": "mibee-nvr motion_detected info 蜘蛛网 蜘蛛在镜头与支架间结网晃动", "choice": "likely_false_alarm"}
+{"key": "mibee-nvr motion_detected info 宠物经过 家猫白天穿过画面一次", "choice": "likely_false_alarm"}
+{"key": "mibee-nvr motion_detected info 快递路过 快递员白天正常经过门前", "choice": "likely_false_alarm"}
+{"key": "mibee-nvr motion_detected info 保安巡逻 保安夜间例行巡逻经过画面", "choice": "likely_false_alarm"}
+{"key": "mibee-nvr motion_detected info 反光水面 水面反光晃动触发移动侦测", "choice": "likely_false_alarm"}
+{"key": "mibee-steward probe_flap info 拨测闪断 站点单次超时后立刻恢复，成功率 99.5%", "choice": "normal_fluctuation"}
+{"key": "mibee-steward metric_spike warning CPU 尖峰回落 CPU 冲到 90% 后 3 分钟回落到 15%", "choice": "normal_fluctuation"}
+{"key": "mibee-steward probe_latency info 延迟抖动 延迟 15ms 到 60ms 抖动后自行恢复", "choice": "normal_fluctuation"}
+{"key": "mibee-steward metric info 内存波动 内存 70% 到 78% 区间反复波动属常态", "choice": "normal_fluctuation"}
+{"key": "mibee-nvr stream_stutter warning 画面卡顿 画面卡顿 5 秒后自动恢复", "choice": "normal_fluctuation"}
+{"key": "mibee-nvr motion_detected info 画面短暂变暗 云朵遮日导致画面短暂变暗后恢复", "choice": "normal_fluctuation"}
+{"key": "mibee-steward probe_flap info 丢包瞬 时 丢包 1% 持续两秒后归零", "choice": "normal_fluctuation"}
+{"key": "mibee-steward environment info 温度日常 机房温度 25 度到 27 度正常起伏", "choice": "normal_fluctuation"}
+{"key": "mibee-steward sensor_offline info 传感器补报 温湿度传感器漏报一次后补报正常", "choice": "normal_fluctuation"}
+{"key": "mibee-nvr stream_stutter info 码率波动 码率短时波动后回到 4Mbps", "choice": "normal_fluctuation"}
+{"key": "mibee-steward service_error info 502 瞬时 网关偶发 502 十秒后自愈", "choice": "normal_fluctuation"}
+{"key": "mibee-steward device_lost error 摄像头离线 摄像头 cam-02 已失联 10 分钟，多次 ARP 探测无响应", "choice": "needs_attention"}
+{"key": "mibee-steward device_lost error 设备失联 cam-front 设备失联 15 分钟无心跳", "choice": "needs_attention"}
+{"key": "mibee-steward device_lost critical 主机失联 主机 host-01 失联 20 分钟，SNMP 无响应", "choice": "needs_attention"}
+{"key": "mibee-nvr motion_detected info 画面短暂全黑 画面被遮挡物短暂遮黑 4 秒后恢复", "choice": "normal_fluctuation"}
+{"key": "mibee-nvr motion_detected info 短暂黑屏 逆光导致画面短时发黑后自动调整恢复", "choice": "normal_fluctuation"}
