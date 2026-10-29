@@ -75,13 +75,14 @@ func enc(b []byte) string {
 
 func TestEncryptConfigOnlySensitiveKeys(t *testing.T) {
 	c := mustCipher(t)
-	in := `{"token":"t1","key":"k1","chat_id":"42","proxy":"socks5://h:1","secret":"","url":"http://x"}`
+	in := `{"token":"t1","key":"k1","user":"u1","chat_id":"42","proxy":"socks5://h:1","secret":"","url":"http://x"}`
 	out := c.EncryptConfig(in)
 
 	var m map[string]string
 	require.NoError(t, json.Unmarshal([]byte(out), &m))
 	assert.Contains(t, m["token"], Prefix)
 	assert.Contains(t, m["key"], Prefix)
+	assert.Contains(t, m["user"], Prefix, "pushover user key is credential-ish too")
 	assert.Contains(t, m["url"], Prefix)
 	assert.Equal(t, "42", m["chat_id"])
 	assert.Equal(t, "socks5://h:1", m["proxy"])

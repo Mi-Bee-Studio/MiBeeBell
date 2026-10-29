@@ -14,6 +14,9 @@ describe('channelSchemas required keys match backend factories', () => {
     discord_webhook: ['url'],
     smtp: ['host', 'from', 'to'],
     scout: [],
+    bark: ['key'],
+    ntfy: ['topic'],
+    pushover: ['token', 'user'],
   };
   for (const [type, keys] of Object.entries(required)) {
     it(`${type}: required=[${keys.join(',')}]`, () => {
