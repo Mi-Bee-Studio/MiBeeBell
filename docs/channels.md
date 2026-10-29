@@ -39,7 +39,17 @@ func Register(typeName string, f Factory)
 
 `scout` 渠道在 v0.1 注册为**占位实现**（日志输出 + 事件落库，供通知中心 API 消费）；真正在线推送 v0.2。
 
-v0.2+：`bark`（兼容路由的客户端化）、`ntfy`、`pushover`、`wecom_app`、付费组（`twilio`、`pagerduty`、`opsgenie`——只允许出现在 `escalate_to`）。长尾经 nikoksr/notify 兜底适配器（外包其 Send，自控重试/审计，见调研 §2.3）。
+## 2a. v0.2 渠道（3 个，2026-10-29 落地）
+
+| type | 渠道 | 限速声明（默认） | 备注 |
+|---|---|---|---|
+| `bark` | Bark（iOS 推送） | 20 / 60s | JSON `/push`；`server` 可自建；critical → timeSensitive 级别穿透专注模式；成功信封 `code==200` 自判 |
+| `ntfy` | ntfy（ntfy.sh / 自建） | 12 / 60s | JSON 发布打根路径；severity→priority（info/warning→3、error→4、critical→5）+ 标签映射；`token` 支持 Bearer 鉴权（受保护主题/自建鉴权） |
+| `pushover` | Pushover | 60 / 60s | form-encoded `messages.json`；severity→priority（info→-1、warning→0、error→1、critical→2 emergency 附带 retry=60/expire=3600）；title 50 / message 1024 截断 |
+
+三者均支持 `proxy` 出站代理与自建服务端覆盖。
+
+后续：`wecom_app`、付费组（`twilio`、`pagerduty`、`opsgenie`——只允许出现在 `escalate_to`）。长尾经 nikoksr/notify 兜底适配器（外包其 Send，自控重试/审计，见调研 §2.3）。
 
 ## 3. 分发器职责（适配器不管的事）
 

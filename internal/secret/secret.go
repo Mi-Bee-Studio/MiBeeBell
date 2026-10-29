@@ -25,7 +25,7 @@ const Prefix = "enc:"
 // (mirrors the API mask list): encrypt-on-write applies to these only.
 // Decryption is prefix-driven, so any manually encrypted key still reads
 // back correctly.
-var SensitiveKeys = []string{"key", "token", "secret", "password", "webhook", "url"}
+var SensitiveKeys = []string{"key", "token", "secret", "password", "user", "webhook", "url"}
 
 var sensitive = map[string]bool{}
 

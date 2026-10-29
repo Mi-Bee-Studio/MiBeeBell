@@ -94,6 +94,40 @@ export const channelSchemas = {
       { key: 'name', type: 'text', label: { zh: '站点名（可选）', en: 'Site name (optional)' }, placeholder: 'scout' },
     ],
   },
+  bark: {
+    icon: '🍎',
+    label: { zh: 'Bark (iOS)', en: 'Bark (iOS)' },
+    desc: { zh: 'iOS Bark 推送，支持自建服务端', en: 'iOS push via Bark, self-hosted server supported' },
+    fields: [
+      { key: 'key', type: 'secret', required: true, label: { zh: '设备 Key', en: 'Device key' }, placeholder: 'Bark App 内复制' },
+      { key: 'server', type: 'url', label: { zh: '服务端（可选，默认官方）', en: 'Server (optional, default official)' }, placeholder: 'https://api.day.app' },
+      { key: 'group', type: 'text', label: { zh: '分组（可选，默认 MiBeeBell）', en: 'Group (optional, default MiBeeBell)' } },
+      { key: 'sound', type: 'text', label: { zh: '铃声（可选）', en: 'Sound (optional)' }, placeholder: 'minuet' },
+      { key: 'proxy', type: 'url', label: { zh: '出站代理（可选）', en: 'Outbound proxy (optional)' } },
+    ],
+  },
+  ntfy: {
+    icon: '📣',
+    label: { zh: 'ntfy', en: 'ntfy' },
+    desc: { zh: 'ntfy 通知（ntfy.sh 或自建），手机/桌面均可收', en: 'ntfy notifications (ntfy.sh or self-hosted), phone and desktop' },
+    fields: [
+      { key: 'topic', type: 'text', required: true, label: { zh: '主题', en: 'Topic' }, placeholder: 'home-alerts' },
+      { key: 'server', type: 'url', label: { zh: '服务端（可选，默认 ntfy.sh）', en: 'Server (optional, default ntfy.sh)' }, placeholder: 'https://ntfy.sh' },
+      { key: 'token', type: 'secret', label: { zh: '访问令牌（可选，受保护主题用）', en: 'Access token (optional, for protected topics)' } },
+      { key: 'proxy', type: 'url', label: { zh: '出站代理（可选）', en: 'Outbound proxy (optional)' } },
+    ],
+  },
+  pushover: {
+    icon: '📨',
+    label: { zh: 'Pushover', en: 'Pushover' },
+    desc: { zh: 'Pushover 推送（iOS/Android/桌面，付费应用）', en: 'Pushover notifications (iOS/Android/desktop, paid app)' },
+    fields: [
+      { key: 'token', type: 'secret', required: true, label: { zh: '应用 API Token', en: 'App API token' } },
+      { key: 'user', type: 'secret', required: true, label: { zh: '用户 / 群组 Key', en: 'User / group key' } },
+      { key: 'sound', type: 'text', label: { zh: '铃声（可选）', en: 'Sound (optional)' } },
+      { key: 'proxy', type: 'url', label: { zh: '出站代理（可选）', en: 'Outbound proxy (optional)' } },
+    ],
+  },
 };
 
 export function schemaFor(typeName) {
