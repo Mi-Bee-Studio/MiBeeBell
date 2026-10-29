@@ -17,27 +17,40 @@ import (
 	"github.com/Mi-Bee-Studio/MiBeeBell/pkg/bellapi"
 )
 
-// postJSON posts a JSON payload and expects a 2xx; platform error envelopes
-// (errcode/code != 0) are errors too. The HTTP status travels inside the
-// error text ("http NNN") so dispatch's retryable() can classify it.
-func postJSON(ctx context.Context, c *http.Client, endpoint string, payload any) error {
+// doPostJSON posts a JSON payload and expects a 2xx, returning the body.
+// The HTTP status travels inside the error text ("http NNN") so dispatch's
+// retryable() can classify it. hdr adds extra headers (nil for none).
+func doPostJSON(ctx context.Context, c *http.Client, endpoint string, payload any, hdr map[string]string) ([]byte, error) {
 	body, err := json.Marshal(payload)
 	if err != nil {
-		return fmt.Errorf("marshal: %w", err)
+		return nil, fmt.Errorf("marshal: %w", err)
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(body))
 	if err != nil {
-		return fmt.Errorf("build request: %w", err)
+		return nil, fmt.Errorf("build request: %w", err)
 	}
 	req.Header.Set("Content-Type", "application/json")
+	for k, v := range hdr {
+		req.Header.Set(k, v)
+	}
 	resp, err := c.Do(req)
 	if err != nil {
-		return fmt.Errorf("post: %w", err)
+		return nil, fmt.Errorf("post: %w", err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if resp.StatusCode >= 300 {
-		return fmt.Errorf("http %d: %.200s", resp.StatusCode, raw)
+		return nil, fmt.Errorf("http %d: %.200s", resp.StatusCode, raw)
+	}
+	return raw, nil
+}
+
+// postJSON posts a JSON payload and expects a 2xx; platform error envelopes
+// (errcode/code != 0) are errors too.
+func postJSON(ctx context.Context, c *http.Client, endpoint string, payload any) error {
+	raw, err := doPostJSON(ctx, c, endpoint, payload, nil)
+	if err != nil {
+		return err
 	}
 	var envelope struct {
 		ErrCode    int    `json:"errcode"`
