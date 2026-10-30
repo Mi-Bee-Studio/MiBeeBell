@@ -128,6 +128,63 @@ export const channelSchemas = {
       { key: 'proxy', type: 'url', label: { zh: '出站代理（可选）', en: 'Outbound proxy (optional)' } },
     ],
   },
+  wecom_app: {
+    icon: '💼',
+    label: { zh: '企业微信应用消息', en: 'WeCom app message' },
+    desc: { zh: '自建应用推送到成员（含微信插件），可 @指定人', en: 'Self-built app push to members (incl. WeChat plugin)' },
+    fields: [
+      { key: 'corpid', type: 'text', required: true, label: { zh: '企业 ID (corpid)', en: 'Corp ID' }, placeholder: 'wwxxxxxxxx' },
+      { key: 'agentid', type: 'text', required: true, label: { zh: '应用 ID (agentid)', en: 'Agent ID' }, placeholder: '1000002' },
+      { key: 'secret', type: 'secret', required: true, label: { zh: '应用 Secret', en: 'App secret' } },
+      { key: 'to_user', type: 'text', label: { zh: '接收人（可选，默认 @all）', en: 'Recipients (optional, default @all)' }, placeholder: 'zhangsan|lisi' },
+      { key: 'api_base', type: 'url', label: { zh: 'API 地址（可选，默认官方）', en: 'API base (optional)' } },
+      { key: 'proxy', type: 'url', label: { zh: '出站代理（可选）', en: 'Outbound proxy (optional)' } },
+    ],
+  },
+  twilio: {
+    icon: '📞',
+    label: { zh: 'Twilio 短信', en: 'Twilio SMS' },
+    desc: { zh: '付费短信渠道，建议只挂 critical 升级链', en: 'Paid SMS, recommended for critical escalation only' },
+    fields: [
+      { key: 'account_sid', type: 'text', required: true, label: { zh: 'Account SID', en: 'Account SID' }, placeholder: 'ACxxxxxxxx' },
+      { key: 'auth_token', type: 'secret', required: true, label: { zh: 'Auth Token', en: 'Auth token' } },
+      { key: 'from', type: 'text', required: true, label: { zh: '发件号码 (E.164)', en: 'From (E.164)' }, placeholder: '+15000000000' },
+      { key: 'to', type: 'text', required: true, label: { zh: '收件号码 (E.164)', en: 'To (E.164)' }, placeholder: '+8615000000000' },
+      { key: 'api_base', type: 'url', label: { zh: 'API 地址（可选，默认官方）', en: 'API base (optional)' } },
+      { key: 'proxy', type: 'url', label: { zh: '出站代理（可选）', en: 'Outbound proxy (optional)' } },
+    ],
+  },
+  pagerduty: {
+    icon: '🚨',
+    label: { zh: 'PagerDuty', en: 'PagerDuty' },
+    desc: { zh: 'Events v2 事件（dedup_key 自动关联），建议挂升级链', en: 'Events v2 (dedup_key correlated), for escalation chains' },
+    fields: [
+      { key: 'routing_key', type: 'secret', required: true, label: { zh: '集成路由 Key', en: 'Integration routing key' }, placeholder: '32 位 Events v2 路由键' },
+      { key: 'api_base', type: 'url', label: { zh: 'API 地址（可选，默认官方）', en: 'API base (optional)' } },
+      { key: 'proxy', type: 'url', label: { zh: '出站代理（可选）', en: 'Outbound proxy (optional)' } },
+    ],
+  },
+  opsgenie: {
+    icon: '🔔',
+    label: { zh: 'Opsgenie', en: 'Opsgenie' },
+    desc: { zh: 'Opsgenie 告警（severity→P1-P4），建议挂升级链', en: 'Opsgenie alerts (severity→P1-P4), for escalation chains' },
+    fields: [
+      { key: 'api_key', type: 'secret', required: true, label: { zh: 'GenieKey API Key', en: 'GenieKey API key' } },
+      { key: 'api_base', type: 'url', label: { zh: 'API 地址（可选，默认官方）', en: 'API base (optional)' } },
+      { key: 'proxy', type: 'url', label: { zh: '出站代理（可选）', en: 'Outbound proxy (optional)' } },
+    ],
+  },
+  line: {
+    icon: '💬',
+    label: { zh: 'LINE', en: 'LINE' },
+    desc: { zh: 'LINE Messaging API 文本推送', en: 'LINE Messaging API text push' },
+    fields: [
+      { key: 'token', type: 'secret', required: true, label: { zh: 'Channel Access Token', en: 'Channel access token' } },
+      { key: 'to', type: 'text', required: true, label: { zh: '用户/群组 ID', en: 'User / group ID' }, placeholder: 'Uxxxxxxxx' },
+      { key: 'api_base', type: 'url', label: { zh: 'API 地址（可选，默认官方）', en: 'API base (optional)' } },
+      { key: 'proxy', type: 'url', label: { zh: '出站代理（可选）', en: 'Outbound proxy (optional)' } },
+    ],
+  },
 };
 
 export function schemaFor(typeName) {

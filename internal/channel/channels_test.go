@@ -218,7 +218,7 @@ func TestTypesRegistered(t *testing.T) {
 	for _, want := range []string{
 		"wecom_robot", "dingtalk_robot", "feishu_robot", "smtp", "telegram",
 		"slack_webhook", "discord_webhook", "webhook", "scout",
-		"bark", "ntfy", "pushover",
+		"bark", "ntfy", "pushover", "wecom_app", "twilio", "pagerduty", "opsgenie", "line",
 	} {
 		assert.Contains(t, types, want)
 	}
