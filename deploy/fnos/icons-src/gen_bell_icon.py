@@ -1,21 +1,25 @@
-"""Generate the MiBeeBell app icon (bell + bee identity, violet family color).
+"""Generate the MiBeeBell app icon (bell + bee identity, orange brand color).
 
 Renders a 1024px master with Pillow and downsamples to the fnOS package
-sizes (64/256). Design: deep-space rounded square, violet (#635BFF) bell
-body with a lighter dome highlight, two dark bee stripes across the skirt,
-electric-cyan (#00E5FF) clapper dot (family accent + notification-dot
-semantics). Deliberately distinct from the NVR bee logo (cyan primary).
+sizes (64/256). Design (2026-10-31 v2, "cream & orange"): light warm-cream
+rounded square that matches the fnOS desktop's light icon family (v1's
+deep-space black read as a scary dark tile), MiBee orange (#F97316) bell
+body with a lighter dome highlight, two dark amber bee stripes across the
+skirt, deep-cyan (#0891B2) clapper dot (family accent + notification-dot
+semantics; deepened from electric cyan so it stays readable on cream).
+Deliberately distinct from the NVR bee logo (cyan primary).
 """
 
 from PIL import Image, ImageDraw, ImageFilter
 
 S = 1024
-ORANGE = (249, 115, 22, 255)       # #F97316 — MiBee orange accent
-ORANGE_HI = (253, 186, 116, 255)   # lighter dome
+ORANGE = (234, 88, 12, 255)        # #EA580C — MiBee orange, deepened for light bg
+ORANGE_HI = (251, 146, 60, 255)    # lighter dome (#FB923C)
+HEM = (194, 65, 12, 255)           # #C2410C — hem band, darker for layer separation
 STRIPE = (124, 45, 18, 255)        # dark amber bee stripes
-CYAN = (0, 229, 255, 255)          # #00E5FF — clapper / family accent
-BG_TOP = (13, 22, 38, 255)         # #0D1626 deep space
-BG_BOT = (8, 14, 26, 255)
+CYAN = (8, 145, 178, 255)          # #0891B2 — clapper / family accent (light-bg readable)
+BG_TOP = (255, 252, 247, 255)      # warm white
+BG_BOT = (255, 237, 213, 255)      # light cream (orange-100)
 
 
 def vertical_gradient(size, top, bottom):
@@ -43,6 +47,12 @@ img = vertical_gradient(S, BG_TOP, BG_BOT)
 glow = Image.new("RGBA", (S, S), (0, 0, 0, 0))
 ImageDraw.Draw(glow).ellipse([S * 0.22, S * 0.16, S * 0.78, S * 0.84], fill=(249, 115, 22, 70))
 img = Image.alpha_composite(img, glow.filter(ImageFilter.GaussianBlur(S * 0.09)))
+
+# Grounding shadow under the bell: keeps the cream tile from floating on
+# light wallpapers and gives the bell depth.
+shadow = Image.new("RGBA", (S, S), (0, 0, 0, 0))
+ImageDraw.Draw(shadow).ellipse([S * 0.22, S * 0.745, S * 0.78, S * 0.795], fill=(120, 53, 15, 110))
+img = Image.alpha_composite(img, shadow.filter(ImageFilter.GaussianBlur(S * 0.025)))
 
 d = ImageDraw.Draw(img)
 
@@ -86,7 +96,7 @@ img.paste(stripe, (0, 0), Image.composite(stripe.split()[3], Image.new("L", (S, 
 d = ImageDraw.Draw(img)
 
 # Hem: bright rim line under the skirt.
-d.rounded_rectangle([S * 0.195, S * 0.70, S * 0.805, S * 0.735], radius=S * 0.018, fill=ORANGE_HI)
+d.rounded_rectangle([S * 0.195, S * 0.70, S * 0.805, S * 0.735], radius=S * 0.018, fill=HEM)
 
 # Clapper: electric-cyan dot (notification-dot semantics + family accent),
 # with a tiny cyan glow.
