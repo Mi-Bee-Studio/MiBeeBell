@@ -15,6 +15,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/Mi-Bee-Studio/MiBeeBell/internal/config"
+	"github.com/Mi-Bee-Studio/MiBeeBell/internal/secret"
 	"github.com/Mi-Bee-Studio/MiBeeBell/pkg/bellapi"
 )
 
@@ -149,4 +150,29 @@ func TestEndToEndWithEmbeddedBroker(t *testing.T) {
 	require.NotEmpty(t, rec.all(), "event arrives via real MQTT roundtrip")
 	assert.Equal(t, "health.connection_lost", rec.all()[0].Type)
 	assert.Equal(t, "bell-e2e", rec.all()[0].Node)
+}
+
+func TestResolvePassword(t *testing.T) {
+	// 明文直通（无 cipher 也行）
+	got, err := ResolvePassword(nil, "plain")
+	require.NoError(t, err)
+	assert.Equal(t, "plain", got)
+
+	// enc: + 正确 cipher → 解出明文
+	c, err := secret.New(secret.NewKey())
+	require.NoError(t, err)
+	enc := c.Encrypt("hunter2")
+	got, err = ResolvePassword(c, enc)
+	require.NoError(t, err)
+	assert.Equal(t, "hunter2", got)
+
+	// enc: 但没配 crypto.key → 明确报错（绝不把密文当密码发给 broker）
+	_, err = ResolvePassword(nil, enc)
+	require.ErrorContains(t, err, "crypto.key")
+
+	// enc: + 错误 cipher → 报错
+	c2, err := secret.New(secret.NewKey())
+	require.NoError(t, err)
+	_, err = ResolvePassword(c2, enc)
+	require.Error(t, err)
 }

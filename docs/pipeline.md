@@ -25,7 +25,7 @@
 
 ### 2.2 dedup（去抖聚合）
 
-窗口内相同 `dedup_key` 的事件合并为**一条**通知，正文追加 `×N 次`；首条即发（低延迟），窗口结束时若计数 >1 补发一条汇总（可选 `dedup_mode: first|summary|both`，默认 `first`）。
+窗口内相同 `dedup_key` 的事件合并为**一条**通知，正文追加 `×N 次`；首条即发（低延迟）。汇总补发（`dedup_mode: first|summary|both`）**未实现**，当前恒为 `first` 行为（v0.1 实测口径）。
 
 - 窗口默认 60s（rule 可覆盖）；窗口状态在内存（进程重启丢失 = 最多重发一条，可接受，不落库）。
 - 聚合计数落 `events.dedup_count`，供 UI 显示"该摄像头 1 小时内离线 12 次"。
@@ -39,7 +39,7 @@ per `(rule × source_ref)` 的 anti-flap 窗口：窗口内重复事件**只更�
 
 ### 2.4 escalation（升级）
 
-`error` 级通知发出后，若 `escalate_after`（默认 15m）内未收到配对 `resolved`：
+`error` 级通知发出后，若规则级 `escalate_after`（**>0 才调度，无全局默认**）内未收到配对 `resolved`：
 
 1. severity 升 `critical`，原通知追加"已升级"标记；
 2. 追加发送 `escalate_to` 渠道组（付费渠道只允许出现在这里，见调研 §5.3）；
@@ -56,7 +56,7 @@ per `(rule × source_ref)` 的 anti-flap 窗口：窗口内重复事件**只更�
 |---|---|---|---|---|
 | **持续 N 点过滤** | 事件计数 | 毛刺误报（单次采样跳变不通知） | N=3（仅对 `warning` 及以下生效；`error/critical` 不过滤） | — |
 | **EWMA 动态基线 + 滚动 3σ** | `ingest` 打标 | 同类事件频率突增检测（如摄像头一晚掉线 50 次 = 网络问题而非 N 次独立故障） | `alpha=0.3`（NVR `ema_alpha` 语义），窗口 24h | NVR `internal/config/config_ai.go` |
-| **DTW 序列相似度聚合** | dedup 增强 | 30 秒 30 条移动侦测 → 1 条（**v0.1 验收标准**） | 相似度阈值 0.85，窗口 60s，仅限同 source_ref | — |
+| **签名相似度聚合（simagg）** | dedup 增强 | 30 秒 30 条移动侦测 → 1 条（**v0.1 验收标准**） | type+标题 token 的 Jaccard 型签名相似度，阈值 0.85，窗口 60s，仅限同 source_ref | — |
 | **共因归并** | 分发前 | 一次根因（交换机断电）派生 30 条设备告警 → 归并为 1 条"区域事件" | 60s 窗口，归并键 = `tags.zone` ∨ 同 `tags.upstream` | — |
 | **依赖抑制** | 分发前 | NVR 离线 → 抑制其下所有摄像头的派生告警 | 依赖拓扑 `tags.depends_on`，需显式声明（v0.1 不自动发现） | — |
 | **令牌桶 + 日预算** | dispatch | 渠道限频 + 付费渠道账单保护 | 渠道自报限速；`daily_budget` 仅付费渠道必填 | — |
@@ -64,7 +64,7 @@ per `(rule × source_ref)` 的 anti-flap 窗口：窗口内重复事件**只更�
 ### 处理顺序总览
 
 ```
-事件 → [silence] → [持续N点] → [dedup + DTW] → [cooldown] → [EWMA打标] → [共因归并] → [依赖抑制]
+事件 → [silence] → [持续N点] → [dedup + simagg] → [cooldown] → [EWMA打标] → [共因归并] → [依赖抑制]
      → 规则路由复核 → 渲染 → dispatch（escalation 计时挂起）
 ```
 

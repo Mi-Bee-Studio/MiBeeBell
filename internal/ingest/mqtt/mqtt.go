@@ -19,8 +19,27 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/Mi-Bee-Studio/MiBeeBell/internal/config"
+	"github.com/Mi-Bee-Studio/MiBeeBell/internal/secret"
 	"github.com/Mi-Bee-Studio/MiBeeBell/pkg/bellapi"
 )
+
+// ResolvePassword decrypts an enc:-prefixed MQTT password with the channel
+// cipher (data-model.md §3 ingest.mqtt.password); plaintext passes through.
+// A missing cipher or wrong key is an error — ciphertext must never be sent
+// to a broker as if it were the password.
+func ResolvePassword(c *secret.Cipher, pw string) (string, error) {
+	if !secret.IsEnc(pw) {
+		return pw, nil
+	}
+	if c == nil {
+		return "", fmt.Errorf("mqtt password is enc:-encrypted but crypto.key is not configured")
+	}
+	out, err := c.Decrypt(pw)
+	if err != nil {
+		return "", fmt.Errorf("mqtt password decrypt: %w", err)
+	}
+	return out, nil
+}
 
 // Publisher is satisfied by *eventbus.Bus.
 type Publisher interface {
