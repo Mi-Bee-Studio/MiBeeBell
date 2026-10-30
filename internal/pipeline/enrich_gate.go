@@ -32,11 +32,11 @@ func AnalyzerTimeout(a bellapi.Analyzer) time.Duration {
 	return aiCallTimeout
 }
 
-// PipelineBudget returns the per-event context ceiling the sink should use:
+// Budget returns the per-event context ceiling the sink should use:
 // the base pipeline cost plus every analyzer's declared ceiling (they run
 // sequentially inside the one enrich gate). Without this the outer context
 // silently clamps slow-but-declared cloud analyzers.
-func PipelineBudget(base time.Duration, analyzers []bellapi.Analyzer) time.Duration {
+func Budget(base time.Duration, analyzers []bellapi.Analyzer) time.Duration {
 	for _, a := range analyzers {
 		base += AnalyzerTimeout(a)
 	}
