@@ -30,7 +30,14 @@ done
 cp "${HERE}/config/privilege" "${HERE}/config/resource" "${OUT}/config/"
 cp "${HERE}/app/ui/config" "${OUT}/app/ui/config"
 cp "${HERE}/ICON.PNG" "${HERE}/ICON_256.PNG" "${OUT}/"
-cp "${HERE}/app/ui/images/icon_64.png" "${HERE}/app/ui/images/icon_256.png" "${OUT}/app/ui/images/"
+# bello_* matches app/ui/config's icon pattern. bell_* aliases keep legacy
+# registrations working after in-place upgrades: fnOS snapshots ui/config's
+# icon path at install time and never re-reads it, so a renamed pattern on a
+# box registered with the old name 404s the desktop icon (R4S lesson,
+# 2026-10-31) until the app is fully reinstalled.
+cp "${HERE}/app/ui/images/bello_64.png" "${HERE}/app/ui/images/bello_256.png" "${OUT}/app/ui/images/"
+cp "${HERE}/app/ui/images/bello_64.png" "${OUT}/app/ui/images/bell_64.png"
+cp "${HERE}/app/ui/images/bello_256.png" "${OUT}/app/ui/images/bell_256.png"
 
 echo "==> project assembled at ${OUT}"
 echo "    next (on the fnOS box): fnpack build -d <this-dir> && sudo appcenter-cli install-fpk <fpk>"
