@@ -21,13 +21,26 @@ const aiCallTimeout = 2 * time.Second
 // iron-rule default (its own client timeout stays the real bound).
 type TimeoutAware interface{ Timeout() time.Duration }
 
-func analyzerTimeout(a bellapi.Analyzer) time.Duration {
+// AnalyzerTimeout returns one analyzer's call ceiling: its declared
+// Timeout() when positive, else the 2s iron-rule default.
+func AnalyzerTimeout(a bellapi.Analyzer) time.Duration {
 	if ta, ok := a.(TimeoutAware); ok {
 		if d := ta.Timeout(); d > 0 {
 			return d
 		}
 	}
 	return aiCallTimeout
+}
+
+// PipelineBudget returns the per-event context ceiling the sink should use:
+// the base pipeline cost plus every analyzer's declared ceiling (they run
+// sequentially inside the one enrich gate). Without this the outer context
+// silently clamps slow-but-declared cloud analyzers.
+func PipelineBudget(base time.Duration, analyzers []bellapi.Analyzer) time.Duration {
+	for _, a := range analyzers {
+		base += AnalyzerTimeout(a)
+	}
+	return base
 }
 
 // AIConfig assembles the Analyzer mount point. The research §6.5
@@ -133,7 +146,7 @@ func (e *enrichGate) Process(ctx context.Context, ev *bellapi.Event, _ bellapi.P
 			}
 			e.mu.Unlock()
 		}
-		actx, cancel := context.WithTimeout(ctx, analyzerTimeout(a))
+		actx, cancel := context.WithTimeout(ctx, AnalyzerTimeout(a))
 		enr, err := a.Analyze(actx, ev)
 		cancel()
 		if err != nil {
