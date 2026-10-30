@@ -137,7 +137,7 @@ CREATE TABLE feedback (
 );
 ```
 
-保留策略：`events` 默认 30d、`notifications` 90d、`deliveries` 30d、`feedback` 永久；每日一次清理任务。
+保留策略（`storage.retention` 可配，"30d" 风格、"0"=永久；默认值即下列）：`events` 默认 30d、`notifications` 90d、`deliveries` 30d、`feedback` 永久；每日一次清理任务。
 
 ## 2. Event 结构（Go）
 
