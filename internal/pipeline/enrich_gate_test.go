@@ -175,7 +175,8 @@ func TestEnrichGateNoAnalyzersPassthrough(t *testing.T) {
 
 // tier-1 local models (embedded student / LAN laya) are free and µs-class:
 // they must keep answering after the tier-2 budget trips, and must not
-// consume budget themselves.
+// consume budget themselves. Layered semantics (ADR-031): tier-1 triage and
+// tier-2 summary BOTH run and merge — neither shadows the other.
 func TestEnrichGateTier1ExemptFromBudget(t *testing.T) {
 	base := time.Date(2026, 10, 24, 10, 0, 0, 0, time.UTC)
 	clock, _ := fakeClock(base)
@@ -183,19 +184,100 @@ func TestEnrichGateTier1ExemptFromBudget(t *testing.T) {
 	cloud := &fakeAnalyzer{name: "cloud", tier: 2, enr: bellapi.Enrichment{Summary: "云摘要"}}
 	g := newEnrichGate(AIConfig{Analyzers: []bellapi.Analyzer{local, cloud}, DailyBudget: 1, CacheTTL: -1, Clock: clock})
 
-	// call 1: local tier-1 wins first (does not burn the single budget slot)
+	// call 1: layered — local runs free, cloud runs and burns the single slot
 	ev1 := withKey("dk-a")
 	_, err := g.Process(context.Background(), ev1, nil)
 	require.NoError(t, err)
 	assert.Equal(t, 1, local.calls)
-	assert.Equal(t, 0, cloud.calls, "first-success-wins: cloud never reached")
+	assert.Equal(t, 1, cloud.calls, "layered: cloud reached alongside tier-1")
 	assert.Contains(t, ev1.Tags, "ai_decision")
+	assert.Contains(t, ev1.Body, "云摘要", "tier-2 summary merged in")
 
-	// local-only second call at budget 0 still answers (budget 0 = tier-2 off)
-	g0 := newEnrichGate(AIConfig{Analyzers: []bellapi.Analyzer{local}, DailyBudget: 0, CacheTTL: -1, Clock: clock})
+	// call 2 (new cluster): budget exhausted — cloud skipped, local keeps answering
 	ev2 := withKey("dk-b")
-	_, err = g0.Process(context.Background(), ev2, nil)
+	_, err = g.Process(context.Background(), ev2, nil)
 	require.NoError(t, err)
-	assert.Equal(t, 2, local.calls)
-	assert.Contains(t, ev2.Tags, "ai_decision", "budget 0 must not disable the free tier")
+	assert.Equal(t, 2, local.calls, "tier-1 free after breaker trips")
+	assert.Equal(t, 1, cloud.calls, "tier-2 blocked by breaker")
+	assert.Contains(t, ev2.Tags, "ai_decision")
+	assert.NotContains(t, ev2.Body, "云摘要")
+
+	// budget 0 = tier-2 fully off, tier-1 unaffected
+	g0 := newEnrichGate(AIConfig{Analyzers: []bellapi.Analyzer{local, cloud}, DailyBudget: 0, CacheTTL: -1, Clock: clock})
+	ev3 := withKey("dk-c")
+	_, err = g0.Process(context.Background(), ev3, nil)
+	require.NoError(t, err)
+	assert.Equal(t, 3, local.calls)
+	assert.Equal(t, 1, cloud.calls)
+	assert.Contains(t, ev3.Tags, "ai_decision", "budget 0 must not disable the free tier")
+}
+
+// 分层合并：L1 分诊（severity/tags）与 L2 摘要（summary/tags）在同一次
+// enrich 里合并；同簇缓存命中后不再调用任何 analyzer。
+func TestEnrichGateMergesTier1AndTier2(t *testing.T) {
+	base := time.Date(2026, 10, 24, 10, 0, 0, 0, time.UTC)
+	clock, _ := fakeClock(base)
+	local := &fakeAnalyzer{name: "l1", tier: 1, enr: bellapi.Enrichment{
+		SeverityHint: "warning", Tags: map[string]string{"ai_decision": "ok"}}}
+	cloud := &fakeAnalyzer{name: "l2", tier: 2, enr: bellapi.Enrichment{
+		Summary: "夜间误报摘要", Tags: map[string]string{"cause": "false_positive"}}}
+	g := newEnrichGate(AIConfig{Analyzers: []bellapi.Analyzer{local, cloud},
+		DailyBudget: 10, CacheTTL: time.Minute, Clock: clock})
+
+	ev := baseEvent() // critical
+	d, err := g.Process(context.Background(), ev, nil)
+	require.NoError(t, err)
+	assert.True(t, d.Modified)
+	assert.Equal(t, "warning", ev.Severity, "L1 降级建议生效")
+	assert.Equal(t, "critical", ev.Tags["ai_severity_from"])
+	assert.True(t, strings.HasPrefix(ev.Body, "夜间误报摘要"), "L2 summary 前置")
+	assert.Equal(t, "false_positive", ev.Tags["cause"], "L2 tags 合并")
+	assert.Equal(t, "ok", ev.Tags["ai_decision"], "L1 tags 保留")
+
+	// 同簇第二事件：缓存命中，零新调用
+	_, _ = g.Process(context.Background(), baseEvent(), nil)
+	assert.Equal(t, 1, local.calls)
+	assert.Equal(t, 1, cloud.calls)
+}
+
+// slowAnalyzer declares its own call ceiling via the optional TimeoutAware
+// interface (cloud providers need it: OpenRouter-class latency ≫ 2s).
+type slowAnalyzer struct {
+	fakeAnalyzer
+	timeout time.Duration
+	delay   time.Duration
+}
+
+func (s *slowAnalyzer) Timeout() time.Duration { return s.timeout }
+func (s *slowAnalyzer) Analyze(ctx context.Context, ev *bellapi.Event) (bellapi.Enrichment, error) {
+	select {
+	case <-time.After(s.delay):
+		s.mu.Lock()
+		s.calls++
+		s.mu.Unlock()
+		return s.enr, nil
+	case <-ctx.Done():
+		return bellapi.Enrichment{}, ctx.Err()
+	}
+}
+
+func TestEnrichGateRespectsDeclaredTimeout(t *testing.T) {
+	a := &slowAnalyzer{fakeAnalyzer: fakeAnalyzer{name: "slow", tier: 2,
+		enr: bellapi.Enrichment{Summary: "迟到的摘要"}}, timeout: 5 * time.Second, delay: 2300 * time.Millisecond}
+	g := newEnrichGate(AIConfig{Analyzers: []bellapi.Analyzer{a}, DailyBudget: 10, CacheTTL: -1})
+	ev := baseEvent()
+	d, err := g.Process(context.Background(), ev, nil)
+	require.NoError(t, err)
+	assert.True(t, d.Modified, "声明了 5s 上限的 analyzer，2.3s 的调用不该被 2s 默认值掐死")
+	assert.Contains(t, ev.Body, "迟到的摘要")
+
+	// 不声明 Timeout 的 analyzer 仍受 2s 铁律约束
+	noDecl := &slowAnalyzer{fakeAnalyzer: fakeAnalyzer{name: "nodecl", tier: 2,
+		enr: bellapi.Enrichment{Summary: "不应出现"}}, delay: 2300 * time.Millisecond}
+	g2 := newEnrichGate(AIConfig{Analyzers: []bellapi.Analyzer{noDecl}, DailyBudget: 10, CacheTTL: -1})
+	ev2 := baseEvent()
+	d2, err := g2.Process(context.Background(), ev2, nil)
+	require.NoError(t, err)
+	assert.False(t, d2.Modified, "未声明超时的 analyzer 默认 2s 降级")
+	assert.Equal(t, "原始正文", ev2.Body)
 }
