@@ -177,25 +177,42 @@ func run(args []string) int {
 		return 1
 	}
 
-	// Retention: daily prune per ADR-020 (feedback rows keep their
-	// notifications; deliveries are children and go first).
+	// Retention: daily prune per ADR-020, windows configurable via
+	// storage.retention ("30d" style, "0" = keep forever; defaults
+	// events 30d / notifications 90d / deliveries 30d).
+	retentionOf := func(s, def string) time.Duration {
+		d, err := config.ParseRetention(s)
+		if err != nil {
+			logger.Warn("invalid retention value, using default", "value", s, "default", def, "err", err)
+			d, _ = config.ParseRetention(def)
+		}
+		return d
+	}
+	evRet := retentionOf(cfg.Storage.Retention.Events, "30d")
+	noRet := retentionOf(cfg.Storage.Retention.Notifications, "90d")
+	dlRet := retentionOf(cfg.Storage.Retention.Deliveries, "30d")
 	retentionDone := make(chan struct{})
 	go func() {
 		defer close(retentionDone)
 		run := func() {
 			cctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 			defer cancel()
-			d := 24 * time.Hour
-			if n, err := db.DeleteEventsOlderThan(cctx, time.Now().Add(-d).UnixMilli()); err != nil {
-				logger.Warn("events retention failed", "err", err)
-			} else if n > 0 {
-				logger.Info("retention pruned events", "count", n)
+			if evRet > 0 {
+				if n, err := db.DeleteEventsOlderThan(cctx, time.Now().Add(-evRet).UnixMilli()); err != nil {
+					logger.Warn("events retention failed", "err", err)
+				} else if n > 0 {
+					logger.Info("retention pruned events", "count", n)
+				}
 			}
-			if _, err := db.DeleteDeliveriesOlderThan(cctx, time.Now().Add(-d).UnixMilli()); err != nil {
-				logger.Warn("deliveries retention failed", "err", err)
+			if dlRet > 0 {
+				if _, err := db.DeleteDeliveriesOlderThan(cctx, time.Now().Add(-dlRet).UnixMilli()); err != nil {
+					logger.Warn("deliveries retention failed", "err", err)
+				}
 			}
-			if _, err := db.DeleteNotificationsOlderThan(cctx, time.Now().Add(-90*24*time.Hour).UnixMilli()); err != nil {
-				logger.Warn("notifications retention failed", "err", err)
+			if noRet > 0 {
+				if _, err := db.DeleteNotificationsOlderThan(cctx, time.Now().Add(-noRet).UnixMilli()); err != nil {
+					logger.Warn("notifications retention failed", "err", err)
+				}
 			}
 		}
 		t := time.NewTicker(24 * time.Hour)
@@ -394,6 +411,14 @@ func run(args []string) int {
 
 	var subscribers []*mqtt.Subscriber
 	for _, b := range cfg.Ingest.MQTT {
+		pw, err := mqtt.ResolvePassword(dbCrypto, b.Password)
+		if err != nil {
+			// 密文解不开 = 配置问题，跳过该 broker 并大声报错，
+			// 其余摄取入口照常工作（比整体拒启更符合摄取面的定位）。
+			logger.Error("mqtt broker skipped", "broker", b.Broker, "err", err)
+			continue
+		}
+		b.Password = pw
 		sub := mqtt.New(b, bus, node, logger)
 		sub.Start()
 		subscribers = append(subscribers, sub)

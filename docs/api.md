@@ -8,8 +8,8 @@
 | 方法 | 路径 | 说明 |
 |---|---|---|
 | POST | `/api/ingest/webhook/{token}` | 通用事件：`{"type","severity","title","body","source_ref","tags":{},"resolved":false,"dedup_key":"","snapshot_url":""}`；token 在 `ingest.webhook_tokens` 注册，`source` 取 token 绑定值。`dedup_key` 覆盖默认去重键（`source/type/source_ref`）——配对型告警（故障↔恢复）两侧必须同 key；`snapshot_url` 原样进通知（含 `?api_key=` 类查询串，渠道/Scout 直接可拉）。两者均为 v0.1 已实现字段（2026-10 核码补录） |
-| POST | `/api/ingest/alertmanager` | Alertmanager webhook JSON 原生格式（Prometheus/Grafana 免改造）；`firing→error|warning`（按 label severity 映射），`resolved` 配对 `groupKey` |
-| POST | `/{key}/{title}/{body}`<br>POST `/{key}`（JSON body） | Bark 兼容路由：`key` 匹配渠道名或默认渠道组；参数兼容 Bark（sound/group/copy/autoCopy 等原样透传，未知参数忽略不报错）——**白嫖存量 Bark 生态**（NAS/Docker 脚本零改造迁入） |
+| POST | `/api/ingest/alertmanager` | Alertmanager webhook JSON 原生格式（Prometheus/Grafana 免改造）；**无独立鉴权**（仅 `ingest.alertmanager` 开关，应部署于内网或反代之后）；`firing→error|warning`（按 label severity 映射），`resolved` 配对 `groupKey` |
+| POST | `/{key}/{title}/{body}`<br>POST `/{key}`（JSON body） | Bark 兼容路由：`key` **不做渠道解析**——进 `tags.bark_key`，按常规规则路由（未命中规则仅落库）；参数兼容 Bark（sound/group/copy/autoCopy 等原样透传进 tags，未知参数忽略不报错）——**白嫖存量 Bark 生态**（NAS/Docker 脚本零改造迁入） |
 | GET | `/healthz` | 存活 + 版本（骨架已实现） |
 
 > `server.base_url` 当前为保留键（未参与快照/深链拼接），配置无副作用。 |

@@ -25,7 +25,7 @@ flowchart LR
         P2 --> P3[dedup 去抖聚合<br/>×N 合并]
         P3 --> P4[cooldown 冷却窗口<br/>rule × source_ref]
         P4 --> P5[escalation 升级计时<br/>持久化 · 可被 resolved 取消]
-        P5 -.L0 增强.-> P6[EWMA 基线 · DTW 聚合<br/>共因归并 · 依赖抑制]
+        P5 -.L0 增强.-> P6[EWMA 基线 · simagg 签名聚合<br/>共因归并 · 依赖抑制]
     end
     P --> R[i18n 模板渲染<br/>zh-CN / en-US]
     R --> D[分发器 dispatch queue<br/>per-channel 令牌桶]
@@ -62,7 +62,7 @@ sequenceDiagram
     DSP->>CH: 企微机器人 send（限速 18/60s，指数退避重试×5）
     CH-->>DSP: 200 OK
     DSP->>DSP: delivery 落库 + SSE 广播
-    Note over PL: 若 15m 内无 resolved → escalation 触发<br/>severity 升 critical → escalate_to 渠道组
+    Note over PL: 若规则级 escalate_after 内无 resolved → escalation 触发<br/>severity 升 critical → escalate_to 渠道组
     SRC->>ING: publish {status:"restored"}
     ING->>BUS: Event{type:health.restored, resolved 配对 dedup_key}
     BUS->>PL: 恢复事件 → 取消 escalation → 立即放行恢复通知
@@ -80,7 +80,7 @@ MiBeeBell/
 │   ├── mesh/                # (v0.2) memberlist 组网 + claim 协议 + 死亡开关（ADR-029）
 │   ├── ingest/              # 每源一个子包：mqtt/ webhook/ alertmanager/ bark/
 │   ├── rule/                # 规则匹配（source×type×severity×tags → 渠道组），纯函数
-│   ├── pipeline/            # Processor 链 + 内置四闸与 L0（ewma, dtw, commoncause, dependency）——核心，纯函数可表驱动测试
+│   ├── pipeline/            # Processor 链 + 内置四闸与 L0（ewma, simagg, commoncause, dependency）——核心，纯函数可表驱动测试
 │   ├── dispatch/            # 分发器：重试退避、令牌桶限速、投递审计、渠道健康探测
 │   ├── channel/             # 渠道插件：wecom/ dingtalk/ feishu/ smtp/ telegram/ slack/ discord/ webhook/ scout/ + registry.go
 │   ├── ai/                  # Analyzer 挂点 + openai_compat provider（L2 配置即用）+ decision.go（L1 远端 laya）+ ai/embedded（L1 内嵌蒸馏学生，编译进二进制）
