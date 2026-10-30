@@ -283,7 +283,7 @@ func TestEnrichGateRespectsDeclaredTimeout(t *testing.T) {
 }
 
 func TestPipelineBudgetSumsDeclaredTimeouts(t *testing.T) {
-	fast := &fakeAnalyzer{name: "f"}                                  // 默认 2s
+	fast := &fakeAnalyzer{name: "f"} // 默认 2s
 	declared := &slowAnalyzer{fakeAnalyzer: fakeAnalyzer{name: "s"}, timeout: 30 * time.Second}
 	assert.Equal(t, 5*time.Second, PipelineBudget(5*time.Second, nil), "无 analyzer = 基础值")
 	assert.Equal(t, 7*time.Second, PipelineBudget(5*time.Second, []bellapi.Analyzer{fast}))
