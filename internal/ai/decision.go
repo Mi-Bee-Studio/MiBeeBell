@@ -194,3 +194,8 @@ func (d *DecisionAnalyzer) Analyze(ctx context.Context, ev *bellapi.Event) (bell
 	}
 	return enr, nil
 }
+
+// Timeout declares this analyzer's call ceiling (settings timeout_seconds)
+// so the enrich gate does not clip it at the 2s iron-rule default — remote
+// laya instances on weak hosts average ~2s and need headroom.
+func (d *DecisionAnalyzer) Timeout() time.Duration { return d.cfg.Timeout }

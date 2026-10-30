@@ -131,3 +131,7 @@ func parseEnrichment(content string) (bellapi.Enrichment, error) {
 	}
 	return out, nil
 }
+
+// Timeout declares this provider's call ceiling (settings timeout_seconds)
+// so the enrich gate does not clip it at the 2s iron-rule default.
+func (o *OpenAICompat) Timeout() time.Duration { return o.cfg.Timeout }
