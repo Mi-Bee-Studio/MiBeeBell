@@ -363,10 +363,10 @@ func run(args []string) int {
 	})
 
 	// Event bus → sink: persist every event, then run the pipeline.
-	// Per-event ceiling = base 5s + declared analyzer timeouts (PipelineBudget)
+	// Per-event ceiling = base 5s + declared analyzer timeouts (pipeline.Budget)
 	// — a cloud L2 analyzer legitimately taking 10-30s must not be clamped
 	// here. Queue (1024, drop-oldest) absorbs the stall; budget caps burn.
-	evtBudget := pipeline.PipelineBudget(5*time.Second, analyzers)
+	evtBudget := pipeline.Budget(5*time.Second, analyzers)
 	sinkDone := make(chan struct{})
 	go func() {
 		bus.Consume(ctx, func(ev *bellapi.Event) {

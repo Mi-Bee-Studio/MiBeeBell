@@ -283,10 +283,10 @@ func TestEnrichGateRespectsDeclaredTimeout(t *testing.T) {
 }
 
 func TestPipelineBudgetSumsDeclaredTimeouts(t *testing.T) {
-	fast := &fakeAnalyzer{name: "f"}                                  // 默认 2s
+	fast := &fakeAnalyzer{name: "f"} // 默认 2s
 	declared := &slowAnalyzer{fakeAnalyzer: fakeAnalyzer{name: "s"}, timeout: 30 * time.Second}
-	assert.Equal(t, 5*time.Second, PipelineBudget(5*time.Second, nil), "无 analyzer = 基础值")
-	assert.Equal(t, 7*time.Second, PipelineBudget(5*time.Second, []bellapi.Analyzer{fast}))
-	assert.Equal(t, 37*time.Second, PipelineBudget(5*time.Second, []bellapi.Analyzer{fast, declared}),
+	assert.Equal(t, 5*time.Second, Budget(5*time.Second, nil), "无 analyzer = 基础值")
+	assert.Equal(t, 7*time.Second, Budget(5*time.Second, []bellapi.Analyzer{fast}))
+	assert.Equal(t, 37*time.Second, Budget(5*time.Second, []bellapi.Analyzer{fast, declared}),
 		"声明 30s 的云 analyzer 必须撑大外层预算，否则被静默钳制")
 }
