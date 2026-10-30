@@ -49,7 +49,17 @@ func Register(typeName string, f Factory)
 
 三者均支持 `proxy` 出站代理与自建服务端覆盖。
 
-后续：`wecom_app`、付费组（`twilio`、`pagerduty`、`opsgenie`——只允许出现在 `escalate_to`）。长尾经 nikoksr/notify 兜底适配器（外包其 Send，自控重试/审计，见调研 §2.3）。
+## 2b. v0.3 渠道（5 个，2026-10-30 落地——路线图渠道全部接线完毕）
+
+| type | 渠道 | 限速声明（默认） | 备注 |
+|---|---|---|---|
+| `wecom_app` | 企微应用消息 | 100 / 60s | 自建应用推送成员（含微信插件）；access_token 缓存 + 40014/42001 自动刷新重试一次；`corpid`+`agentid`+`secret`，`to_user` 默认 `@all`（竖线分隔多人） |
+| `twilio` | Twilio 短信 | 30 / 60s | Basic auth + form-encoded `Messages.json`；E.164 号码；**付费，建议只挂 `escalate_to`** |
+| `pagerduty` | PagerDuty Events v2 | 60 / 60s | `routing_key` 走请求体；`dedup_key` 透传（PD 侧自动关联去重）；severity 直传（PD 四级与 Bell 同名）；**建议只挂 `escalate_to`** |
+| `opsgenie` | Opsgenie | 60 / 60s | `GenieKey` 头；severity→P1（critical）/P2（error）/P3（warning）/P4（info）；**建议只挂 `escalate_to`** |
+| `line` | LINE Messaging API | 60 / 60s | Bearer token 文本 push（5000 字截断）；`to` = 用户/群组 ID |
+
+五者均支持 `proxy` 出站代理与 `api_base` 覆盖。至此 v0.1–v0.3 路线图渠道（8+1+3+5 = 17 类）全部接线；长尾经 nikoksr/notify 兜底适配器另行扩展（外包其 Send，自控重试/审计，见调研 §2.3）。
 
 ## 3. 分发器职责（适配器不管的事）
 

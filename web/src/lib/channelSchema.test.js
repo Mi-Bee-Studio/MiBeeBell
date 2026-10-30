@@ -17,6 +17,11 @@ describe('channelSchemas required keys match backend factories', () => {
     bark: ['key'],
     ntfy: ['topic'],
     pushover: ['token', 'user'],
+    wecom_app: ['corpid', 'agentid', 'secret'],
+    twilio: ['account_sid', 'auth_token', 'from', 'to'],
+    pagerduty: ['routing_key'],
+    opsgenie: ['api_key'],
+    line: ['token', 'to'],
   };
   for (const [type, keys] of Object.entries(required)) {
     it(`${type}: required=[${keys.join(',')}]`, () => {
