@@ -3,6 +3,7 @@ package pipeline
 import (
 	"context"
 	"log/slog"
+	"strings"
 	"sync"
 	"time"
 
@@ -10,9 +11,24 @@ import (
 	"github.com/Mi-Bee-Studio/MiBeeBell/pkg/bellapi"
 )
 
-// aiCallTimeout bounds a single analyzer call (research §6.1 iron rule 2:
-// inference over 2s degrades to the L0 template).
+// aiCallTimeout is the DEFAULT per-call ceiling (research §6.1 iron rule 2:
+// inference over 2s degrades to the L0 template). Analyzers may declare a
+// larger ceiling via the optional TimeoutAware interface — cloud L2
+// providers (OpenRouter-class latency ≫ 2s) legitimately need it.
 const aiCallTimeout = 2 * time.Second
+
+// TimeoutAware lets an analyzer raise its own call ceiling above the 2s
+// iron-rule default (its own client timeout stays the real bound).
+type TimeoutAware interface{ Timeout() time.Duration }
+
+func analyzerTimeout(a bellapi.Analyzer) time.Duration {
+	if ta, ok := a.(TimeoutAware); ok {
+		if d := ta.Timeout(); d > 0 {
+			return d
+		}
+	}
+	return aiCallTimeout
+}
 
 // AIConfig assembles the Analyzer mount point. The research §6.5
 // mechanisms live here, transparent to the analyzers: daily budget
@@ -85,6 +101,14 @@ func (e *enrichGate) Process(ctx context.Context, ev *bellapi.Event, _ bellapi.P
 	}
 	e.mu.Unlock()
 
+	// Layered semantics (ADR-031): analyzers run IN ORDER and their
+	// enrichments MERGE — tier-1 triage (severity hint, fast tags) and
+	// tier-2 summary complement each other; first-non-empty wins per field
+	// so tier-1 keeps priority on severity, tier-2 supplies the summary.
+	// A failing or budget-skipped analyzer degrades to "contributes
+	// nothing"; the event always passes (iron rule 1).
+	combined := bellapi.Enrichment{}
+	var ran []string
 	for _, a := range e.cfg.Analyzers {
 		// the daily budget breaker gates tier-2 (cloud, metered) calls only;
 		// tier-1 local models (remote laya, embedded student) are free
@@ -109,11 +133,11 @@ func (e *enrichGate) Process(ctx context.Context, ev *bellapi.Event, _ bellapi.P
 			}
 			e.mu.Unlock()
 		}
-		actx, cancel := context.WithTimeout(ctx, aiCallTimeout)
+		actx, cancel := context.WithTimeout(ctx, analyzerTimeout(a))
 		enr, err := a.Analyze(actx, ev)
 		cancel()
 		if err != nil {
-			e.logger.Warn("analyzer failed, trying next / degrading", "analyzer", a.Name(), "err", err)
+			e.logger.Warn("analyzer failed, degrading (its enrichment skipped)", "analyzer", a.Name(), "err", err)
 			metrics.AICalls.WithLabelValues(a.Name(), "error").Inc()
 			continue
 		}
@@ -121,14 +145,37 @@ func (e *enrichGate) Process(ctx context.Context, ev *bellapi.Event, _ bellapi.P
 		if a.Tier() == 2 {
 			e.used++
 		}
-		if e.cfg.CacheTTL > 0 {
-			e.cache[key] = cacheEntry{enr: enr, analyzer: a.Name(), at: now}
-		}
 		e.mu.Unlock()
 		metrics.AICalls.WithLabelValues(a.Name(), "ok").Inc()
-		return bellapi.Decision{Modified: applyEnrichment(ev, enr)}, nil
+		ran = append(ran, a.Name())
+		if combined.Summary == "" {
+			combined.Summary = enr.Summary
+		}
+		if combined.SeverityHint == "" {
+			combined.SeverityHint = enr.SeverityHint
+		}
+		if combined.ClusterHint == "" {
+			combined.ClusterHint = enr.ClusterHint
+		}
+		for k, v := range enr.Tags {
+			if combined.Tags == nil {
+				combined.Tags = map[string]string{}
+			}
+			if _, exists := combined.Tags[k]; !exists {
+				combined.Tags[k] = v
+			}
+		}
 	}
-	// every analyzer failed or was budget-skipped: event passes untouched (iron rule 1)
+	if len(ran) > 0 {
+		e.mu.Lock()
+		if e.cfg.CacheTTL > 0 {
+			e.cache[key] = cacheEntry{enr: combined, analyzer: strings.Join(ran, "+"), at: now}
+		}
+		e.mu.Unlock()
+		if applyEnrichment(ev, combined) {
+			return bellapi.Decision{Modified: true}, nil
+		}
+	}
 	return bellapi.Decision{}, nil
 }
 
