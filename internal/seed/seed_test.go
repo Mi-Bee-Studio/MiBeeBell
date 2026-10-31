@@ -149,3 +149,32 @@ func TestRunEmptyConfigNoOp(t *testing.T) {
 	require.NoError(t, err)
 	assert.EqualValues(t, 0, n)
 }
+
+// ADR-034: yaml ingest.webhook_tokens seed the DB table on first boot only.
+func TestSeedIngestTokens(t *testing.T) {
+	db, err := store.Open(config.Storage{Driver: "sqlite", Path: filepath.Join(t.TempDir(), "s3.db")})
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = db.Close() })
+	require.NoError(t, db.Migrate(context.Background()))
+
+	cfg := config.Default()
+	cfg.Ingest.WebhookTokens = []config.WebhookToken{
+		{Token: "seed-tok-1", DefaultSource: "mibee-steward"},
+		{Token: "seed-tok-2", DefaultSource: ""},
+	}
+	require.NoError(t, Run(context.Background(), db, cfg, nil))
+
+	rows, err := db.ListIngestTokens(context.Background())
+	require.NoError(t, err)
+	require.Len(t, rows, 2)
+	assert.Equal(t, "mibee-steward", rows[0].DefaultSource)
+	assert.Equal(t, "mibee-steward", rows[0].Name, "name 缺省取 source")
+
+	// second boot with the same yaml: no duplicates (DB is truth now)
+	cfg2 := config.Default()
+	cfg2.Ingest.WebhookTokens = []config.WebhookToken{{Token: "seed-tok-1", DefaultSource: "mibee-steward"}}
+	require.NoError(t, Run(context.Background(), db, cfg2, nil))
+	rows2, err := db.ListIngestTokens(context.Background())
+	require.NoError(t, err)
+	assert.Len(t, rows2, 2, "已有令牌时不再种子")
+}

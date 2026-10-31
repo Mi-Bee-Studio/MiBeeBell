@@ -81,6 +81,15 @@ ADR-032 的"可发现"面：每个已挂载 analyzer 的实时健康 + tier-2 �
 `state` ∈ `ok` | `degraded`（有失败但未开熔断）| `half_open`（试探中）| `breaker_open`。
 通知对象（`GET /api/v1/notifications` 条目）新增 `AIStatus`（降级标注，空 = 健康）与 `TraceID`（OTel 管道 trace，见 [observability.md](observability.md)）。
 
+### 2.3 摄取令牌（`/api/v1/ingest-tokens`，ADR-034）
+
+外部系统推送用的 webhook 凭证，Web/DB 管理、**增删即时生效（免重启）**。`config.yaml ingest.webhook_tokens` 仅在表为空的首次启动时播种。
+
+- `GET /api/v1/ingest-tokens` → `{"tokens":[{"id":1,"name":"steward","token":"***c-9","default_source":"mibee-steward"}]}`（令牌恒掩码，只见尾 4 位）
+- `POST` `{"name":"...","default_source":"mibee-nvr","token":""}` → 201 回**完整令牌（仅此一次）**；token 留空 = 生成 `bell-` 前缀安全随机值；重复值 409
+- `PUT /{id}` `{"name":"...","default_source":"..."}` → 改元数据（令牌值不可改，轮换 = 删除重建）
+- `DELETE /{id}` → 删除并立即从摄取热路径摘除（该令牌请求即刻 404）
+
 ## 3. SSE 流
 
 ```

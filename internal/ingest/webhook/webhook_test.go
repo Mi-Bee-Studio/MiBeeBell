@@ -36,7 +36,9 @@ func (r *recorder) last() *bellapi.Event {
 
 func newTestHandler() (*Handler, *recorder) {
 	rec := &recorder{}
-	return New(map[string]string{"tok-steward": "mibee-steward", "tok-bare": ""}, rec, "bell-a"), rec
+	reg := NewRegistry()
+	reg.Replace(map[string]string{"tok-steward": "mibee-steward", "tok-bare": ""})
+	return New(reg, rec, "bell-a"), rec
 }
 
 func TestWebhookHappyPath(t *testing.T) {
@@ -152,7 +154,9 @@ func TestSeveritySynonyms(t *testing.T) {
 }
 
 func TestWebhookSynonymSeverityAccepted(t *testing.T) {
-	h := New(map[string]string{"t": "src"}, &recorder{}, "n")
+	reg := NewRegistry()
+	reg.Replace(map[string]string{"t": "src"})
+	h := New(reg, &recorder{}, "n")
 	rec := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodPost, "/api/ingest/webhook/t",
 		strings.NewReader(`{"type":"down_check","severity":"down"}`))
@@ -160,4 +164,34 @@ func TestWebhookSynonymSeverityAccepted(t *testing.T) {
 	if rec.Code != http.StatusAccepted {
 		t.Fatalf("status = %d, want 202", rec.Code)
 	}
+}
+
+// ADR-034 hot registry: token add/remove takes effect on the running
+// handler without any rebuild (management API mutates the same Registry).
+func TestHotRegistryAddRemove(t *testing.T) {
+	reg := NewRegistry()
+	reg.Add("hot-tok", "mibee-steward")
+	rec := &recorder{}
+	h := New(reg, rec, "n")
+
+	// bad body with a valid token → 400 (token accepted, body rejected)
+	req := httptest.NewRequest(http.MethodPost, "/api/ingest/webhook/hot-tok", strings.NewReader("{not json"))
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, req)
+	assert.Equal(t, http.StatusBadRequest, w.Code)
+
+	// remove → unknown token, immediately
+	reg.Remove("hot-tok")
+	req2 := httptest.NewRequest(http.MethodPost, "/api/ingest/webhook/hot-tok", strings.NewReader("{not json"))
+	w2 := httptest.NewRecorder()
+	h.ServeHTTP(w2, req2)
+	assert.Equal(t, http.StatusNotFound, w2.Code, "删除即时生效")
+
+	// re-add with a new source → accepted again
+	reg.Add("hot-tok", "mibee-nvr")
+	req3 := httptest.NewRequest(http.MethodPost, "/api/ingest/webhook/hot-tok", strings.NewReader("{not json"))
+	w3 := httptest.NewRecorder()
+	h.ServeHTTP(w3, req3)
+	assert.Equal(t, http.StatusBadRequest, w3.Code)
+	assert.Equal(t, 1, reg.Len())
 }
