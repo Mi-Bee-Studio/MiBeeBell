@@ -135,7 +135,11 @@ mibee-bell export    → 反向导出 YAML（备份/迁移）
 
 ## 8. 可观测性
 
-- `/metrics`（Prometheus）：`bell_events_ingested_total{source}`、`bell_notifications_total{channel,status}`、`bell_events_dropped_total{stage}`、`bell_channel_health{channel}`、`bell_escalation_pending`、`bell_pipeline_stage_duration_seconds`。
+详见 **[observability.md](observability.md)**（ADR-032 AI 降级契约 + ADR-033 OpenTelemetry 接入）。
+
+- `/metrics`（Prometheus）：`bell_events_ingested_total{source}`、`bell_notifications_total{channel,status}`、`bell_events_dropped_total{stage}`、`bell_ai_calls_total{analyzer,result}`（result 含 timeout/panic/breaker_skipped）、`bell_ai_breaker_state{analyzer,state}`、`bell_escalation_pending`。
+- **OTel traces**（`otel:` 配置段）：span 树 `bell.http → bell.pipeline → bell.gate / bell.ai.analyzer`，异步渠道投递 `bell.channel` 经 remote span context 挂回原 trace；W3C traceparent 全入口透传；span 内日志行自动携带 trace_id/span_id；`notifications.trace_id` 打通通知↔trace。
+- **AI 降级契约**：analyzer 错误/超时/panic 不阻塞管道；连败熔断（快速失败+半开试探）；每次降级标注在事件标签、通知正文与 `notifications.ai_status`；发现面 = 指标 + `GET /api/v1/ai/status` + UI 健康卡片/徽章 + `ai.analyzer_degraded` 自告警事件。
 - 结构化日志 slog（JSON 可选），关键决策（丢弃/升级/静默命中/渠道降级）全部带 event_id。
 - 渠道健康探测：连续 N 次失败 → 状态 `degraded` → UI 标记 + 可选通知管理员（调研 §5.4）。
 

@@ -354,3 +354,54 @@ func TestAIDecisionEmbeddedValidation(t *testing.T) {
 	badURL := Config{AI: AI{Decision: AIDecision{Enabled: true, BaseURL: "ftp://x"}}}
 	assert.ErrorContains(t, badURL.validateAIEnrich(), "base_url")
 }
+
+// otel: section validation + defaults (ADR-033).
+func TestOtelValidate(t *testing.T) {
+	t.Run("disabled accepts anything", func(t *testing.T) {
+		c := Default()
+		c.Otel = Otel{Enabled: false, Protocol: "smtp", SampleRatio: 9}
+		assert.NoError(t, c.Validate())
+	})
+	t.Run("enabled requires endpoint", func(t *testing.T) {
+		c := Default()
+		c.Otel = Otel{Enabled: true}
+		assert.ErrorContains(t, c.Validate(), "otel.endpoint")
+	})
+	t.Run("endpoint must be host:port", func(t *testing.T) {
+		c := Default()
+		c.Otel = Otel{Enabled: true, Endpoint: "collector"}
+		assert.ErrorContains(t, c.Validate(), "host:port")
+	})
+	t.Run("protocol enum", func(t *testing.T) {
+		c := Default()
+		c.Otel = Otel{Enabled: true, Endpoint: "otel-collector:4317", Protocol: "carrier-pigeon"}
+		assert.ErrorContains(t, c.Validate(), "grpc or http")
+	})
+	t.Run("sample ratio bounds", func(t *testing.T) {
+		c := Default()
+		c.Otel = Otel{Enabled: true, Endpoint: "otel-collector:4317", SampleRatio: 1.5}
+		assert.ErrorContains(t, c.Validate(), "sample_ratio")
+	})
+	t.Run("valid grpc config", func(t *testing.T) {
+		c := Default()
+		c.Otel = Otel{Enabled: true, Endpoint: "otel-collector:4317", Insecure: true}
+		c.ApplyDefaults()
+		assert.NoError(t, c.Validate())
+		assert.Equal(t, "grpc", c.Otel.Protocol)
+		assert.InDelta(t, 1.0, c.Otel.SampleRatio, 0.0001)
+		assert.Equal(t, "mibee-bell", c.Otel.ServiceName)
+	})
+}
+
+// ADR-032 breaker knob validation.
+func TestAIBreakerValidate(t *testing.T) {
+	c := Default()
+	c.AI.BreakerFailureThreshold = 11
+	assert.ErrorContains(t, c.Validate(), "breaker_failure_threshold")
+	c2 := Default()
+	c2.AI.BreakerCooldownSeconds = 7200
+	assert.ErrorContains(t, c2.Validate(), "breaker_cooldown_seconds")
+	c3 := Default()
+	c3.AI.BreakerFailureThreshold = -1 // explicit off
+	assert.NoError(t, c3.Validate())
+}

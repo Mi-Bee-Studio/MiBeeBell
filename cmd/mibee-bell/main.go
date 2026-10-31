@@ -46,6 +46,7 @@ import (
 	"github.com/Mi-Bee-Studio/MiBeeBell/internal/secret"
 	"github.com/Mi-Bee-Studio/MiBeeBell/internal/seed"
 	"github.com/Mi-Bee-Studio/MiBeeBell/internal/store"
+	"github.com/Mi-Bee-Studio/MiBeeBell/internal/telemetry"
 	"github.com/Mi-Bee-Studio/MiBeeBell/pkg/bellapi"
 	"github.com/Mi-Bee-Studio/MiBeeBell/web"
 )
@@ -83,6 +84,26 @@ func run(args []string) int {
 		logger.Error("config", "err", err)
 		return 1
 	}
+
+	// OTel traces (ADR-033): OTLP export + W3C propagation on every HTTP
+	// surface. Observability must never take availability hostage — a bad
+	// endpoint or an unreachable collector degrades to "no traces", never
+	// a refuse-to-start.
+	otelShutdown, terr := telemetry.Setup(context.Background(), telemetry.Options{
+		Enabled: cfg.Otel.Enabled, Endpoint: cfg.Otel.Endpoint, Protocol: cfg.Otel.Protocol,
+		Insecure: cfg.Otel.Insecure, Headers: cfg.Otel.Headers, SampleRatio: cfg.Otel.SampleRatio,
+		ServiceName: cfg.Otel.ServiceName, ServiceVer: version,
+	})
+	if terr != nil {
+		logger.Warn("otel disabled (setup failed; continuing without traces)", "err", terr)
+	} else if cfg.Otel.Enabled {
+		logger.Info("otel tracing enabled", "endpoint", cfg.Otel.Endpoint,
+			"protocol", cfg.Otel.Protocol, "sample_ratio", cfg.Otel.SampleRatio)
+	}
+	// every log line inside a span carries trace_id/span_id (ADR-033)
+	logger = slog.New(telemetry.NewTraceLogHandler(logger.Handler()))
+	slog.SetDefault(logger)
+
 	if *listen != "" {
 		cfg.Server.Listen = *listen
 	}
@@ -340,7 +361,9 @@ func run(args []string) int {
 		Store: db, Logger: logger, Lang: cfg.Render.DefaultLang, Esc: esc,
 		AI: pipeline.AIConfig{
 			Analyzers: analyzers, DailyBudget: cfg.AI.DailyBudget,
-			CacheTTL: time.Duration(cfg.AI.CacheTTLSeconds) * time.Second,
+			CacheTTL:         time.Duration(cfg.AI.CacheTTLSeconds) * time.Second,
+			BreakerThreshold: cfg.AI.BreakerFailureThreshold,
+			BreakerCooldown:  time.Duration(cfg.AI.BreakerCooldownSeconds) * time.Second,
 			OnBudgetExhausted: func(at time.Time) {
 				// research §6.5 mechanism 5: trip notification flows through the
 				// same pipeline as any source (deduped per day)
@@ -351,13 +374,26 @@ func run(args []string) int {
 					FiredAt: at, CreatedAt: time.Now(),
 				})
 			},
+			OnAnalyzerDegraded: func(name, reason string) {
+				// ADR-032 self-alert: the AI layer ringing its own bell — an
+				// analyzer whose breaker opened is an operational incident,
+				// discoverable like any other alert (needs a matching rule
+				// to notify, see docs/observability.md §runbook).
+				bus.Publish(&bellapi.Event{
+					Source: "mibee-bell", Type: "ai.analyzer_degraded", Severity: bellapi.SeverityError,
+					Title: "AI 分析器熔断", Body: fmt.Sprintf("分析器 %s 连续失败已熔断（原因 %s）；告警管道不受影响，该分析器进入冷却后自动试探恢复。", name, reason),
+					DedupKey: "ai-degraded-" + name, Node: node,
+					FiredAt: time.Now(), CreatedAt: time.Now(),
+				})
+			},
 		},
 		PreRoute: preChain, PostRoute: postChain, PreDispatch: preDispatch,
-		OnNotify: func(_ context.Context, n *store.Notification, ev *bellapi.Event, rl *rule.Rule) {
+		OnNotify: func(nctx context.Context, n *store.Notification, ev *bellapi.Event, rl *rule.Rule) {
 			metrics.NotificationsTotal.WithLabelValues(n.Severity).Inc()
 			hub.Publish("notification", n)
 			if rl != nil {
-				disp.Notify(n, rl.Channels, ev)
+				// traced dispatch: channel spans join this notification's trace
+				disp.NotifyWithContext(nctx, n, rl.Channels, ev)
 			}
 		},
 	})
@@ -452,6 +488,7 @@ func run(args []string) int {
 			OnReload: func() { _ = disp.Reload(context.Background()) },
 			BaseCfg:  &cfg,
 			CfgPath:  *configPath,
+			AIStatus: runner.AIStatus,
 		}
 		if meshNode != nil {
 			mn := meshNode
@@ -478,7 +515,7 @@ func run(args []string) int {
 		return float64(n)
 	})
 
-	srv := &http.Server{Addr: cfg.Server.Listen, Handler: mux, ReadHeaderTimeout: 5 * time.Second}
+	srv := &http.Server{Addr: cfg.Server.Listen, Handler: telemetry.HTTPMiddleware("tcp", mux), ReadHeaderTimeout: 5 * time.Second}
 	errCh := make(chan error, 1)
 	go func() { errCh <- srv.ListenAndServe() }()
 
@@ -502,7 +539,7 @@ func run(args []string) int {
 			logger.Warn("gateway unix socket chmod", "err", err)
 		}
 		gwSrv = &http.Server{
-			Handler:           api.GatewayAuthMiddleware(api.StripGatewayPrefix(mux)),
+			Handler:           telemetry.HTTPMiddleware("gateway", api.GatewayAuthMiddleware(api.StripGatewayPrefix(mux))),
 			ReadHeaderTimeout: 5 * time.Second,
 		}
 		go func() { errCh <- gwSrv.Serve(ln) }()
@@ -548,6 +585,14 @@ func run(args []string) int {
 	disp.Close()
 	<-escDone
 	<-retentionDone
+	// flush remaining spans before exit (ADR-033; noop when OTel is off)
+	if cfg.Otel.Enabled && otelShutdown != nil {
+		flushCtx, fcancel := context.WithTimeout(context.Background(), 3*time.Second)
+		if err := otelShutdown(flushCtx); err != nil {
+			logger.Warn("otel flush", "err", err)
+		}
+		fcancel()
+	}
 	logger.Info("bye")
 	return 0
 }

@@ -9,6 +9,7 @@
   let { lang = 'zh-CN' } = $props();
 
   let ai = $state({ daily_budget: 100, cache_ttl_seconds: 600, decision: {}, providers: [] });
+  let aiStatus = $state(null); // /api/v1/ai/status snapshot (ADR-032)
   let enrich = $state([]);
   let loaded = $state(false);
   let saving = $state(false);
@@ -19,7 +20,8 @@
 
   async function load() {
     try {
-      const s = await api.getAISettings();
+      const [s, st] = await Promise.all([api.getAISettings(), api.getAIStatus().catch(() => null)]);
+      aiStatus = st;
       ai = { daily_budget: 100, cache_ttl_seconds: 600, decision: {}, ...s.ai };
       if (!ai.decision) ai.decision = {};
       if (!ai.providers) ai.providers = [];
@@ -74,6 +76,23 @@
   }
 
   const providerCount = $derived(ai.providers?.length ?? 0);
+
+  function aiStateClass(a) {
+    switch (a?.state) {
+      case 'ok': return 'var(--ok, #4caf50)';
+      case 'degraded': return 'var(--warn)';
+      case 'half_open': return 'var(--warn)';
+      default: return 'var(--bad, #ff5252)';
+    }
+  }
+  function aiStateLabel(a) {
+    switch (a?.state) {
+      case 'ok': return t(lang, 'aiStateOk');
+      case 'degraded': return t(lang, 'aiStateDegraded');
+      case 'half_open': return t(lang, 'aiStateHalfOpen');
+      default: return t(lang, 'aiStateBreakerOpen');
+    }
+  }
   load();
 </script>
 
@@ -90,6 +109,41 @@
 {#if needRestart}
   <div class="card" style="border-color:var(--warn);margin-bottom:14px">
     <span style="color:var(--warn)">⏳</span> {t(lang, 'restartHint')}
+  </div>
+{/if}
+
+<!-- AI runtime health (ADR-032) -->
+{#if aiStatus?.analyzers?.length}
+  <div class="card" style="margin-bottom:14px">
+    <div class="row" style="justify-content:space-between">
+      <div>
+        <strong>🫀 {t(lang, 'aiHealth')}</strong>
+        <p class="hint" style="margin:4px 0 0">{t(lang, 'aiHealthDesc')}</p>
+      </div>
+      <span class="chip">{t(lang, 'aiBudgetToday')}: {aiStatus.tier2_used_today ?? 0}/{aiStatus.daily_budget ?? 0}</span>
+    </div>
+    <div class="grid2" style="margin-top:12px">
+      {#each aiStatus.analyzers as a (a.name)}
+        <div class="item-card">
+          <div class="head">
+            <div class="ico" style="background:color-mix(in srgb, {aiStateClass(a)} 16%, transparent)">🤖</div>
+            <div class="ttl">
+              <div class="nm mono">{a.name}</div>
+              <div class="ty" style="color:{aiStateClass(a)}">● {aiStateLabel(a)} · T{a.tier}</div>
+            </div>
+          </div>
+          <div class="body">
+            {#if a.consecutive_errors > 0}
+              <span class="chip">{t(lang, 'aiConsecutiveFails')} ×{a.consecutive_errors}{#if a.last_reason} ({a.last_reason}){/if}</span>
+            {/if}
+            {#if a.breaker_opens > 0}<span class="chip">breaker ×{a.breaker_opens}</span>{/if}
+          </div>
+          {#if a.last_error}
+            <div class="foot"><span class="muted mono" style="font-size:11px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title={a.last_error}>{a.last_error}</span></div>
+          {/if}
+        </div>
+      {/each}
+    </div>
   </div>
 {/if}
 

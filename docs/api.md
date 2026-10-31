@@ -58,6 +58,29 @@
 - 凭证字段（`providers[].api_key`、`enrich[].headers`）读侧恒回 `***`；PUT 回传 `***` = 保留原值（keep-if-masked，与渠道凭证同语义）。
 - 校验失败 400 `{"error":{"code":"invalid"}}`；落盘成功 200 回读侧形状。
 
+### 2.2 AI 运行状态（GET `/api/v1/ai/status`）
+
+ADR-032 的"可发现"面：每个已挂载 analyzer 的实时健康 + tier-2 预算计数（AI 未挂载时 `analyzers` 为空数组）。
+
+```json
+{
+  "degraded": false, "breaker_open": false,
+  "daily_budget": 100, "tier2_used_today": 12,
+  "analyzers": [
+    { "name": "decision/embedded", "tier": 1, "state": "ok",
+      "consecutive_errors": 0, "breaker_opens": 0 },
+    { "name": "openai_compat/openrouter", "tier": 2, "state": "breaker_open",
+      "consecutive_errors": 3, "last_reason": "timeout",
+      "last_error": "openai_compat/openrouter: context deadline exceeded",
+      "last_error_at": "2026-10-31T12:00:00Z", "last_ok_at": "2026-10-31T11:40:00Z",
+      "breaker_opens": 1 }
+  ]
+}
+```
+
+`state` ∈ `ok` | `degraded`（有失败但未开熔断）| `half_open`（试探中）| `breaker_open`。
+通知对象（`GET /api/v1/notifications` 条目）新增 `AIStatus`（降级标注，空 = 健康）与 `TraceID`（OTel 管道 trace，见 [observability.md](observability.md)）。
+
 ## 3. SSE 流
 
 ```

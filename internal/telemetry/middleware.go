@@ -1,0 +1,62 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//
+// Copyright (c) 2026 Mi Bee Studio. All rights reserved.
+//
+// This file is part of MiBeeBell, distributed under the GNU Affero General
+// Public License v3.0 or later. See the LICENSE file for the full text.
+
+package telemetry
+
+import (
+	"net/http"
+
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/codes"
+	"go.opentelemetry.io/otel/propagation"
+	"go.opentelemetry.io/otel/trace"
+)
+
+// statusRecorder captures the response code for span attributes.
+type statusRecorder struct {
+	http.ResponseWriter
+	status int
+}
+
+func (r *statusRecorder) WriteHeader(code int) {
+	r.status = code
+	r.ResponseWriter.WriteHeader(code)
+}
+
+// HTTPMiddleware wraps one handler with a server span: extracts the W3C
+// traceparent (a sender like MiBeeSteward continues its trace here), records
+// method/route/status, and injects the resulting traceparent into the
+// RESPONSE headers so the sender can correlate (ADR-033).
+func HTTPMiddleware(route string, next http.Handler) http.Handler {
+	tr := otel.Tracer("mibee-bell/http")
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ctx := otel.GetTextMapPropagator().Extract(r.Context(), propagation.HeaderCarrier(r.Header))
+		ctx, span := tr.Start(ctx, "bell.http",
+			trace.WithSpanKind(trace.SpanKindServer),
+			trace.WithAttributes(
+				// W3C stable HTTP semantic keys, spelled literally so the
+				// semconv package version never gates compilation
+				attribute.String("http.request.method", r.Method),
+				attribute.String("url.path", r.URL.Path),
+				attribute.String("bell.route", route),
+			))
+		defer span.End()
+		rec := &statusRecorder{ResponseWriter: w, status: http.StatusOK}
+
+		// the next handler (and anything it calls with r.Context()) joins
+		// the incoming trace
+		next.ServeHTTP(rec, r.WithContext(ctx))
+
+		// echo the trace context back for client-side correlation
+		otel.GetTextMapPropagator().Inject(ctx, propagation.HeaderCarrier(rec.Header()))
+		span.SetAttributes(attribute.Int("http.response.status_code", rec.status))
+		if rec.status >= http.StatusInternalServerError {
+			span.SetStatus(codes.Error, "http 5xx")
+		}
+	})
+}

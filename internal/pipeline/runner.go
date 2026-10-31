@@ -9,7 +9,11 @@ import (
 
 	"github.com/Mi-Bee-Studio/MiBeeBell/internal/rule"
 	"github.com/Mi-Bee-Studio/MiBeeBell/internal/store"
+	"github.com/Mi-Bee-Studio/MiBeeBell/internal/telemetry"
 	"github.com/Mi-Bee-Studio/MiBeeBell/pkg/bellapi"
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/trace"
 )
 
 // Default chain order (ADR-028: the config may append, never remove the
@@ -127,13 +131,35 @@ func NewRunner(cfg Config) *Runner {
 // State exposes the shared state (tests and future processors).
 func (r *Runner) State() *State { return r.state }
 
+// AIStatus exposes the enrich gate's health snapshot for
+// GET /api/v1/ai/status (nil-safe: empty snapshot when AI is not mounted).
+func (r *Runner) AIStatus() AIStatusSnapshot {
+	if eg, ok := r.procs["enrich"].(*enrichGate); ok {
+		return eg.Status()
+	}
+	return AIStatusSnapshot{}
+}
+
 // Handle processes one event. It must not panic: recovery falls back to a
 // degraded-mode notification (pipeline failure must not swallow alerts).
 func (r *Runner) Handle(ctx context.Context, ev *bellapi.Event) {
+	// one span per event (ADR-033): the whole gate chain + notify/dispatch
+	// tree hangs off it; noop when OTel is disabled.
+	ctx, span := otel.Tracer("mibee-bell/pipeline").Start(ctx, "bell.pipeline",
+		trace.WithAttributes(
+			attribute.String("bell.event_id", ev.ID),
+			attribute.String("bell.source", ev.Source),
+			attribute.String("bell.type", ev.Type),
+			attribute.String("bell.severity", ev.Severity),
+			attribute.String("bell.dedup_key", ev.DedupKey),
+		))
+	defer span.End()
+
 	defer func() {
 		if p := recover(); p != nil {
 			r.logger.Error("pipeline panic, falling back to degraded notify",
 				"event_id", ev.ID, "panic", p)
+			span.SetAttributes(attribute.Bool("bell.degraded_notify", true))
 			r.degradedNotify(ctx, ev)
 		}
 	}()
@@ -148,9 +174,11 @@ func (r *Runner) Handle(ctx context.Context, ev *bellapi.Event) {
 
 	rl := r.pickRule(ctx, ev)
 	if rl == nil {
+		span.SetAttributes(attribute.String("bell.rule", "(none)"))
 		return // no rule: event stays recorded, no notification (by design)
 	}
 	r.state.SetRule(rl)
+	span.SetAttributes(attribute.String("bell.rule", rl.Name))
 
 	if ev.IsResolved() {
 		r.handleResolved(ctx, ev, rl)
@@ -193,6 +221,8 @@ func (r *Runner) runProcessor(ctx context.Context, name string, ev *bellapi.Even
 		r.logger.Warn("processor not registered, skipping", "name", name)
 		return false
 	}
+	gctx, span := otel.Tracer("mibee-bell/pipeline").Start(ctx, "bell.gate",
+		trace.WithAttributes(attribute.String("bell.gate", name)))
 	var (
 		d   bellapi.Decision
 		err error
@@ -205,14 +235,17 @@ func (r *Runner) runProcessor(ctx context.Context, name string, ev *bellapi.Even
 				d = bellapi.Decision{}
 			}
 		}()
-		d, err = p.Process(ctx, ev, r.state)
+		d, err = p.Process(gctx, ev, r.state)
 	}()
+	span.End()
 	if err != nil {
 		r.logger.Warn("processor error, continuing chain", "name", name, "err", err)
+		span.SetAttributes(attribute.String("bell.gate.result", "error:"+err.Error()))
 		return false
 	}
 	if d.Drop {
 		r.logger.Info("event dropped by gate", "gate", name, "reason", d.Reason, "event_id", ev.ID)
+		span.SetAttributes(attribute.Bool("bell.gate.drop", true), attribute.String("bell.gate.reason", d.Reason))
 	}
 	return d.Drop
 }
@@ -261,6 +294,8 @@ func (r *Runner) notify(ctx context.Context, ev *bellapi.Event, rl *rule.Rule, e
 		Severity: ev.Severity, Title: ev.Title, Body: ev.Body,
 		Lang: r.lang, Escalated: escalated,
 		SnapshotURL: ev.SnapshotURL, Source: ev.Source, SourceRef: ev.SourceRef,
+		AIStatus: ev.Tags["ai_degraded"], // ADR-032 annotation, "" when healthy
+		TraceID:  telemetry.TraceID(ctx), // ADR-033 trace correlation
 	}
 	if rl != nil {
 		n.RuleID = rl.ID

@@ -3,6 +3,7 @@ package pipeline
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"sync"
 	"testing"
@@ -149,8 +150,10 @@ func TestEnrichGateDegradesOnAnalyzerError(t *testing.T) {
 	ev := baseEvent()
 	d, err := g.Process(context.Background(), ev, nil)
 	require.NoError(t, err, "gate itself never errors the event through")
-	assert.False(t, d.Modified)
-	assert.Equal(t, "原始正文", ev.Body)
+	// ADR-032: failure degrades to "contributes nothing" AND is annotated
+	assert.True(t, d.Modified, "降级标注本身即修改")
+	assert.Contains(t, ev.Body, "原始正文", "原文保留")
+	assert.Equal(t, "fa:error", ev.Tags["ai_degraded"])
 }
 
 func TestEnrichGateFailover(t *testing.T) {
@@ -271,15 +274,16 @@ func TestEnrichGateRespectsDeclaredTimeout(t *testing.T) {
 	assert.True(t, d.Modified, "声明了 5s 上限的 analyzer，2.3s 的调用不该被 2s 默认值掐死")
 	assert.Contains(t, ev.Body, "迟到的摘要")
 
-	// 不声明 Timeout 的 analyzer 仍受 2s 铁律约束
+	// 不声明 Timeout 的 analyzer 仍受 2s 铁律约束（超时 → 降级 + 标注）
 	noDecl := &slowAnalyzer{fakeAnalyzer: fakeAnalyzer{name: "nodecl", tier: 2,
 		enr: bellapi.Enrichment{Summary: "不应出现"}}, delay: 2300 * time.Millisecond}
 	g2 := newEnrichGate(AIConfig{Analyzers: []bellapi.Analyzer{noDecl}, DailyBudget: 10, CacheTTL: -1})
 	ev2 := baseEvent()
 	d2, err := g2.Process(context.Background(), ev2, nil)
 	require.NoError(t, err)
-	assert.False(t, d2.Modified, "未声明超时的 analyzer 默认 2s 降级")
-	assert.Equal(t, "原始正文", ev2.Body)
+	assert.NotContains(t, ev2.Body, "不应出现", "未声明超时的 analyzer 默认 2s 降级")
+	assert.Equal(t, "nodecl:timeout", ev2.Tags["ai_degraded"], "超时被归类标注")
+	assert.True(t, d2.Modified)
 }
 
 func TestPipelineBudgetSumsDeclaredTimeouts(t *testing.T) {
@@ -289,4 +293,167 @@ func TestPipelineBudgetSumsDeclaredTimeouts(t *testing.T) {
 	assert.Equal(t, 7*time.Second, Budget(5*time.Second, []bellapi.Analyzer{fast}))
 	assert.Equal(t, 37*time.Second, Budget(5*time.Second, []bellapi.Analyzer{fast, declared}),
 		"声明 30s 的云 analyzer 必须撑大外层预算，否则被静默钳制")
+}
+
+// setErr swaps the failure mode mid-test (breaker recovery drills).
+func (f *fakeAnalyzer) setErr(err error) {
+	f.mu.Lock()
+	f.err = err
+	f.mu.Unlock()
+}
+
+// panicAnalyzer explodes on every call (ADR-032 isolation fixture).
+type panicAnalyzer struct{ fakeAnalyzer }
+
+func (p *panicAnalyzer) Analyze(_ context.Context, _ *bellapi.Event) (bellapi.Enrichment, error) {
+	p.mu.Lock()
+	p.calls++
+	p.mu.Unlock()
+	panic("model exploded")
+}
+
+// ADR-032 不阻塞铁律第 1 条：单个 analyzer panic 只损失它自己的贡献，
+// 事件照常通过、其余 analyzer 照常参与，且降级被标注（tag + 正文标记）。
+func TestEnrichGatePanicIsolatedAndAnnotated(t *testing.T) {
+	boom := &panicAnalyzer{fakeAnalyzer: fakeAnalyzer{name: "boom", tier: 1}}
+	good := &fakeAnalyzer{name: "good", enr: bellapi.Enrichment{Summary: "好的摘要"}}
+	g := newEnrichGate(AIConfig{Analyzers: []bellapi.Analyzer{boom, good},
+		DailyBudget: 10, CacheTTL: -1})
+
+	ev := baseEvent()
+	d, err := g.Process(context.Background(), ev, nil)
+	require.NoError(t, err, "panic 绝不许打断事件流")
+	assert.True(t, d.Modified, "降级标注本身就是一次修改")
+	assert.Contains(t, ev.Body, "好的摘要", "健康的 analyzer 照常贡献")
+	assert.Equal(t, "boom:panic", ev.Tags["ai_degraded"], "panic 分类标注")
+	assert.Contains(t, ev.Body, "[AI增强降级] boom:panic", "正文携带人可读降级标记")
+}
+
+// 超时被归类为 timeout（不是笼统的 error），标注与状态可区分原因。
+func TestEnrichGateTimeoutReasonClassified(t *testing.T) {
+	slow := &slowAnalyzer{fakeAnalyzer: fakeAnalyzer{name: "slowcloud", tier: 2},
+		timeout: 150 * time.Millisecond, delay: 2 * time.Second}
+	g := newEnrichGate(AIConfig{Analyzers: []bellapi.Analyzer{slow},
+		DailyBudget: 10, CacheTTL: -1})
+
+	ev := baseEvent()
+	start := time.Now()
+	_, err := g.Process(context.Background(), ev, nil)
+	require.NoError(t, err)
+	assert.Less(t, time.Since(start), time.Second, "超时即降级，不许干等")
+
+	st := g.Status()
+	require.Len(t, st.Analyzers, 1)
+	assert.Equal(t, "timeout", st.Analyzers[0].LastReason)
+	assert.Equal(t, "slowcloud:timeout", ev.Tags["ai_degraded"])
+}
+
+// ADR-032 熔断生命周期：连续失败 3 次 → open（快速失败 + 自告警一次）→
+// 冷却期满 half-open 试探 → 失败再 open（再告警）→ 成功 → closed。
+func TestEnrichGateBreakerLifecycle(t *testing.T) {
+	base := time.Date(2026, 10, 31, 10, 0, 0, 0, time.UTC)
+	clock, p := fakeClock(base)
+	flaky := &fakeAnalyzer{name: "flaky", tier: 2, err: errors.New("endpoint down")}
+	var alerts []string
+	g := newEnrichGate(AIConfig{Analyzers: []bellapi.Analyzer{flaky},
+		DailyBudget: 100, CacheTTL: -1, Clock: clock,
+		OnAnalyzerDegraded: func(name, reason string) { alerts = append(alerts, name+":"+reason) }})
+
+	// 三连败 → 熔断打开，自告警恰好一次
+	for i := 0; i < 3; i++ {
+		ev := withKey(fmt.Sprintf("dk-%d", i))
+		_, err := g.Process(context.Background(), ev, nil)
+		require.NoError(t, err)
+	}
+	require.Len(t, alerts, 1)
+	assert.Equal(t, "flaky:error", alerts[0])
+	assert.Equal(t, 3, flaky.calls)
+	st := g.Status()
+	assert.True(t, st.BreakerOpen)
+	assert.Equal(t, "breaker_open", st.Analyzers[0].State)
+	assert.EqualValues(t, 1, st.Analyzers[0].BreakerOpens)
+
+	// 熔断期内：不再触达 analyzer（快速失败），事件仍通过且带标注
+	ev4 := withKey("dk-open")
+	_, err := g.Process(context.Background(), ev4, nil)
+	require.NoError(t, err)
+	assert.Equal(t, 3, flaky.calls, "open 状态直接跳过调用")
+	assert.Equal(t, "flaky:breaker_open", ev4.Tags["ai_degraded"])
+
+	// 冷却期满 → half-open 放一次试探；试探失败 → 重新 open + 再告警
+	*p = base.Add(DefaultBreakerCooldown + time.Second)
+	ev5 := withKey("dk-probe1")
+	_, err = g.Process(context.Background(), ev5, nil)
+	require.NoError(t, err)
+	assert.Equal(t, 4, flaky.calls, "half-open 试探恰好一次")
+	require.Len(t, alerts, 2, "试探失败再次自告警")
+	st = g.Status()
+	assert.EqualValues(t, 2, st.Analyzers[0].BreakerOpens)
+
+	// 再度冷却期满 → 试探成功 → closed，标注消失
+	*p = base.Add(2*DefaultBreakerCooldown + 2*time.Second)
+	flaky.setErr(nil)
+	ev6 := withKey("dk-probe2")
+	_, err = g.Process(context.Background(), ev6, nil)
+	require.NoError(t, err)
+	assert.Equal(t, 5, flaky.calls)
+	st = g.Status()
+	assert.False(t, st.BreakerOpen)
+	assert.Equal(t, "ok", st.Analyzers[0].State)
+	assert.Empty(t, ev6.Tags["ai_degraded"], "恢复后不再标注")
+}
+
+// 同簇缓存命中时，处于熔断状态的 analyzer 仍要在缓存路径上留下降级标注
+// （缓存的成功不掩盖当前的故障）。
+func TestEnrichGateCacheHitStillAnnotatesOpenBreaker(t *testing.T) {
+	base := time.Date(2026, 10, 31, 10, 0, 0, 0, time.UTC)
+	clock, _ := fakeClock(base)
+	good := &fakeAnalyzer{name: "good", enr: bellapi.Enrichment{Summary: "本地摘要"}}
+	flaky := &fakeAnalyzer{name: "flaky", tier: 2, err: errors.New("down")}
+	g := newEnrichGate(AIConfig{Analyzers: []bellapi.Analyzer{good, flaky},
+		DailyBudget: 100, CacheTTL: time.Minute, Clock: clock})
+
+	// 第一簇：good 成功（进缓存）、flaky 失败
+	_, err := g.Process(context.Background(), withKey("k1"), nil)
+	require.NoError(t, err)
+	// 再来两簇把 flaky 打进熔断
+	_, _ = g.Process(context.Background(), withKey("k2"), nil)
+	_, _ = g.Process(context.Background(), withKey("k3"), nil)
+	require.True(t, g.Status().BreakerOpen)
+
+	// k1 同簇第二事件：缓存命中路径也要标注 flaky 熔断
+	ev := withKey("k1")
+	d, err := g.Process(context.Background(), ev, nil)
+	require.NoError(t, err)
+	assert.True(t, d.Modified)
+	assert.Contains(t, ev.Tags["ai_degraded"], "flaky:breaker_open")
+	assert.Contains(t, ev.Body, "本地摘要", "缓存的成功增强仍然生效")
+}
+
+// Status 快照：预算计数 + 状态推导（degraded 半开区间）一致性。
+func TestEnrichGateStatusSnapshot(t *testing.T) {
+	base := time.Date(2026, 10, 31, 10, 0, 0, 0, time.UTC)
+	clock, _ := fakeClock(base)
+	local := &fakeAnalyzer{name: "a-local", tier: 1}
+	cloud := &fakeAnalyzer{name: "b-cloud", tier: 2, enr: bellapi.Enrichment{Summary: "s"}}
+	g := newEnrichGate(AIConfig{Analyzers: []bellapi.Analyzer{local, cloud},
+		DailyBudget: 2, CacheTTL: -1, Clock: clock})
+
+	_, err := g.Process(context.Background(), withKey("s1"), nil)
+	require.NoError(t, err)
+	st := g.Status()
+	assert.False(t, st.Degraded)
+	assert.Equal(t, 2, st.DailyBudget)
+	assert.Equal(t, 1, st.Tier2Used, "tier-2 调用计数")
+	require.Len(t, st.Analyzers, 2)
+	assert.Equal(t, "a-local", st.Analyzers[0].Name, "确定性排序") // 名字序
+	// consecutive failures → degraded 状态
+	local.setErr(errors.New("x"))
+	_, _ = g.Process(context.Background(), withKey("s2"), nil)
+	st = g.Status()
+	assert.True(t, st.Degraded)
+	assert.Equal(t, "degraded", st.Analyzers[0].State)
+	assert.Equal(t, 1, st.Analyzers[0].ConsecutiveFails)
+	assert.NotEmpty(t, st.Analyzers[0].LastError)
+	assert.False(t, st.BreakerOpen, "一次失败不开熔断")
 }

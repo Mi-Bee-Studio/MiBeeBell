@@ -85,6 +85,7 @@ export const api = {
   markRead: (id) => request('POST', `/notifications/${encodeURIComponent(id)}/read`, {}),
   getAISettings: () => request('GET', '/settings/ai'),
   putAISettings: (body) => request('PUT', '/settings/ai', body),
+  getAIStatus: () => request('GET', '/ai/status'),
   feedback: (eventId, useful) =>
     request('POST', `/events/${encodeURIComponent(eventId)}/feedback`, { useful }),
 };

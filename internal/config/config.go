@@ -27,6 +27,7 @@ type Config struct {
 	Render   Render           `yaml:"render"`
 	Mesh     Mesh             `yaml:"mesh"`
 	Crypto   Crypto           `yaml:"crypto"`
+	Otel     Otel             `yaml:"otel"`
 	Rules    []RuleSeed       `yaml:"rules"`
 	AI       AI               `yaml:"ai"`
 	Enrich   []EnrichEndpoint `yaml:"enrich"`
@@ -105,6 +106,12 @@ type AI struct {
 	CacheTTLSeconds int          `yaml:"cache_ttl_seconds"` // cluster-key cache
 	Decision        AIDecision   `yaml:"decision"`          // System One decision model (local, optional)
 	Providers       []AIProvider `yaml:"providers"`
+	// ADR-032 per-analyzer failure breaker: N consecutive failures
+	// (error/timeout/panic) fast-fail that analyzer for the cooldown
+	// window, then one half-open probe. 0/0 = defaults (3 / 60s);
+	// threshold -1 disables the breaker.
+	BreakerFailureThreshold int `yaml:"breaker_failure_threshold"`
+	BreakerCooldownSeconds  int `yaml:"breaker_cooldown_seconds"`
 }
 
 // AIDecision mounts a tier-1 System One decision model (e.g. Laya via
@@ -164,6 +171,19 @@ type Mesh struct {
 	NodeName string   `yaml:"node_name"`
 	BindPort int      `yaml:"bind_port"`
 	Peers    []string `yaml:"peers"`
+}
+
+// Otel is the OpenTelemetry section (ADR-033): OTLP trace export + W3C
+// propagation. Disabled by default; changes need a restart (infra-level
+// setting, deliberately NOT hot-reloadable via the settings API).
+type Otel struct {
+	Enabled     bool              `yaml:"enabled"`
+	Endpoint    string            `yaml:"endpoint"`     // host:port, e.g. otel-collector:4317
+	Protocol    string            `yaml:"protocol"`     // grpc (default) | http
+	Insecure    bool              `yaml:"insecure"`     // plain transport for LAN collectors
+	Headers     map[string]string `yaml:"headers"`      // e.g. collector auth
+	SampleRatio float64           `yaml:"sample_ratio"` // 0..1, default 1.0
+	ServiceName string            `yaml:"service_name"` // default mibee-bell
 }
 
 // RuleSeed is one rules entry in config.yaml (first-boot seed only,
@@ -237,6 +257,17 @@ func (c *Config) ApplyDefaults() {
 	for i := range c.Ingest.MQTT {
 		if c.Ingest.MQTT[i].TopicPrefix == "" {
 			c.Ingest.MQTT[i].TopicPrefix = "mibee"
+		}
+	}
+	if c.Otel.Enabled {
+		if c.Otel.Protocol == "" {
+			c.Otel.Protocol = "grpc"
+		}
+		if c.Otel.SampleRatio == 0 {
+			c.Otel.SampleRatio = 1
+		}
+		if c.Otel.ServiceName == "" {
+			c.Otel.ServiceName = "mibee-bell"
 		}
 	}
 }
@@ -317,6 +348,12 @@ func (c *Config) Validate() error {
 		if e.TimeoutSeconds < 0 || e.TimeoutSeconds > 30 {
 			return fmt.Errorf("enrich[%d] %s: timeout_seconds must be 0 (default 10) .. 30", i, e.Name)
 		}
+	}
+	if err := c.AI.validateBreaker(); err != nil {
+		return err
+	}
+	if err := c.Otel.validate(); err != nil {
+		return err
 	}
 	seen := make(map[string]bool)
 	for i, t := range c.Ingest.WebhookTokens {
@@ -486,7 +523,7 @@ func (c *Config) validateAIEnrich() error {
 			return fmt.Errorf("enrich[%d].name is required", i)
 		}
 		if seenEnrich[e.Name] {
-			return fmt.Errorf("enrich[%d] %s: timeout_seconds must be 0 (default 10) .. 30", i, e.Name)
+			return fmt.Errorf("enrich[%d].name %q duplicates an earlier entry", i, e.Name)
 		}
 		seenEnrich[e.Name] = true
 		if !strings.HasPrefix(e.URL, "http://") && !strings.HasPrefix(e.URL, "https://") {
@@ -501,6 +538,9 @@ func (c *Config) validateAIEnrich() error {
 			return fmt.Errorf("enrich[%d] %s: timeout_seconds must be 0 .. 30, got %d", i, e.Name, e.TimeoutSeconds)
 		}
 	}
+	if err := c.AI.validateBreaker(); err != nil {
+		return err
+	}
 	if d := c.AI.Decision; d.Enabled {
 		if d.Embedded {
 			if d.Instructions != "" || len(d.Criteria) > 0 || len(d.DowngradeChoices) > 0 {
@@ -509,6 +549,39 @@ func (c *Config) validateAIEnrich() error {
 		} else if d.BaseURL != "" && !strings.HasPrefix(d.BaseURL, "http://") && !strings.HasPrefix(d.BaseURL, "https://") {
 			return fmt.Errorf("ai.decision.base_url must start with http:// or https://, got %q", d.BaseURL)
 		}
+	}
+	return nil
+}
+
+// validateBreaker checks the ADR-032 breaker knobs (-1 disables threshold).
+func (a AI) validateBreaker() error {
+	if a.BreakerFailureThreshold < -1 || a.BreakerFailureThreshold > 10 {
+		return fmt.Errorf("ai.breaker_failure_threshold must be -1 (off) .. 10, got %d", a.BreakerFailureThreshold)
+	}
+	if a.BreakerCooldownSeconds < 0 || a.BreakerCooldownSeconds > 3600 {
+		return fmt.Errorf("ai.breaker_cooldown_seconds must be 0 (default 60) .. 3600, got %d", a.BreakerCooldownSeconds)
+	}
+	return nil
+}
+
+// validate checks the otel section (only meaningful when enabled).
+func (o Otel) validate() error {
+	if !o.Enabled {
+		return nil
+	}
+	if o.Endpoint == "" {
+		return errors.New("otel.enabled=true requires otel.endpoint (host:port, e.g. otel-collector:4317)")
+	}
+	if !strings.Contains(o.Endpoint, ":") {
+		return fmt.Errorf("otel.endpoint must be host:port, got %q", o.Endpoint)
+	}
+	switch strings.ToLower(o.Protocol) {
+	case "", "grpc", "http":
+	default:
+		return fmt.Errorf("otel.protocol must be grpc or http, got %q", o.Protocol)
+	}
+	if o.SampleRatio < 0 || o.SampleRatio > 1 {
+		return fmt.Errorf("otel.sample_ratio must be within 0..1, got %v", o.SampleRatio)
 	}
 	return nil
 }

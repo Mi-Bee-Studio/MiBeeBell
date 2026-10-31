@@ -17,6 +17,10 @@ import (
 	"github.com/Mi-Bee-Studio/MiBeeBell/internal/render"
 	"github.com/Mi-Bee-Studio/MiBeeBell/internal/store"
 	"github.com/Mi-Bee-Studio/MiBeeBell/pkg/bellapi"
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/codes"
+	"go.opentelemetry.io/otel/trace"
 )
 
 const (
@@ -60,6 +64,11 @@ type job struct {
 	snapshotURL  string
 	dedupCount   int
 	dedupKey     string
+	// spanCtx carries the pipeline trace (ADR-033): the delivery worker runs
+	// on another goroutine, so the channel span attaches to the original
+	// trace via a remote parent instead of context propagation. Zero value
+	// = untraced (OTel off).
+	spanCtx trace.SpanContext
 }
 
 // Config assembles the dispatcher.
@@ -151,8 +160,16 @@ func (d *Dispatcher) Reload(ctx context.Context) error {
 // Notify enqueues a notification to the named channels (async, never
 // blocks the pipeline; full queues record skipped audit rows).
 func (d *Dispatcher) Notify(n *store.Notification, channelNames []string, ev *bellapi.Event) {
+	d.NotifyWithContext(context.Background(), n, channelNames, ev)
+}
+
+// NotifyWithContext is Notify with a trace context: the pipeline span is
+// carried into the async delivery workers so channel spans join the same
+// trace as the gates that approved the notification.
+func (d *Dispatcher) NotifyWithContext(ctx context.Context, n *store.Notification, channelNames []string, ev *bellapi.Event) {
+	sc := trace.SpanContextFromContext(ctx)
 	for _, name := range channelNames {
-		j := job{notification: *n, channelName: name}
+		j := job{notification: *n, channelName: name, spanCtx: sc}
 		if ev != nil {
 			j.source, j.sourceRef, j.snapshotURL, j.dedupCount, j.dedupKey = ev.Source, ev.SourceRef, ev.SnapshotURL, ev.DedupCount, ev.DedupKey
 		}
@@ -198,11 +215,25 @@ func (d *Dispatcher) worker(name string, q chan job) {
 }
 
 func (d *Dispatcher) deliver(name string, j job) {
+	// one span per delivery (ADR-033), child of the pipeline trace via the
+	// remote span context captured at enqueue time
+	dctx := context.Background()
+	if j.spanCtx.IsValid() {
+		dctx = trace.ContextWithRemoteSpanContext(dctx, j.spanCtx)
+	}
+	dctx, span := otel.Tracer("mibee-bell/dispatch").Start(dctx, "bell.channel",
+		trace.WithAttributes(
+			attribute.String("bell.channel", name),
+			attribute.String("bell.notification_id", j.notification.ID),
+		))
+	defer span.End()
+
 	d.mu.Lock()
 	ch := d.channels[name]
 	d.mu.Unlock()
 	if ch == nil {
 		d.audit(&j, 0, 0, "skipped:unknown_channel", fmt.Errorf("channel %q vanished", name))
+		span.SetAttributes(attribute.String("bell.channel.result", "skipped:unknown_channel"))
 		return
 	}
 
@@ -212,6 +243,7 @@ func (d *Dispatcher) deliver(name string, j job) {
 	if d.ClaimGate != nil && j.dedupKey != "" {
 		if !d.ClaimGate(j.dedupKey) {
 			d.audit(&j, 0, 0, "skipped:mesh_claim", fmt.Errorf("peer holds the claim for %s", j.dedupKey))
+			span.SetAttributes(attribute.String("bell.channel.result", "skipped:mesh_claim"))
 			return
 		}
 		if d.OnClaim != nil {
@@ -251,12 +283,13 @@ func (d *Dispatcher) deliver(name string, j job) {
 			time.Sleep(sleep)
 		}
 
-		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		ctx, cancel := context.WithTimeout(dctx, 15*time.Second)
 		err := ch.Send(ctx, msg)
 		cancel()
 		if err == nil {
 			d.audit(&j, attempt, 200, "sent", nil)
 			d.markHealth(name, true)
+			span.SetAttributes(attribute.String("bell.channel.result", "sent"), attribute.Int("bell.channel.attempts", attempt))
 			if d.OnEvent != nil {
 				d.OnEvent("delivery", map[string]any{"notification_id": j.notification.ID, "channel": name, "status": "sent"})
 			}
@@ -271,10 +304,13 @@ func (d *Dispatcher) deliver(name string, j job) {
 		break
 	}
 	d.markHealth(name, false)
+	span.SetAttributes(attribute.String("bell.channel.result", "failed"), attribute.Int("bell.channel.attempts", maxAttempts))
+	span.SetStatus(codes.Error, "delivery failed")
+	span.RecordError(lastErr)
 	if d.OnEvent != nil {
 		d.OnEvent("delivery", map[string]any{"notification_id": j.notification.ID, "channel": name, "status": "failed"})
 	}
-	d.logger.Error("delivery failed", "channel", name, "notification_id", j.notification.ID, "err", lastErr)
+	d.logger.ErrorContext(dctx, "delivery failed", "channel", name, "notification_id", j.notification.ID, "err", lastErr)
 }
 
 func (d *Dispatcher) markHealth(name string, okSend bool) {
