@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/Mi-Bee-Studio/MiBeeBell/internal/ingest/httpx"
@@ -21,17 +22,74 @@ type Publisher interface {
 
 const maxBodyBytes = 1 << 20 // 1 MiB
 
+// TokenSource resolves an ingest token to its default source. Registry
+// implements it; the indirection keeps the handler testable and lets the
+// management API mutate tokens hot (ADR-034) — no restart, no rebuild.
+type TokenSource interface {
+	Source(token string) (string, bool)
+}
+
+// Registry is the live token set (token → default source), safe for
+// concurrent use: the ingest hot path reads, the management API writes.
+type Registry struct {
+	mu sync.RWMutex
+	m  map[string]string
+}
+
+// NewRegistry builds an empty Registry; seed it via Replace.
+func NewRegistry() *Registry { return &Registry{m: map[string]string{}} }
+
+// Add registers (or re-keys) one token.
+func (r *Registry) Add(token, source string) {
+	r.mu.Lock()
+	r.m[token] = source
+	r.mu.Unlock()
+}
+
+// Remove drops one token (unknown tokens are a no-op).
+func (r *Registry) Remove(token string) {
+	r.mu.Lock()
+	delete(r.m, token)
+	r.mu.Unlock()
+}
+
+// Replace swaps the whole set (startup load).
+func (r *Registry) Replace(m map[string]string) {
+	next := make(map[string]string, len(m))
+	for k, v := range m {
+		next[k] = v
+	}
+	r.mu.Lock()
+	r.m = next
+	r.mu.Unlock()
+}
+
+// Source implements TokenSource (hot read path).
+func (r *Registry) Source(token string) (string, bool) {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	src, ok := r.m[token]
+	return src, ok
+}
+
+// Len reports the live token count (diagnostics).
+func (r *Registry) Len() int {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	return len(r.m)
+}
+
 // Handler serves POST /api/ingest/webhook/{token}.
 type Handler struct {
-	tokens map[string]string // token → default source
+	tokens TokenSource
 	bus    Publisher
 	node   string
 	now    func() time.Time
 }
 
-// New builds a Handler; tokens maps ingest tokens to their default source
-// (empty source falls back to "custom").
-func New(tokens map[string]string, bus Publisher, node string) *Handler {
+// New builds a Handler; tokens resolves ingest tokens to their default
+// source (empty source falls back to "custom").
+func New(tokens TokenSource, bus Publisher, node string) *Handler {
 	return &Handler{tokens: tokens, bus: bus, node: node, now: time.Now}
 }
 
@@ -49,8 +107,7 @@ type payload struct {
 
 // Source returns the default source bound to a token.
 func (h *Handler) Source(token string) (string, bool) {
-	src, ok := h.tokens[token]
-	return src, ok
+	return h.tokens.Source(token)
 }
 
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {

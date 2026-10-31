@@ -55,6 +55,24 @@ func Run(ctx context.Context, db *store.DB, cfg config.Config, logger *slog.Logg
 			logger.Info("seeded channel", "name", c.Name, "type", c.Type, "id", c.ID)
 		}
 	}
+
+	// ADR-034: yaml ingest tokens seed the DB table on first boot only;
+	// afterwards the table is the source of truth (web CRUD, hot-reload).
+	if n, err := db.CountIngestTokens(ctx); err != nil {
+		return fmt.Errorf("count ingest tokens: %w", err)
+	} else if n == 0 && len(cfg.Ingest.WebhookTokens) > 0 {
+		for _, wt := range cfg.Ingest.WebhookTokens {
+			name := wt.DefaultSource
+			if name == "" {
+				name = "custom"
+			}
+			t := &store.IngestToken{Name: name, Token: wt.Token, DefaultSource: wt.DefaultSource}
+			if err := db.InsertIngestToken(ctx, t); err != nil {
+				return err
+			}
+			logger.Info("seeded ingest token", "name", t.Name, "id", t.ID)
+		}
+	}
 	return nil
 }
 

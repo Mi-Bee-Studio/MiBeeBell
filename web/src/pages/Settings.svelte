@@ -10,6 +10,9 @@
 
   let ai = $state({ daily_budget: 100, cache_ttl_seconds: 600, decision: {}, providers: [] });
   let aiStatus = $state(null); // /api/v1/ai/status snapshot (ADR-032)
+  let tokens = $state([]);
+  let editToken = $state(null);    // create-modal state
+  let createdToken = $state(null); // full token, shown once
   let enrich = $state([]);
   let loaded = $state(false);
   let saving = $state(false);
@@ -20,8 +23,9 @@
 
   async function load() {
     try {
-      const [s, st] = await Promise.all([api.getAISettings(), api.getAIStatus().catch(() => null)]);
+      const [s, st, toks] = await Promise.all([api.getAISettings(), api.getAIStatus().catch(() => null), api.listIngestTokens().catch(() => null)]);
       aiStatus = st;
+      tokens = toks?.tokens ?? [];
       ai = { daily_budget: 100, cache_ttl_seconds: 600, decision: {}, ...s.ai };
       if (!ai.decision) ai.decision = {};
       if (!ai.providers) ai.providers = [];
@@ -73,6 +77,25 @@
     }
     confirmDel = null;
     toast.info(t(lang, 'deleted'));
+  }
+
+  async function createToken() {
+    try {
+      const t = await api.createIngestToken({
+        name: editToken.name, default_source: editToken.default_source,
+        token: editToken.token || '',
+      });
+      createdToken = t.token;
+      editToken = null;
+      await load();
+    } catch (e) { toast.bad(e.message); }
+  }
+  async function delToken(id) {
+    try {
+      await api.deleteIngestToken(id);
+      toast.info(t(lang, 'deleted'));
+      await load();
+    } catch (e) { toast.bad(e.message); }
   }
 
   const providerCount = $derived(ai.providers?.length ?? 0);
@@ -249,6 +272,51 @@
   </div>
 </div>
 
+<!-- ingest tokens (ADR-034) -->
+<div class="card" style="margin-bottom:14px">
+  <div class="row" style="justify-content:space-between">
+    <div>
+      <strong>🔑 {t(lang, 'ingestTokens')}</strong>
+      <p class="hint" style="margin:4px 0 0">{t(lang, 'ingestTokensDesc')}</p>
+    </div>
+    <button onclick={() => (editToken = { name: '', default_source: '', token: '' })}>＋ {t(lang, 'newToken')}</button>
+  </div>
+  {#if tokens.length === 0}
+    <p class="muted" style="margin:12px 0 0">—</p>
+  {:else}
+    <div class="grid2" style="margin-top:12px">
+      {#each tokens as tk (tk.id)}
+        <div class="item-card">
+          <div class="head">
+            <div class="ico">🔑</div>
+            <div class="ttl">
+              <div class="nm">{tk.name}</div>
+              <div class="ty mono">{tk.token}</div>
+            </div>
+          </div>
+          <div class="foot">
+            <span class="chip">{tk.default_source || 'custom'}</span>
+            <div class="right">
+              <button class="sm danger" onclick={() => delToken(tk.id)}>✕ {t(lang, 'delete')}</button>
+            </div>
+          </div>
+        </div>
+      {/each}
+    </div>
+  {/if}
+</div>
+
+{#if createdToken}
+  <div class="card" style="border-color:var(--warn);margin-bottom:14px">
+    <strong>⚠️ {t(lang, 'tokenOnceHint')}</strong>
+    <div class="row" style="margin-top:8px;gap:8px;align-items:center">
+      <code class="mono" style="word-break:break-all">{createdToken}</code>
+      <button class="sm" onclick={() => { navigator.clipboard?.writeText(createdToken); toast.ok(t(lang, 'copied')); }}>⧉</button>
+      <button class="sm" onclick={() => (createdToken = null)}>{t(lang, 'close')}</button>
+    </div>
+  </div>
+{/if}
+
 <!-- enrich endpoints -->
 <div class="card" style="margin-bottom:14px">
   <div class="row" style="justify-content:space-between">
@@ -283,6 +351,21 @@
     </div>
   {/if}
 </div>
+
+{#if editToken}
+  <Modal title={t(lang, 'newToken')} onclose={() => (editToken = null)}>
+    <label class="lbl">{t(lang, 'tokenName')}</label>
+    <input bind:value={editToken.name} placeholder="steward / nvr / zabbix…" />
+    <label class="lbl">{t(lang, 'defaultSource')}</label>
+    <input bind:value={editToken.default_source} placeholder={t(lang, 'tokenSourcePh')} />
+    <label class="lbl">{t(lang, 'tokenValue')}</label>
+    <input class="mono" bind:value={editToken.token} placeholder="bell-…" autocomplete="off" />
+    {#snippet footer()}
+      <button onclick={() => (editToken = null)}>{t(lang, 'cancel')}</button>
+      <button class="primary" onclick={createToken}>{t(lang, 'confirm')}</button>
+    {/snippet}
+  </Modal>
+{/if}
 
 {#if confirmDel}
   <ConfirmDialog
