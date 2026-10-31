@@ -100,6 +100,8 @@ CREATE TABLE notifications (
 CREATE INDEX idx_notifications_time ON notifications(created_at DESC);
 -- 迁移 002 追加：snapshot_url / source / source_ref / read_at（Scout 通知中心）
 -- 迁移 003 追加：ai_status（ADR-032 降级标注，空=健康）/ trace_id（ADR-033 管道 trace，索引 idx_notifications_trace）
+-- 迁移 004 新表 ingest_tokens（ADR-034：webhook 摄取令牌 DB 化，web 增删热生效；yaml 仅首启种子）：
+--   id / name / token UNIQUE / default_source / created_at / updated_at
 
 -- 投递审计（每次尝试一行）
 CREATE TABLE deliveries (
@@ -184,7 +186,7 @@ ingest:
       topic_prefix: "mibee"
       username: ""
       password: "enc:..."
-  webhook_tokens:         # per-source 长随机 token
+  webhook_tokens:         # 仅首启种子 ingest_tokens 表；此后 Web/API 管理（ADR-034）
     - token: "steward-xxxxxx"
       default_source: mibee-steward
   alertmanager: true      # POST /api/ingest/alertmanager

@@ -86,6 +86,10 @@ export const api = {
   getAISettings: () => request('GET', '/settings/ai'),
   putAISettings: (body) => request('PUT', '/settings/ai', body),
   getAIStatus: () => request('GET', '/ai/status'),
+  listIngestTokens: () => request('GET', '/ingest-tokens'),
+  createIngestToken: (body) => request('POST', '/ingest-tokens', body),
+  updateIngestToken: (id, body) => request('PUT', `/ingest-tokens/${id}`, body),
+  deleteIngestToken: (id) => request('DELETE', `/ingest-tokens/${id}`),
   feedback: (eventId, useful) =>
     request('POST', `/events/${encodeURIComponent(eventId)}/feedback`, { useful }),
 };

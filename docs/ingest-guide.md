@@ -1,5 +1,7 @@
 # MiBeeBell 接入指南（事件怎么进 Bell）
 
+> **令牌获取**：通用 webhook 令牌在 Bell 设置页「摄取令牌」管理（或 `POST /api/v1/ingest-tokens`），增删**即时生效**；`config.yaml` 的 `ingest.webhook_tokens` 仅首次启动播种用（ADR-034）。
+
 > 面向接入方：任何监控/告警系统、脚本、IoT 服务。端点契约细节见 `docs/api.md`（摄取端点自 v0.1 起为**对外稳定契约**：字段只增不改语义）；本文回答"我这套东西怎么接"。
 > 示例地址使用文档保留段 `192.0.2.10`，替换为你的 Bell 实例地址。
 

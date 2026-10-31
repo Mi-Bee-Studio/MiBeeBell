@@ -431,11 +431,22 @@ func run(args []string) int {
 	})
 	mux.Handle("/metrics", metrics.Handler())
 
-	tokens := make(map[string]string, len(cfg.Ingest.WebhookTokens))
-	for _, t := range cfg.Ingest.WebhookTokens {
-		tokens[t.Token] = t.DefaultSource
+	// Ingest tokens (ADR-034): DB is the source of truth, loaded into the
+	// hot registry — the management API adds/removes tokens live (the yaml
+	// list only seeds the table on first boot).
+	tokReg := webhook.NewRegistry()
+	if rows, err := db.ListIngestTokens(ctx); err != nil {
+		logger.Error("load ingest tokens", "err", err)
+		return 1
+	} else {
+		m := make(map[string]string, len(rows))
+		for _, t := range rows {
+			m[t.Token] = t.DefaultSource
+		}
+		tokReg.Replace(m)
+		logger.Info("ingest tokens loaded", "count", len(m))
 	}
-	mux.Handle("/api/ingest/webhook/", webhook.New(tokens, bus, node))
+	mux.Handle("/api/ingest/webhook/", webhook.New(tokReg, bus, node))
 	if cfg.Ingest.Alertmanager {
 		mux.Handle("/api/ingest/alertmanager", alertmanager.New(bus, node))
 	}
@@ -502,6 +513,7 @@ func run(args []string) int {
 			}
 			apiCfg.MeshStatus = func() any { return mn.Status() }
 		}
+		apiCfg.IngestTokens = tokReg
 		apiH := api.New(apiCfg)
 		apiH.Register(mux)
 	}

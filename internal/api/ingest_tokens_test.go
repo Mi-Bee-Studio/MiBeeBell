@@ -1,0 +1,130 @@
+package api
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/Mi-Bee-Studio/MiBeeBell/internal/auth"
+	"github.com/Mi-Bee-Studio/MiBeeBell/internal/config"
+	"github.com/Mi-Bee-Studio/MiBeeBell/internal/ingest/webhook"
+	"github.com/Mi-Bee-Studio/MiBeeBell/internal/store"
+	"github.com/Mi-Bee-Studio/MiBeeBell/pkg/bellapi"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+// tokensMux builds a logged-in mux with a hot registry wired (ADR-034).
+func tokensMux(t *testing.T) (http.Handler, *webhook.Registry) {
+	t.Helper()
+	db, err := store.Open(config.Storage{Driver: "sqlite", Path: filepath.Join(t.TempDir(), "tok.db")})
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = db.Close() })
+	require.NoError(t, db.Migrate(context.Background()))
+	hash, err := config.HashPassword("pw123")
+	require.NoError(t, err)
+	reg := webhook.NewRegistry()
+	h := New(Config{DB: db, Hub: NewHub(64), Password: hash,
+		Auth: auth.New(hash, "test"), IngestTokens: reg})
+	mux := http.NewServeMux()
+	h.Register(mux)
+	// mount the real ingest endpoint against the same registry: hot-effect
+	// assertions hit it directly (bad-body requests never publish events)
+	mux.Handle("/api/ingest/webhook/", webhook.New(reg, dropPublisher{}, "test"))
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/auth/login", strings.NewReader(`{"password":"pw123"}`))
+	w := httptest.NewRecorder()
+	mux.ServeHTTP(w, req)
+	require.Equal(t, http.StatusOK, w.Code)
+	return mux, reg
+}
+
+func tokensRequest(t *testing.T, mux http.Handler, method, path, body string) (*httptest.ResponseRecorder, map[string]any) {
+	t.Helper()
+	req := httptest.NewRequest(method, path, strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", "Bearer "+loginFor(t, mux))
+	w := httptest.NewRecorder()
+	mux.ServeHTTP(w, req)
+	out := map[string]any{}
+	if w.Body.Len() > 0 {
+		_ = json.Unmarshal(w.Body.Bytes(), &out)
+	}
+	return w, out
+}
+
+// Full lifecycle: create (full token once + hot) → list (masked) →
+// hot ingest accepts the new token instantly → update → delete → hot 404.
+func TestIngestTokensLifecycle(t *testing.T) {
+	mux, reg := tokensMux(t)
+
+	// create with a caller-chosen token
+	w, created := tokensRequest(t, mux, http.MethodPost, "/api/v1/ingest-tokens",
+		`{"name":"steward","token":"tok-lifecycle-9","default_source":"mibee-steward"}`)
+	require.Equal(t, http.StatusCreated, w.Code)
+	assert.Equal(t, "tok-lifecycle-9", created["token"], "创建响应回完整 token（仅此一次）")
+	assert.EqualValues(t, 1, created["id"])
+	assert.Equal(t, 1, reg.Len(), "注册表热生效")
+
+	// hot: the ingest endpoint accepts the token right now (bad body → 400
+	// proves the token resolved, without fabricating an event)
+	ing := httptest.NewRequest(http.MethodPost, "/api/ingest/webhook/tok-lifecycle-9", strings.NewReader("{bad"))
+	iw := httptest.NewRecorder()
+	mux.ServeHTTP(iw, ing)
+	assert.Equal(t, http.StatusBadRequest, iw.Code, "新令牌立即可摄取（未重启）")
+
+	// list masks the token
+	w, list := tokensRequest(t, mux, http.MethodGet, "/api/v1/ingest-tokens", "")
+	require.Equal(t, http.StatusOK, w.Code)
+	rows, _ := list["tokens"].([]any)
+	require.Len(t, rows, 1)
+	row, _ := rows[0].(map[string]any)
+	assert.Equal(t, "***le-9", row["token"], "列表掩码，只见尾 4 位")
+	assert.NotContains(t, w.Body.String(), "tok-lifecycle-9")
+
+	// auto-generated token: create without token value
+	w2, created2 := tokensRequest(t, mux, http.MethodPost, "/api/v1/ingest-tokens",
+		`{"name":"auto","default_source":"mibee-nvr"}`)
+	require.Equal(t, http.StatusCreated, w2.Code)
+	tok2, _ := created2["token"].(string)
+	assert.True(t, strings.HasPrefix(tok2, "bell-") && len(tok2) > 20, "自动生成安全随机 token")
+
+	// duplicate token → 409
+	w3, _ := tokensRequest(t, mux, http.MethodPost, "/api/v1/ingest-tokens",
+		`{"name":"dup","token":"tok-lifecycle-9"}`)
+	assert.Equal(t, http.StatusConflict, w3.Code)
+
+	// bad manual token (too short / URL-hostile chars) → 400
+	w4, _ := tokensRequest(t, mux, http.MethodPost, "/api/v1/ingest-tokens", `{"token":"a/b c"}`)
+	assert.Equal(t, http.StatusBadRequest, w4.Code)
+
+	// update metadata (source change re-keys the registry entry)
+	w5, _ := tokensRequest(t, mux, http.MethodPut, "/api/v1/ingest-tokens/1",
+		`{"name":"steward-prod","default_source":"mibee-steward"}`)
+	require.Equal(t, http.StatusOK, w5.Code)
+	src, ok := reg.Source("tok-lifecycle-9")
+	require.True(t, ok)
+	assert.Equal(t, "mibee-steward", src)
+
+	// delete → hot removal
+	w6, _ := tokensRequest(t, mux, http.MethodDelete, "/api/v1/ingest-tokens/1", "")
+	require.Equal(t, http.StatusOK, w6.Code)
+	_, ok = reg.Source("tok-lifecycle-9")
+	assert.False(t, ok, "删除即时生效")
+	ing2 := httptest.NewRequest(http.MethodPost, "/api/ingest/webhook/tok-lifecycle-9", strings.NewReader("{bad"))
+	iw2 := httptest.NewRecorder()
+	mux.ServeHTTP(iw2, ing2)
+	assert.Equal(t, http.StatusNotFound, iw2.Code)
+
+	// delete missing → 404
+	w7, _ := tokensRequest(t, mux, http.MethodDelete, "/api/v1/ingest-tokens/999", "")
+	assert.Equal(t, http.StatusNotFound, w7.Code)
+}
+
+// dropPublisher satisfies webhook.Publisher without touching the bus.
+type dropPublisher struct{}
+
+func (dropPublisher) Publish(*bellapi.Event) {}

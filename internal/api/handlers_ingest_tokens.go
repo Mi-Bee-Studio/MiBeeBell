@@ -1,0 +1,168 @@
+package api
+
+import (
+	"crypto/rand"
+	"encoding/hex"
+	"net/http"
+	"strconv"
+	"strings"
+
+	"github.com/Mi-Bee-Studio/MiBeeBell/internal/store"
+)
+
+// ingestTokens serves /api/v1/ingest-tokens (ADR-034): webhook ingest
+// credentials are DB-backed and hot-reloadable — create/delete takes effect
+// on the running ingest endpoint immediately, no restart.
+//
+//	GET    /api/v1/ingest-tokens        list (token masked: ***last4)
+//	POST   /api/v1/ingest-tokens        create; full token returned ONCE
+//	PUT    /api/v1/ingest-tokens/{id}   edit name / default_source
+//	DELETE /api/v1/ingest-tokens/{id}   drop (hot)
+func (h *Handler) ingestTokens(w http.ResponseWriter, r *http.Request) {
+	rest := strings.Trim(strings.TrimPrefix(r.URL.Path, "/api/v1/ingest-tokens"), "/")
+	idStr, _, _ := strings.Cut(rest, "/")
+
+	switch {
+	case r.Method == http.MethodGet && idStr == "":
+		h.ingestTokensList(w, r)
+	case r.Method == http.MethodPost && idStr == "":
+		h.ingestTokensCreate(w, r)
+	case r.Method == http.MethodPut && idStr != "":
+		h.ingestTokensUpdate(w, r, idStr)
+	case r.Method == http.MethodDelete && idStr != "":
+		h.ingestTokensDelete(w, r, idStr)
+	default:
+		writeErr(w, http.StatusMethodNotAllowed, "method", "GET/POST/PUT/DELETE only")
+	}
+}
+
+type ingestTokenDTO struct {
+	ID            int64  `json:"id"`
+	Name          string `json:"name"`
+	Token         string `json:"token"`
+	DefaultSource string `json:"default_source"`
+}
+
+// maskToken keeps the last 4 chars visible so rows are distinguishable
+// without exposing the credential (list responses only).
+func maskToken(token string) string {
+	if len(token) <= 4 {
+		return "***"
+	}
+	return "***" + token[len(token)-4:]
+}
+
+func (h *Handler) requireIngestTokens(w http.ResponseWriter) bool {
+	if h.ingestTokensReg == nil {
+		writeErr(w, http.StatusInternalServerError, "no_registry", "ingest token registry not wired")
+		return false
+	}
+	return true
+}
+
+func (h *Handler) ingestTokensList(w http.ResponseWriter, r *http.Request) {
+	rows, err := h.db.ListIngestTokens(r.Context())
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "db", err.Error())
+		return
+	}
+	out := make([]ingestTokenDTO, 0, len(rows))
+	for _, t := range rows {
+		out = append(out, ingestTokenDTO{t.ID, t.Name, maskToken(t.Token), t.DefaultSource})
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"tokens": out})
+}
+
+func (h *Handler) ingestTokensCreate(w http.ResponseWriter, r *http.Request) {
+	if !h.requireIngestTokens(w) {
+		return
+	}
+	var req struct {
+		Name          string `json:"name"`
+		Token         string `json:"token"` // empty = generate a secure random one
+		DefaultSource string `json:"default_source"`
+	}
+	if !decodeBody(w, r, &req) {
+		return
+	}
+	req.Name = strings.TrimSpace(req.Name)
+	req.DefaultSource = strings.TrimSpace(req.DefaultSource)
+	if req.Token == "" {
+		raw := make([]byte, 18)
+		if _, err := rand.Read(raw); err != nil { // crypto/rand, never math/rand
+			writeErr(w, http.StatusInternalServerError, "rand", err.Error())
+			return
+		}
+		req.Token = "bell-" + hex.EncodeToString(raw)
+	} else if len(req.Token) < 8 || strings.ContainsAny(req.Token, "/?# \t") {
+		writeErr(w, http.StatusBadRequest, "bad_token", "token must be >= 8 chars without URL-hostile characters")
+		return
+	}
+	if req.Name == "" {
+		req.Name = req.DefaultSource
+		if req.Name == "" {
+			req.Name = "custom"
+		}
+	}
+	t := &store.IngestToken{Name: req.Name, Token: req.Token, DefaultSource: req.DefaultSource}
+	if err := h.db.InsertIngestToken(r.Context(), t); err != nil {
+		writeErr(w, http.StatusConflict, "duplicate", err.Error())
+		return
+	}
+	h.ingestTokensReg.Add(t.Token, t.DefaultSource) // hot: live immediately
+	// full token shown exactly once (create response only)
+	writeJSON(w, http.StatusCreated, ingestTokenDTO{t.ID, t.Name, t.Token, t.DefaultSource})
+}
+
+func (h *Handler) ingestTokensUpdate(w http.ResponseWriter, r *http.Request, idStr string) {
+	if !h.requireIngestTokens(w) {
+		return
+	}
+	id, err := strconv.ParseInt(idStr, 10, 64)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, "bad_id", "id must be numeric")
+		return
+	}
+	var req struct {
+		Name          string `json:"name"`
+		DefaultSource string `json:"default_source"`
+	}
+	if !decodeBody(w, r, &req) {
+		return
+	}
+	row, err := h.db.GetIngestToken(r.Context(), id)
+	if err != nil {
+		writeErr(w, http.StatusNotFound, "not_found", err.Error())
+		return
+	}
+	if err := h.db.UpdateIngestToken(r.Context(), id,
+		strings.TrimSpace(req.Name), strings.TrimSpace(req.DefaultSource)); err != nil {
+		writeErr(w, http.StatusInternalServerError, "db", err.Error())
+		return
+	}
+	// re-key the live registry entry (source may have changed)
+	h.ingestTokensReg.Add(row.Token, strings.TrimSpace(req.DefaultSource))
+	writeJSON(w, http.StatusOK, map[string]string{"status": "saved"})
+}
+
+func (h *Handler) ingestTokensDelete(w http.ResponseWriter, r *http.Request, idStr string) {
+	if !h.requireIngestTokens(w) {
+		return
+	}
+	id, err := strconv.ParseInt(idStr, 10, 64)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, "bad_id", "id must be numeric")
+		return
+	}
+	row, err := h.db.GetIngestToken(r.Context(), id)
+	if err != nil {
+		writeErr(w, http.StatusNotFound, "not_found", err.Error())
+		return
+	}
+	if err := h.db.DeleteIngestToken(r.Context(), id); err != nil {
+		writeErr(w, http.StatusInternalServerError, "db", err.Error())
+		return
+	}
+	h.ingestTokensReg.Remove(row.Token) // hot: ingest 404s immediately
+	writeJSON(w, http.StatusOK, map[string]string{"status": "deleted"})
+}
