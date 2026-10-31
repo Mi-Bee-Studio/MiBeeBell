@@ -74,10 +74,10 @@ func (d *DB) InsertNotification(ctx context.Context, n *Notification) error {
 		n.CreatedAt = time.Now()
 	}
 	_, err := d.ExecContext(ctx, d.Rebind(`INSERT INTO notifications
-		(id, event_id, rule_id, severity, title, body, lang, escalated, created_at, snapshot_url, source, source_ref)
-		VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`),
+		(id, event_id, rule_id, severity, title, body, lang, escalated, created_at, snapshot_url, source, source_ref, ai_status, trace_id)
+		VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`),
 		n.ID, n.EventID, n.RuleID, n.Severity, n.Title, n.Body, n.Lang, b2i(n.Escalated), n.CreatedAt.UnixMilli(),
-		n.SnapshotURL, n.Source, n.SourceRef)
+		n.SnapshotURL, n.Source, n.SourceRef, n.AIStatus, n.TraceID)
 	if err != nil {
 		return fmt.Errorf("insert notification: %w", err)
 	}
@@ -85,7 +85,7 @@ func (d *DB) InsertNotification(ctx context.Context, n *Notification) error {
 }
 
 // notificationColumns is the stable SELECT list for notification rows.
-const notificationColumns = `id, event_id, rule_id, severity, title, body, lang, escalated, created_at, snapshot_url, source, source_ref, read_at`
+const notificationColumns = `id, event_id, rule_id, severity, title, body, lang, escalated, created_at, snapshot_url, source, source_ref, read_at, ai_status, trace_id`
 
 // scanNotification materializes one row (sql.Row / sql.Rows).
 func scanNotification(sc interface{ Scan(dest ...any) error }) (*Notification, error) {
@@ -96,7 +96,8 @@ func scanNotification(sc interface{ Scan(dest ...any) error }) (*Notification, e
 		readAt    sql.NullInt64
 	)
 	if err := sc.Scan(&n.ID, &n.EventID, &ruleID, &n.Severity, &n.Title, &n.Body,
-		&n.Lang, &n.Escalated, &createdAt, &n.SnapshotURL, &n.Source, &n.SourceRef, &readAt); err != nil {
+		&n.Lang, &n.Escalated, &createdAt, &n.SnapshotURL, &n.Source, &n.SourceRef, &readAt,
+		&n.AIStatus, &n.TraceID); err != nil {
 		return nil, err
 	}
 	n.RuleID = ruleID.Int64

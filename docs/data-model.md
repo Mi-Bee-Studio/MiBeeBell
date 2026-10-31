@@ -98,6 +98,8 @@ CREATE TABLE notifications (
     created_at INTEGER NOT NULL
 );
 CREATE INDEX idx_notifications_time ON notifications(created_at DESC);
+-- 迁移 002 追加：snapshot_url / source / source_ref / read_at（Scout 通知中心）
+-- 迁移 003 追加：ai_status（ADR-032 降级标注，空=健康）/ trace_id（ADR-033 管道 trace，索引 idx_notifications_trace）
 
 -- 投递审计（每次尝试一行）
 CREATE TABLE deliveries (
@@ -192,9 +194,20 @@ render:
   default_lang: zh-CN     # 渠道未指定时的回落语言
   timezone: Asia/Shanghai
 
+otel:                    # OpenTelemetry traces（ADR-033，详见 docs/observability.md）；默认关闭，重启生效
+  enabled: false
+  endpoint: "otel-collector:4317"   # host:port
+  protocol: grpc         # grpc | http
+  insecure: true         # LAN 明文；公网端点置 false 走 TLS + headers
+  headers: {}
+  sample_ratio: 1.0      # 0..1
+  service_name: mibee-bell
+
 ai:                       # AI 增强（L0 之外全部可选；详见 docs/decision-model.md）
   daily_budget: 100       # 只计 tier-2 云分析调用/UTC 日；tier-1 本地模型免费不计；0 = 云分析关
   cache_ttl_seconds: 600  # 聚类键缓存 TTL（秒）
+  breaker_failure_threshold: 3   # ADR-032：连续失败 N 次熔断该 analyzer；-1 关闭
+  breaker_cooldown_seconds: 60   # 熔断冷却（半开试探间隔）
   decision:               # L1 System One 分诊，二选一形态
     enabled: true
     embedded: true        # 形态 A：内嵌蒸馏学生（编译进二进制，零外接，仅默认问题）

@@ -37,8 +37,20 @@ var (
 
 	// AICalls counts analyzer invocations by analyzer and result.
 	AICalls = promauto.NewCounterVec(prometheus.CounterOpts{
-		Name: "bell_ai_calls_total", Help: "Analyzer calls, by analyzer and result (ok|error|cache_hit|budget_skipped).",
+		Name: "bell_ai_calls_total", Help: "Analyzer calls, by analyzer and result (ok|error|timeout|panic|cache_hit|budget_skipped|breaker_skipped).",
 	}, []string{"analyzer", "result"})
+
+	// AIBreakerOpens counts per-analyzer breaker open transitions (ADR-032):
+	// increase() = the analyzer went from failing-fast-eligible to dead.
+	AIBreakerOpens = promauto.NewCounterVec(prometheus.CounterOpts{
+		Name: "bell_ai_breaker_opens_total", Help: "AI analyzer breaker open transitions (consecutive failures tripped).",
+	}, []string{"analyzer"})
+
+	// AIBreakerState is 1 for the analyzer's CURRENT breaker state, 0 for the
+	// others (closed|open|half_open) — dashboard-friendly.
+	AIBreakerState = promauto.NewGaugeVec(prometheus.GaugeOpts{
+		Name: "bell_ai_breaker_state", Help: "AI analyzer breaker state (1 = current of closed|open|half_open).",
+	}, []string{"analyzer", "state"})
 )
 
 // RegisterGaugeFunc adds a live gauge (bus backlog, pending escalations...).

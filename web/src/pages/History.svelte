@@ -242,6 +242,7 @@
             <span class="title">{pascal(n, 'Title')}</span>
             <SeverityBadge sev={pascal(n, 'Severity')} />
             {#if pascal(n, 'Escalated')}<span class="badge esc">⏫ {t(lang, 'escalated')}</span>{/if}
+            {#if pascal(n, 'AIStatus')}<span class="badge ai-degraded" title={pascal(n, 'AIStatus')}>🤖 {t(lang, 'aiDegraded')}</span>{/if}
           </div>
           <div class="t2">
             {#if pascal(n, 'Source')}<span class="chip">{pascal(n, 'Source')}</span>{/if}
@@ -254,6 +255,12 @@
               <div class="kv">
                 <span class="k">{t(lang, 'source')}</span><span class="v">{pascal(n, 'Source') || t(lang, 'never')}</span>
                 <span class="k">event</span><span class="v mono">{pascal(n, 'EventID')}</span>
+                {#if pascal(n, 'AIStatus')}
+                  <span class="k">AI</span><span class="v" style="color:var(--warn)">{pascal(n, 'AIStatus')}</span>
+                {/if}
+                {#if pascal(n, 'TraceID')}
+                  <span class="k">{t(lang, 'traceIdLabel')}</span><span class="v mono">{pascal(n, 'TraceID')}</span>
+                {/if}
                 {#if pascal(n, 'SnapshotURL')}
                   <span class="k">snapshot</span><span class="v"><a href={pascal(n, 'SnapshotURL')} target="_blank" rel="noopener">{pascal(n, 'SnapshotURL')}</a></span>
                 {/if}
