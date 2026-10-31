@@ -35,6 +35,7 @@ type Handler struct {
 	onReload        func()                           // dispatcher reload hook (may be nil)
 	onSilenceChange func(op string, s store.Silence) // mesh sync hook (may be nil)
 	meshStatusFn    func() any                       // /api/v1/mesh source (may be nil)
+	aiStatusFn      func() pipeline.AIStatusSnapshot // /api/v1/ai/status source (may be nil)
 	baseCfg         *config.Config                   // settings API source of truth
 	cfgPath         string                           // yaml path the settings API persists to
 }
@@ -48,6 +49,7 @@ type Config struct {
 	OnReload        func()                           // called after rule/channel mutations (dispatcher reload)
 	OnSilenceChange func(op string, s store.Silence) // mesh sync hook
 	MeshStatus      func() any                       // /api/v1/mesh source
+	AIStatus        func() pipeline.AIStatusSnapshot // /api/v1/ai/status source
 	BaseCfg         *config.Config                   // settings API source of truth
 	CfgPath         string                           // yaml path for settings persistence
 }
@@ -56,7 +58,8 @@ type Config struct {
 func New(cfg Config) *Handler {
 	return &Handler{db: cfg.DB, auth: cfg.Auth, hub: cfg.Hub, password: cfg.Password,
 		onReload: cfg.OnReload, onSilenceChange: cfg.OnSilenceChange, meshStatusFn: cfg.MeshStatus,
-		baseCfg: cfg.BaseCfg, cfgPath: cfg.CfgPath, loginLimiter: newLoginLimiter()}
+		aiStatusFn: cfg.AIStatus,
+		baseCfg:    cfg.BaseCfg, cfgPath: cfg.CfgPath, loginLimiter: newLoginLimiter()}
 }
 
 // Register mounts everything under mux.
@@ -77,6 +80,7 @@ func (h *Handler) Register(mux *http.ServeMux) {
 	mux.HandleFunc("/api/v1/silences/", h.authed(h.silencesByID))
 	mux.HandleFunc("/api/v1/extensions", h.authed(h.extensions))
 	mux.HandleFunc("/api/v1/settings/ai", h.authed(h.settingsAI))
+	mux.HandleFunc("/api/v1/ai/status", h.authed(h.aiStatus))
 	mux.HandleFunc("/api/v1/mesh", h.authed(h.meshStatus))
 	mux.HandleFunc("/api/stream", h.stream)
 }
@@ -650,6 +654,21 @@ func (h *Handler) meshStatus(w http.ResponseWriter, _ *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, h.meshStatusFn())
+}
+
+// aiStatus serves GET /api/v1/ai/status — the ADR-032 "可发现" surface: one
+// health row per mounted analyzer (state, failure streak, breaker) plus the
+// tier-2 budget counters. Empty analyzers = AI not mounted.
+func (h *Handler) aiStatus(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		writeErr(w, http.StatusMethodNotAllowed, "method", "GET only")
+		return
+	}
+	if h.aiStatusFn == nil {
+		writeJSON(w, http.StatusOK, pipeline.AIStatusSnapshot{Analyzers: []pipeline.AnalyzerStatus{}})
+		return
+	}
+	writeJSON(w, http.StatusOK, h.aiStatusFn())
 }
 
 // ── SSE stream ─────────────────────────────────────────────────────────

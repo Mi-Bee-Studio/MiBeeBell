@@ -40,7 +40,7 @@ func (d *DB) MarkNotificationRead(ctx context.Context, id string) error {
 // an event (feedback endpoint resolves event id → notification id).
 func (d *DB) LatestNotificationForEvent(ctx context.Context, eventID string) (*Notification, error) {
 	row := d.QueryRowContext(ctx, d.Rebind(
-		`SELECT id, event_id, rule_id, severity, title, body, lang, escalated, created_at, snapshot_url, source, source_ref, read_at
+		`SELECT id, event_id, rule_id, severity, title, body, lang, escalated, created_at, snapshot_url, source, source_ref, read_at, ai_status, trace_id
 		 FROM notifications WHERE event_id = ? ORDER BY created_at DESC`), eventID)
 	return scanNotification(row)
 }

@@ -27,6 +27,12 @@ type Notification struct {
 	Source      string
 	SourceRef   string
 	ReadAt      *time.Time
+	// AIStatus carries the ADR-032 degradation annotation ("name:reason,…")
+	// when any analyzer degraded while this notification was built; empty =
+	// fully healthy enrichment. TraceID links the notification to its OTel
+	// pipeline trace (ADR-033).
+	AIStatus string
+	TraceID  string
 }
 
 // Silence is a maintenance window; Match uses the rule selector syntax.
