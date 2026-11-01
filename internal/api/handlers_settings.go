@@ -48,10 +48,13 @@ type aiDecisionDTO struct {
 }
 
 type aiDTO struct {
-	DailyBudget     int             `json:"daily_budget"`
-	CacheTTLSeconds int             `json:"cache_ttl_seconds"`
-	Decision        aiDecisionDTO   `json:"decision"`
-	Providers       []aiProviderDTO `json:"providers"`
+	DailyBudget     int `json:"daily_budget"`
+	CacheTTLSeconds int `json:"cache_ttl_seconds"`
+	// ADR-032 breaker knobs (-1 = off, 0 = default 3 / 60s)
+	BreakerFailureThreshold int             `json:"breaker_failure_threshold"`
+	BreakerCooldownSeconds  int             `json:"breaker_cooldown_seconds"`
+	Decision                aiDecisionDTO   `json:"decision"`
+	Providers               []aiProviderDTO `json:"providers"`
 }
 
 type enrichDTO struct {
@@ -81,8 +84,10 @@ func (h *Handler) settingsAIGet(w http.ResponseWriter) {
 		Enrich []enrichDTO `json:"enrich"`
 	}{
 		AI: aiDTO{
-			DailyBudget:     c.AI.DailyBudget,
-			CacheTTLSeconds: c.AI.CacheTTLSeconds,
+			DailyBudget:             c.AI.DailyBudget,
+			CacheTTLSeconds:         c.AI.CacheTTLSeconds,
+			BreakerFailureThreshold: c.AI.BreakerFailureThreshold,
+			BreakerCooldownSeconds:  c.AI.BreakerCooldownSeconds,
 			Decision: aiDecisionDTO{
 				Enabled: c.AI.Decision.Enabled, Embedded: c.AI.Decision.Embedded,
 				Name: c.AI.Decision.Name, BaseURL: c.AI.Decision.BaseURL,
@@ -126,8 +131,10 @@ func (h *Handler) settingsAIPut(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	newAI := config.AI{
-		DailyBudget:     body.AI.DailyBudget,
-		CacheTTLSeconds: body.AI.CacheTTLSeconds,
+		DailyBudget:             body.AI.DailyBudget,
+		CacheTTLSeconds:         body.AI.CacheTTLSeconds,
+		BreakerFailureThreshold: body.AI.BreakerFailureThreshold,
+		BreakerCooldownSeconds:  body.AI.BreakerCooldownSeconds,
 		Decision: config.AIDecision{
 			Enabled: body.AI.Decision.Enabled, Embedded: body.AI.Decision.Embedded,
 			Name: body.AI.Decision.Name, BaseURL: body.AI.Decision.BaseURL,

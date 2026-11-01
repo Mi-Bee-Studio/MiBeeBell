@@ -564,6 +564,47 @@ func (a AI) validateBreaker() error {
 	return nil
 }
 
+// ValidateOtelSection checks one otel section in isolation (settings API).
+func ValidateOtelSection(o Otel) error { return o.validate() }
+
+// ValidateRenderSection checks one render section (settings API).
+func ValidateRenderSection(r Render) error {
+	switch r.DefaultLang {
+	case "", "zh-CN", "en-US":
+	default:
+		return fmt.Errorf("render.default_lang must be zh-CN or en-US, got %q", r.DefaultLang)
+	}
+	tz := r.Timezone
+	if tz == "" {
+		tz = "Asia/Shanghai"
+	}
+	if _, err := time.LoadLocation(tz); err != nil {
+		return fmt.Errorf("render.timezone invalid: %w", err)
+	}
+	return nil
+}
+
+// ValidateRetentionSection checks the three retention windows (settings
+// API); empty strings mean "keep the boot default".
+func ValidateRetentionSection(rt Retention) error {
+	fill := func(v, def string) string {
+		if v == "" {
+			return def
+		}
+		return v
+	}
+	for what, d := range map[string]string{
+		"storage.retention.events":        fill(rt.Events, "30d"),
+		"storage.retention.notifications": fill(rt.Notifications, "90d"),
+		"storage.retention.deliveries":    fill(rt.Deliveries, "30d"),
+	} {
+		if _, err := ParseRetention(d); err != nil {
+			return fmt.Errorf("%s: %w", what, err)
+		}
+	}
+	return nil
+}
+
 // validate checks the otel section (only meaningful when enabled).
 func (o Otel) validate() error {
 	if !o.Enabled {

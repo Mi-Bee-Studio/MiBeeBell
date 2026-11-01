@@ -13,11 +13,14 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 	"time"
 )
 
 // Manager issues and verifies tokens.
 type Manager struct {
+	mu        sync.RWMutex // guards secret (hot password change swaps it)
+	node      string
 	secret    []byte
 	TTL       time.Duration
 	StreamTTL time.Duration
@@ -25,12 +28,33 @@ type Manager struct {
 
 // New derives the signing key from the stored bcrypt hash plus node name.
 func New(passwordHash, node string) *Manager {
-	h := sha256.Sum256([]byte(passwordHash + "|" + node + "|mibee-bell-jwt-v1"))
-	return &Manager{
-		secret:    h[:],
+	m := &Manager{
+		node:      node,
 		TTL:       12 * time.Hour,
 		StreamTTL: 5 * time.Minute,
 	}
+	m.derive(passwordHash)
+	return m
+}
+
+func (m *Manager) derive(passwordHash string) {
+	h := sha256.Sum256([]byte(passwordHash + "|" + m.node + "|mibee-bell-jwt-v1"))
+	m.secret = h[:]
+}
+
+// Reset re-derives the signing key from a new password hash (web password
+// change, hot): every previously issued token stops verifying immediately —
+// all sessions re-authenticate with the new password.
+func (m *Manager) Reset(passwordHash string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.derive(passwordHash)
+}
+
+func (m *Manager) signingKey() []byte {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	return m.secret
 }
 
 type claims struct {
@@ -48,7 +72,7 @@ func (m *Manager) issue(sub, typ string, ttl time.Duration, now time.Time) (stri
 		return "", err
 	}
 	body := header + "." + base64.RawURLEncoding.EncodeToString(payload)
-	mac := hmac.New(sha256.New, m.secret)
+	mac := hmac.New(sha256.New, m.signingKey())
 	mac.Write([]byte(body))
 	return body + "." + base64.RawURLEncoding.EncodeToString(mac.Sum(nil)), nil
 }
@@ -58,7 +82,7 @@ func (m *Manager) parse(token string) (claims, error) {
 	if len(parts) != 3 {
 		return claims{}, errors.New("malformed token")
 	}
-	mac := hmac.New(sha256.New, m.secret)
+	mac := hmac.New(sha256.New, m.signingKey())
 	mac.Write([]byte(parts[0] + "." + parts[1]))
 	want := mac.Sum(nil)
 	got, err := base64.RawURLEncoding.DecodeString(parts[2])

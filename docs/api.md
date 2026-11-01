@@ -90,6 +90,27 @@ ADR-032 的"可发现"面：每个已挂载 analyzer 的实时健康 + tier-2 �
 - `PUT /{id}` `{"name":"...","default_source":"..."}` → 改元数据（令牌值不可改，轮换 = 删除重建）
 - `DELETE /{id}` → 删除并立即从摄取热路径摘除（该令牌请求即刻 404）
 
+### 2.4 可观测性（GET/PUT `/api/v1/settings/telemetry`）
+
+`otel:` 节（ADR-033）。Header 值读侧掩码 `***`、PUT 回传 `***` = 保留原值。保存后**重启生效**。
+
+```json
+{"enabled":true,"endpoint":"otel-collector:4317","protocol":"grpc","insecure":true,
+ "headers":{"authorization":"***"},"sample_ratio":1}
+```
+
+### 2.5 摄取入口开关（GET/PUT `/api/v1/settings/ingest`）
+
+五个兼容路由开关（`alertmanager`/`pagerduty`/`simple`/`grafana`/`bark_compat`）；GET 另含 `mqtt_brokers`/`webhook_tokens` 计数（列表本身由令牌页/yaml 各自管理，改写时从磁盘随行保真）。保存后**重启生效**。
+
+### 2.6 渲染 / 保留期（GET/PUT `/api/v1/settings/render`、`/api/v1/settings/retention`）
+
+render：`default_lang`（zh-CN|en-US）+ `timezone`。retention：`events`/`notifications`/`deliveries`（"30d" 风格，"0"=永久，空=默认 30d/90d/30d）。保存后**重启生效**。
+
+### 2.7 修改管理密码（POST `/api/v1/auth/password`，热生效）
+
+`{"current_password":"...","new_password":"...（≥8位）"}` → 校验当前密码 → 新 bcrypt 落盘 → **JWT 签名钥热轮换，全部既有会话即刻失效**（响应 `relogin_required:true`），需用新密码重新登录。
+
 ## 3. SSE 流
 
 ```

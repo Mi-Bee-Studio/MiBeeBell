@@ -1,0 +1,156 @@
+package api
+
+import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+func sectionReq(t *testing.T, mux http.Handler, token, method, path, body string) (*httptest.ResponseRecorder, map[string]any) {
+	t.Helper()
+	req := httptest.NewRequest(method, path, strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
+	w := httptest.NewRecorder()
+	mux.ServeHTTP(w, req)
+	out := map[string]any{}
+	if w.Body.Len() > 0 {
+		_ = json.Unmarshal(w.Body.Bytes(), &out)
+	}
+	return w, out
+}
+
+// telemetry: GET masks header values; PUT validates + persists + mirrors;
+// keep-if-masked survives the round-trip.
+func TestSettingsTelemetryRoundTrip(t *testing.T) {
+	mux, token, cfgPath := newSettingsAPI(t)
+
+	w, got := sectionReq(t, mux, token, http.MethodPut, "/api/v1/settings/telemetry",
+		`{"enabled":true,"endpoint":"col:4317","protocol":"grpc","insecure":true,"sample_ratio":0.5,
+		 "headers":{"authorization":"Bearer real-secret"}}`)
+	require.Equal(t, http.StatusOK, w.Code)
+	assert.Equal(t, true, got["restart_required"])
+
+	// read back: header value masked
+	w2, body := sectionReq(t, mux, token, http.MethodGet, "/api/v1/settings/telemetry", "")
+	require.Equal(t, http.StatusOK, w2.Code)
+	hdrs, _ := body["headers"].(map[string]any)
+	assert.Equal(t, "***", hdrs["authorization"], "header 值读侧掩码")
+
+	// masked PUT keeps the stored secret
+	w3, _ := sectionReq(t, mux, token, http.MethodPut, "/api/v1/settings/telemetry",
+		`{"enabled":true,"endpoint":"col:4317","protocol":"http","insecure":false,"sample_ratio":1,
+		 "headers":{"authorization":"***"}}`)
+	require.Equal(t, http.StatusOK, w3.Code)
+	raw, err := os.ReadFile(cfgPath)
+	require.NoError(t, err)
+	assert.Contains(t, string(raw), "real-secret", "掩码回传保留原值")
+
+	// invalid endpoint → 400, nothing written
+	w4, _ := sectionReq(t, mux, token, http.MethodPut, "/api/v1/settings/telemetry",
+		`{"enabled":true,"endpoint":"nohostport"}`)
+	assert.Equal(t, http.StatusBadRequest, w4.Code)
+}
+
+// ingest: PUT persists switches and PRESERVES mqtt/webhook_tokens (nodes
+// WriteSections would otherwise drop).
+func TestSettingsIngestPreservesLists(t *testing.T) {
+	mux, token, cfgPath := newSettingsAPI(t)
+	// stash lists into the in-memory cfg (the yaml has none)
+	raw, err := os.ReadFile(cfgPath)
+	require.NoError(t, err)
+	seed := string(raw) + "\ningest:\n  webhook_tokens:\n    - token: keep-me-123\n      default_source: mibee-steward\n  alertmanager: true\n"
+	require.NoError(t, os.WriteFile(cfgPath, []byte(seed), 0o600))
+
+	w, got := sectionReq(t, mux, token, http.MethodPut, "/api/v1/settings/ingest",
+		`{"alertmanager":true,"pagerduty":true,"simple":false,"grafana":false,"bark_compat":true}`)
+	require.Equal(t, http.StatusOK, w.Code)
+	assert.Equal(t, true, got["restart_required"])
+
+	after, err := os.ReadFile(cfgPath)
+	require.NoError(t, err)
+	assert.Contains(t, string(after), "keep-me-123", "webhook 令牌列表不被清掉")
+	assert.Contains(t, string(after), "pagerduty: true")
+}
+
+// render + retention: validation rejects garbage; good values persist.
+func TestSettingsRenderRetention(t *testing.T) {
+	mux, token, cfgPath := newSettingsAPI(t)
+
+	w, _ := sectionReq(t, mux, token, http.MethodPut, "/api/v1/settings/render",
+		`{"default_lang":"fr","timezone":"Asia/Shanghai"}`)
+	assert.Equal(t, http.StatusBadRequest, w.Code)
+	w2, _ := sectionReq(t, mux, token, http.MethodPut, "/api/v1/settings/render",
+		`{"default_lang":"en-US","timezone":"UTC"}`)
+	require.Equal(t, http.StatusOK, w2.Code)
+
+	w3, _ := sectionReq(t, mux, token, http.MethodPut, "/api/v1/settings/retention",
+		`{"events":"45x"}`)
+	assert.Equal(t, http.StatusBadRequest, w3.Code)
+	w4, _ := sectionReq(t, mux, token, http.MethodPut, "/api/v1/settings/retention",
+		`{"events":"45d","notifications":"0","deliveries":"30d"}`)
+	require.Equal(t, http.StatusOK, w4.Code)
+	raw, err := os.ReadFile(cfgPath)
+	require.NoError(t, err)
+	assert.Contains(t, string(raw), "45d")
+}
+
+// hot password change: wrong current 403, short new 400, success persists
+// the hash, kills the OLD token immediately and accepts the new password.
+func TestChangePasswordHot(t *testing.T) {
+	mux, token, cfgPath := newSettingsAPI(t)
+
+	w, _ := sectionReq(t, mux, token, http.MethodPost, "/api/v1/auth/password",
+		`{"current_password":"wrong","new_password":"new-pw-45678"}`)
+	assert.Equal(t, http.StatusForbidden, w.Code)
+
+	w2, _ := sectionReq(t, mux, token, http.MethodPost, "/api/v1/auth/password",
+		`{"current_password":"pw123","new_password":"short"}`)
+	assert.Equal(t, http.StatusBadRequest, w2.Code)
+
+	w3, got := sectionReq(t, mux, token, http.MethodPost, "/api/v1/auth/password",
+		`{"current_password":"pw123","new_password":"new-pw-45678"}`)
+	require.Equal(t, http.StatusOK, w3.Code)
+	assert.Equal(t, true, got["relogin_required"])
+
+	// old token is dead (signing key rotated)
+	w4, _ := sectionReq(t, mux, token, http.MethodGet, "/api/v1/settings/render", "")
+	assert.Equal(t, http.StatusUnauthorized, w4.Code, "旧会话即刻失效")
+
+	// new password logs in; hash persisted to yaml
+	lw, lbody := sectionReq(t, mux, "", http.MethodPost, "/api/v1/auth/login", `{"password":"new-pw-45678"}`)
+	require.Equal(t, http.StatusOK, lw.Code)
+	newTok, _ := lbody["token"].(string)
+	require.NotEmpty(t, newTok)
+	raw, err := os.ReadFile(cfgPath)
+	require.NoError(t, err)
+	assert.NotContains(t, string(raw), "seed", "新 bcrypt 已落盘（旧占位符被替换）")
+}
+
+// breaker knobs ride the ai settings round-trip (ADR-032 → ADR-035).
+func TestSettingsAIBreakerFields(t *testing.T) {
+	mux, token, cfgPath := newSettingsAPI(t)
+	w, _ := sectionReq(t, mux, token, http.MethodPut, "/api/v1/settings/ai",
+		`{"ai":{"daily_budget":50,"cache_ttl_seconds":300,"breaker_failure_threshold":5,"breaker_cooldown_seconds":120,
+		  "decision":{"enabled":true,"embedded":true},
+		  "providers":[{"name":"ds","base_url":"https://api.deepseek.com/v1","api_key":"***","model":"m","timeout_seconds":5}]},
+		 "enrich":[]}`)
+	require.Equal(t, http.StatusOK, w.Code)
+	raw, err := os.ReadFile(cfgPath)
+	require.NoError(t, err)
+	assert.Contains(t, string(raw), "breaker_failure_threshold: 5")
+	assert.Contains(t, string(raw), "breaker_cooldown_seconds: 120")
+
+	// out-of-range breaker → 400 via the shared validator
+	w2, _ := sectionReq(t, mux, token, http.MethodPut, "/api/v1/settings/ai",
+		`{"ai":{"daily_budget":50,"breaker_failure_threshold":99},"enrich":[]}`)
+	assert.Equal(t, http.StatusBadRequest, w2.Code)
+}
