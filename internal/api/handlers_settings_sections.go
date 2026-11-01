@@ -1,0 +1,272 @@
+package api
+
+import (
+	"net/http"
+	"os"
+
+	"github.com/Mi-Bee-Studio/MiBeeBell/internal/config"
+	"gopkg.in/yaml.v3"
+)
+
+// Settings-section endpoints (ADR-035): every operational knob a maintainer
+// may want to turn without SSH lands on the settings page. Each section has
+// its own snake_case DTO (config structs are yaml-tagged — json decoding
+// them silently drops underscored keys), persists via WriteSections and
+// reports restart_required — except the password change, which is hot.
+
+type telemetryDTO struct {
+	Enabled     bool              `json:"enabled"`
+	Endpoint    string            `json:"endpoint"`
+	Protocol    string            `json:"protocol"`
+	Insecure    bool              `json:"insecure"`
+	Headers     map[string]string `json:"headers"`
+	SampleRatio float64           `json:"sample_ratio"`
+}
+
+func toTelemetryDTO(o config.Otel) telemetryDTO {
+	hdrs := map[string]string{}
+	for k, v := range o.Headers {
+		if v != "" {
+			hdrs[k] = maskedSecret // credentials: masked on read
+		} else {
+			hdrs[k] = v
+		}
+	}
+	return telemetryDTO{o.Enabled, o.Endpoint, o.Protocol, o.Insecure, hdrs, o.SampleRatio}
+}
+
+func (h *Handler) settingsTelemetry(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet && r.Method != http.MethodPut {
+		writeErr(w, http.StatusMethodNotAllowed, "method", "GET/PUT only")
+		return
+	}
+	if h.baseCfg == nil || h.cfgPath == "" {
+		writeErr(w, http.StatusInternalServerError, "no_config", "config source not wired")
+		return
+	}
+	if r.Method == http.MethodGet {
+		writeJSON(w, http.StatusOK, toTelemetryDTO(h.baseCfg.Otel))
+		return
+	}
+	var in telemetryDTO
+	if !decodeBody(w, r, &in) {
+		return
+	}
+	next := config.Otel{
+		Enabled: in.Enabled, Endpoint: in.Endpoint, Protocol: in.Protocol,
+		Insecure: in.Insecure, Headers: map[string]string{}, SampleRatio: in.SampleRatio,
+		ServiceName: h.baseCfg.Otel.ServiceName,
+	}
+	// keep-if-masked headers
+	for k, v := range in.Headers {
+		if v == maskedSecret {
+			if old, ok := h.baseCfg.Otel.Headers[k]; ok {
+				v = old
+			} else {
+				v = ""
+			}
+		}
+		next.Headers[k] = v
+	}
+	if err := config.ValidateOtelSection(next); err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid", err.Error())
+		return
+	}
+	if err := config.WriteSections(h.cfgPath, map[string]any{"otel": next}); err != nil {
+		writeErr(w, http.StatusInternalServerError, "persist", err.Error())
+		return
+	}
+	h.baseCfg.Otel = next
+	writeJSON(w, http.StatusOK, map[string]any{"status": "saved", "restart_required": true})
+}
+
+type ingestDTO struct {
+	Alertmanager bool `json:"alertmanager"`
+	PagerDuty    bool `json:"pagerduty"`
+	Simple       bool `json:"simple"`
+	Grafana      bool `json:"grafana"`
+	BarkCompat   bool `json:"bark_compat"`
+	// informational: the lists stay managed by their own surfaces
+	MQTTBrokers   int `json:"mqtt_brokers"`
+	WebhookTokens int `json:"webhook_tokens"`
+}
+
+// diskIngest re-reads the ingest section straight from the yaml: the lists
+// this DTO does not expose must survive a section rewrite even when the
+// file was edited behind the process's back.
+func (h *Handler) diskIngest() (mqtt []config.MQTTBroker, tokens []config.WebhookToken) {
+	raw, err := os.ReadFile(h.cfgPath) // #nosec G304 -- admin-owned config path wired at startup
+	if err != nil {
+		return h.baseCfg.Ingest.MQTT, h.baseCfg.Ingest.WebhookTokens
+	}
+	var doc struct {
+		Ingest config.Ingest `yaml:"ingest"`
+	}
+	if err := yaml.Unmarshal(raw, &doc); err != nil {
+		return h.baseCfg.Ingest.MQTT, h.baseCfg.Ingest.WebhookTokens
+	}
+	return doc.Ingest.MQTT, doc.Ingest.WebhookTokens
+}
+
+func (h *Handler) settingsIngest(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet && r.Method != http.MethodPut {
+		writeErr(w, http.StatusMethodNotAllowed, "method", "GET/PUT only")
+		return
+	}
+	if h.baseCfg == nil || h.cfgPath == "" {
+		writeErr(w, http.StatusInternalServerError, "no_config", "config source not wired")
+		return
+	}
+	mqtt, tokens := h.diskIngest()
+	if r.Method == http.MethodGet {
+		c := h.baseCfg.Ingest
+		writeJSON(w, http.StatusOK, ingestDTO{
+			Alertmanager: c.Alertmanager, PagerDuty: c.PagerDuty, Simple: c.Simple,
+			Grafana: c.Grafana, BarkCompat: c.BarkCompat,
+			MQTTBrokers: len(mqtt), WebhookTokens: len(tokens),
+		})
+		return
+	}
+	var in ingestDTO
+	if !decodeBody(w, r, &in) {
+		return
+	}
+	next := config.Ingest{
+		Alertmanager: in.Alertmanager, PagerDuty: in.PagerDuty, Simple: in.Simple,
+		Grafana: in.Grafana, BarkCompat: in.BarkCompat,
+		MQTT: mqtt, WebhookTokens: tokens, // disk truth rides along unchanged
+	}
+	if err := config.WriteSections(h.cfgPath, map[string]any{"ingest": next}); err != nil {
+		writeErr(w, http.StatusInternalServerError, "persist", err.Error())
+		return
+	}
+	h.baseCfg.Ingest = next
+	writeJSON(w, http.StatusOK, map[string]any{"status": "saved", "restart_required": true})
+}
+
+type renderDTO struct {
+	DefaultLang string `json:"default_lang"`
+	Timezone    string `json:"timezone"`
+}
+
+func (h *Handler) settingsRender(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet && r.Method != http.MethodPut {
+		writeErr(w, http.StatusMethodNotAllowed, "method", "GET/PUT only")
+		return
+	}
+	if h.baseCfg == nil || h.cfgPath == "" {
+		writeErr(w, http.StatusInternalServerError, "no_config", "config source not wired")
+		return
+	}
+	if r.Method == http.MethodGet {
+		writeJSON(w, http.StatusOK, renderDTO{h.baseCfg.Render.DefaultLang, h.baseCfg.Render.Timezone})
+		return
+	}
+	var in renderDTO
+	if !decodeBody(w, r, &in) {
+		return
+	}
+	next := config.Render{DefaultLang: in.DefaultLang, Timezone: in.Timezone}
+	if err := config.ValidateRenderSection(next); err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid", err.Error())
+		return
+	}
+	if err := config.WriteSections(h.cfgPath, map[string]any{"render": next}); err != nil {
+		writeErr(w, http.StatusInternalServerError, "persist", err.Error())
+		return
+	}
+	h.baseCfg.Render = next
+	writeJSON(w, http.StatusOK, map[string]any{"status": "saved", "restart_required": true})
+}
+
+type retentionDTO struct {
+	Events        string `json:"events"`
+	Notifications string `json:"notifications"`
+	Deliveries    string `json:"deliveries"`
+}
+
+func (h *Handler) settingsRetention(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet && r.Method != http.MethodPut {
+		writeErr(w, http.StatusMethodNotAllowed, "method", "GET/PUT only")
+		return
+	}
+	if h.baseCfg == nil || h.cfgPath == "" {
+		writeErr(w, http.StatusInternalServerError, "no_config", "config source not wired")
+		return
+	}
+	if r.Method == http.MethodGet {
+		rt := h.baseCfg.Storage.Retention
+		writeJSON(w, http.StatusOK, retentionDTO{rt.Events, rt.Notifications, rt.Deliveries})
+		return
+	}
+	var in retentionDTO
+	if !decodeBody(w, r, &in) {
+		return
+	}
+	next := config.Retention{Events: in.Events, Notifications: in.Notifications, Deliveries: in.Deliveries}
+	if err := config.ValidateRetentionSection(next); err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid", err.Error())
+		return
+	}
+	if err := config.WriteSections(h.cfgPath, map[string]any{
+		"storage": config.Storage{
+			Driver: h.baseCfg.Storage.Driver, Path: h.baseCfg.Storage.Path, Retention: next,
+		},
+	}); err != nil {
+		writeErr(w, http.StatusInternalServerError, "persist", err.Error())
+		return
+	}
+	h.baseCfg.Storage.Retention = next
+	writeJSON(w, http.StatusOK, map[string]any{"status": "saved", "restart_required": true})
+}
+
+// changePassword serves POST /api/v1/auth/password — hot admin password
+// change: verify the current password, persist the new bcrypt hash, then
+// re-derive the JWT signing key so every existing session stops working
+// immediately (re-login required, by design).
+func (h *Handler) changePassword(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeErr(w, http.StatusMethodNotAllowed, "method", "POST only")
+		return
+	}
+	if h.baseCfg == nil || h.cfgPath == "" {
+		writeErr(w, http.StatusInternalServerError, "no_config", "config source not wired")
+		return
+	}
+	var req struct {
+		CurrentPassword string `json:"current_password"`
+		NewPassword     string `json:"new_password"`
+	}
+	if !decodeBody(w, r, &req) {
+		return
+	}
+	if h.password == "" {
+		writeErr(w, http.StatusForbidden, "login_disabled", "no password hash configured")
+		return
+	}
+	if !config.CheckPassword(h.password, req.CurrentPassword) {
+		writeErr(w, http.StatusForbidden, "wrong_current", "current password does not match")
+		return
+	}
+	if len(req.NewPassword) < 8 {
+		writeErr(w, http.StatusBadRequest, "too_short", "new password must be at least 8 characters")
+		return
+	}
+	hash, err := config.HashPassword(req.NewPassword)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "hash", err.Error())
+		return
+	}
+	if err := config.WriteSections(h.cfgPath, map[string]any{
+		"auth": config.Auth{PasswordHash: hash},
+	}); err != nil {
+		writeErr(w, http.StatusInternalServerError, "persist", err.Error())
+		return
+	}
+	h.password = hash
+	h.baseCfg.Auth.PasswordHash = hash
+	if h.auth != nil {
+		h.auth.Reset(hash) // all existing tokens die now
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"status": "changed", "relogin_required": true})
+}
