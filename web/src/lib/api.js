@@ -90,6 +90,15 @@ export const api = {
   createIngestToken: (body) => request('POST', '/ingest-tokens', body),
   updateIngestToken: (id, body) => request('PUT', `/ingest-tokens/${id}`, body),
   deleteIngestToken: (id) => request('DELETE', `/ingest-tokens/${id}`),
+  getTelemetrySettings: () => request('GET', '/settings/telemetry'),
+  putTelemetrySettings: (body) => request('PUT', '/settings/telemetry', body),
+  getIngestSettings: () => request('GET', '/settings/ingest'),
+  putIngestSettings: (body) => request('PUT', '/settings/ingest', body),
+  getRenderSettings: () => request('GET', '/settings/render'),
+  putRenderSettings: (body) => request('PUT', '/settings/render', body),
+  getRetentionSettings: () => request('GET', '/settings/retention'),
+  putRetentionSettings: (body) => request('PUT', '/settings/retention', body),
+  changePassword: (current, next) => request('POST', '/auth/password', { current_password: current, new_password: next }),
   feedback: (eventId, useful) =>
     request('POST', `/events/${encodeURIComponent(eventId)}/feedback`, { useful }),
 };

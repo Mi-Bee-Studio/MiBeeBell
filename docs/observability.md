@@ -45,7 +45,9 @@ L1（内嵌/远端 System One 决策模型）与 L2（openai_compat 云摘要）
 
 ## 2. OpenTelemetry 接入（ADR-033）
 
-### 2.1 配置（config.yaml，重启生效）
+### 2.1 配置（Web 设置页「可观测性」卡或 config.yaml，重启生效）
+
+> 设置页 = `PUT /api/v1/settings/telemetry`（ADR-035），Header 值掩码往返；等价于直接编辑 yaml `otel:` 节。
 
 ```yaml
 otel:

@@ -13,6 +13,11 @@
   let tokens = $state([]);
   let editToken = $state(null);    // create-modal state
   let createdToken = $state(null); // full token, shown once
+  let otel = $state(null);
+  let ingestSw = $state(null);
+  let render = $state(null);
+  let retention = $state(null);
+  let editPwd = $state(null);      // change-password modal
   let enrich = $state([]);
   let loaded = $state(false);
   let saving = $state(false);
@@ -23,10 +28,20 @@
 
   async function load() {
     try {
-      const [s, st, toks] = await Promise.all([api.getAISettings(), api.getAIStatus().catch(() => null), api.listIngestTokens().catch(() => null)]);
+      const [s, st, toks, t, i, r, rt] = await Promise.all([
+        api.getAISettings(), api.getAIStatus().catch(() => null), api.listIngestTokens().catch(() => null),
+        api.getTelemetrySettings().catch(() => null), api.getIngestSettings().catch(() => null),
+        api.getRenderSettings().catch(() => null), api.getRetentionSettings().catch(() => null),
+      ]);
       aiStatus = st;
       tokens = toks?.tokens ?? [];
-      ai = { daily_budget: 100, cache_ttl_seconds: 600, decision: {}, ...s.ai };
+      otel = t ?? { enabled: false, endpoint: '', protocol: 'grpc', insecure: true, headers: {}, sample_ratio: 1 };
+      otel._headersText = Object.entries(otel.headers ?? {}).map(([k, v]) => `${k}: ${v}`).join('
+');
+      ingestSw = i ?? { alertmanager: false, pagerduty: false, simple: false, grafana: false, bark_compat: false };
+      render = r ?? { default_lang: 'zh-CN', timezone: 'Asia/Shanghai' };
+      retention = rt ?? { events: '30d', notifications: '90d', deliveries: '30d' };
+      ai = { daily_budget: 100, cache_ttl_seconds: 600, breaker_failure_threshold: 3, breaker_cooldown_seconds: 60, decision: {}, ...s.ai };
       if (!ai.decision) ai.decision = {};
       if (!ai.providers) ai.providers = [];
       enrich = s.enrich ?? [];
@@ -79,6 +94,40 @@
     toast.info(t(lang, 'deleted'));
   }
 
+  async function saveSection(kind) {
+    try {
+      let r;
+      if (kind === 'otel') {
+        const headers = {};
+        for (const line of (otel._headersText ?? '').split('
+')) {
+          const l = line.trim();
+          if (!l) continue;
+          const i2 = l.indexOf(':');
+          if (i2 <= 0) continue;
+          headers[l.slice(0, i2).trim()] = l.slice(i2 + 1).trim();
+        }
+        r = await api.putTelemetrySettings({ ...otel, headers, });
+        delete otel._headersText; otel._headersText = '';
+        await load();
+      } else if (kind === 'ingest') { r = await api.putIngestSettings(ingestSw); }
+      else if (kind === 'render') { r = await api.putRenderSettings(render); }
+      else if (kind === 'retention') { r = await api.putRetentionSettings(retention); }
+      if (r?.restart_required) toast.ok(t(lang, 'restartHintShort'));
+      else toast.ok(t(lang, 'settingsSaved'));
+    } catch (e) { toast.bad(e.message); }
+  }
+
+  async function submitPassword() {
+    try {
+      await api.changePassword(editPwd.current, editPwd.next);
+      editPwd = null;
+      toast.ok(t(lang, 'passwordChanged'));
+      localStorage.removeItem('mibeebell_token');
+      setTimeout(() => location.assign('/'), 1200);
+    } catch (e) { toast.bad(e.message); }
+  }
+
   async function createToken() {
     try {
       const t = await api.createIngestToken({
@@ -124,9 +173,12 @@
     <h1>⚙️ {t(lang, 'settings')}</h1>
     <div class="sub">{t(lang, 'aiProviders')} · {t(lang, 'enrichServices')}</div>
   </div>
-  <button class="primary" onclick={save} disabled={saving || !loaded}>
-    {saving ? t(lang, 'loading') : t(lang, 'save')}
-  </button>
+  <div class="row" style="gap:8px">
+    <button onclick={() => (editPwd = { current: '', next: '', confirm: '' })}>🔑 {t(lang, 'changePassword')}</button>
+    <button class="primary" onclick={save} disabled={saving || !loaded}>
+      {saving ? t(lang, 'loading') : t(lang, 'save')}
+    </button>
+  </div>
 </div>
 
 {#if needRestart}
@@ -269,8 +321,120 @@
       <label class="lbl">{t(lang, 'cacheTtl')}</label>
       <input type="number" min="0" bind:value={ai.cache_ttl_seconds} />
     </div>
+    <div>
+      <label class="lbl">{t(lang, 'breakerThreshold')}</label>
+      <input type="number" min="-1" max="10" bind:value={ai.breaker_failure_threshold} placeholder="3" />
+    </div>
+    <div>
+      <label class="lbl">{t(lang, 'breakerCooldown')}</label>
+      <input type="number" min="0" max="3600" bind:value={ai.breaker_cooldown_seconds} placeholder="60" />
+    </div>
   </div>
 </div>
+
+<!-- observability / otel (ADR-035) -->
+{#if otel}
+  <div class="card" style="margin-bottom:14px">
+    <div class="row" style="justify-content:space-between">
+      <div>
+        <strong>📊 {t(lang, 'observability')}</strong>
+        <p class="hint" style="margin:4px 0 0">{t(lang, 'observabilityDesc')}</p>
+      </div>
+      <div class="row" style="gap:10px;align-items:center">
+        <label class="toggle">
+          <input type="checkbox" checked={otel.enabled} onchange={(e) => (otel.enabled = e.currentTarget.checked)} />
+          <span class="knob"></span>
+        </label>
+        <button onclick={() => saveSection('otel')}>{t(lang, 'saveSection')}</button>
+      </div>
+    </div>
+    {#if otel.enabled}
+      <div class="field-grid" style="margin-top:10px">
+        <div>
+          <label class="lbl">{t(lang, 'otelEndpoint')}</label>
+          <input bind:value={otel.endpoint} placeholder="otel-collector:4317" />
+        </div>
+        <div>
+          <label class="lbl">{t(lang, 'otelProtocol')}</label>
+          <select bind:value={otel.protocol}>
+            <option value="grpc">grpc</option>
+            <option value="http">http</option>
+          </select>
+        </div>
+        <div>
+          <label class="lbl">{t(lang, 'sampleRatio')}</label>
+          <input type="number" step="0.05" min="0" max="1" bind:value={otel.sample_ratio} />
+        </div>
+        <div style="display:flex;align-items:end;gap:8px;padding-bottom:6px">
+          <input type="checkbox" id="otel-insecure" checked={otel.insecure} onchange={(e) => (otel.insecure = e.currentTarget.checked)} />
+          <label for="otel-insecure" class="lbl" style="margin:0">{t(lang, 'otelInsecure')}</label>
+        </div>
+      </div>
+      <label class="lbl">{t(lang, 'otelHeaders')}</label>
+      <textarea class="code" rows="2" bind:value={otel._headersText} placeholder="Authorization: Bearer ***"></textarea>
+      <p class="hint">{t(lang, 'maskHint')}</p>
+    {/if}
+  </div>
+{/if}
+
+<!-- ingest switches (ADR-035) -->
+{#if ingestSw}
+  <div class="card" style="margin-bottom:14px">
+    <div class="row" style="justify-content:space-between">
+      <div>
+        <strong>🔌 {t(lang, 'ingestSwitches')}</strong>
+        <p class="hint" style="margin:4px 0 0">{t(lang, 'ingestSwitchesDesc')}</p>
+      </div>
+      <button onclick={() => saveSection('ingest')}>{t(lang, 'saveSection')}</button>
+    </div>
+    <div class="field-grid" style="margin-top:10px">
+      {#each [['alertmanager','swAlertmanager'],['pagerduty','swPagerduty'],['simple','swSimple'],['grafana','swGrafana'],['bark_compat','swBark']] as [key, lk] (key)}
+        <div style="display:flex;align-items:center;gap:8px">
+          <input type="checkbox" id="sw-{key}" checked={ingestSw[key]} onchange={(e) => (ingestSw[key] = e.currentTarget.checked)} />
+          <label for="sw-{key}" class="lbl" style="margin:0">{t(lang, lk)}</label>
+        </div>
+      {/each}
+    </div>
+  </div>
+{/if}
+
+<!-- render & retention (ADR-035) -->
+{#if render && retention}
+  <div class="card" style="margin-bottom:14px">
+    <div class="row" style="justify-content:space-between">
+      <div>
+        <strong>🗂️ {t(lang, 'renderRetention')}</strong>
+        <p class="hint" style="margin:4px 0 0">{t(lang, 'renderRetentionDesc')}</p>
+      </div>
+      <button onclick={() => { saveSection('render'); saveSection('retention'); }}>{t(lang, 'saveSection')}</button>
+    </div>
+    <div class="field-grid" style="margin-top:10px">
+      <div>
+        <label class="lbl">{t(lang, 'promptLang')}</label>
+        <select bind:value={render.default_lang}>
+          <option value="zh-CN">zh-CN</option>
+          <option value="en-US">en-US</option>
+        </select>
+      </div>
+      <div>
+        <label class="lbl">timezone</label>
+        <input bind:value={render.timezone} placeholder="Asia/Shanghai" />
+      </div>
+      <div>
+        <label class="lbl">{t(lang, 'retentionEvents')}</label>
+        <input bind:value={retention.events} placeholder="30d" />
+      </div>
+      <div>
+        <label class="lbl">{t(lang, 'retentionNotifications')}</label>
+        <input bind:value={retention.notifications} placeholder="90d" />
+      </div>
+      <div>
+        <label class="lbl">{t(lang, 'retentionDeliveries')}</label>
+        <input bind:value={retention.deliveries} placeholder="30d" />
+      </div>
+    </div>
+  </div>
+{/if}
 
 <!-- ingest tokens (ADR-034) -->
 <div class="card" style="margin-bottom:14px">
@@ -351,6 +515,22 @@
     </div>
   {/if}
 </div>
+
+{#if editPwd}
+  <Modal title={t(lang, 'changePassword')} onclose={() => (editPwd = null)}>
+    <label class="lbl">{t(lang, 'currentPassword')}</label>
+    <input type="password" bind:value={editPwd.current} autocomplete="current-password" />
+    <label class="lbl">{t(lang, 'newPassword')}</label>
+    <input type="password" bind:value={editPwd.next} autocomplete="new-password" />
+    {#if editPwd.next && editPwd.next !== editPwd.confirm}<p class="hint" style="color:var(--bad)">{t(lang, 'pwdMismatch')}</p>{/if}
+    <label class="lbl">{t(lang, 'confirmNewPassword')}</label>
+    <input type="password" bind:value={editPwd.confirm} autocomplete="new-password" />
+    {#snippet footer()}
+      <button onclick={() => (editPwd = null)}>{t(lang, 'cancel')}</button>
+      <button class="primary" disabled={!editPwd.current || !editPwd.next || editPwd.next !== editPwd.confirm} onclick={submitPassword}>{t(lang, 'confirm')}</button>
+    {/snippet}
+  </Modal>
+{/if}
 
 {#if editToken}
   <Modal title={t(lang, 'newToken')} onclose={() => (editToken = null)}>
