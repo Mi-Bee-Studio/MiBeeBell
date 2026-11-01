@@ -36,8 +36,7 @@
       aiStatus = st;
       tokens = toks?.tokens ?? [];
       otel = t ?? { enabled: false, endpoint: '', protocol: 'grpc', insecure: true, headers: {}, sample_ratio: 1 };
-      otel._headersText = Object.entries(otel.headers ?? {}).map(([k, v]) => `${k}: ${v}`).join('
-');
+      otel._headersText = Object.entries(otel.headers ?? {}).map(([k, v]) => `${k}: ${v}`).join('\n');
       ingestSw = i ?? { alertmanager: false, pagerduty: false, simple: false, grafana: false, bark_compat: false };
       render = r ?? { default_lang: 'zh-CN', timezone: 'Asia/Shanghai' };
       retention = rt ?? { events: '30d', notifications: '90d', deliveries: '30d' };
@@ -99,8 +98,7 @@
       let r;
       if (kind === 'otel') {
         const headers = {};
-        for (const line of (otel._headersText ?? '').split('
-')) {
+        for (const line of (otel._headersText ?? '').split('\n')) {
           const l = line.trim();
           if (!l) continue;
           const i2 = l.indexOf(':');
