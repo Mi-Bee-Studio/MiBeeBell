@@ -7,6 +7,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/Mi-Bee-Studio/MiBeeBell/internal/render"
 	"github.com/Mi-Bee-Studio/MiBeeBell/internal/rule"
 	"github.com/Mi-Bee-Studio/MiBeeBell/internal/store"
 	"github.com/Mi-Bee-Studio/MiBeeBell/internal/telemetry"
@@ -288,11 +289,22 @@ func (r *Runner) handleResolved(ctx context.Context, ev *bellapi.Event, rl *rule
 	r.notify(ctx, ev, rl, false)
 }
 
+// notifyLang resolves the notification language: the sender's envelope
+// `lang` wins (normalized against the template matrix — anything unknown
+// falls back to the product default zh-CN), an unset lang uses the global
+// render.default_lang.
+func notifyLang(eventLang, global string) string {
+	if eventLang == "" {
+		return global
+	}
+	return render.NormalizeLang(eventLang)
+}
+
 func (r *Runner) notify(ctx context.Context, ev *bellapi.Event, rl *rule.Rule, escalated bool) {
 	n := &store.Notification{
 		ID: bellapi.NewEventID(), EventID: ev.ID,
 		Severity: ev.Severity, Title: ev.Title, Body: ev.Body,
-		Lang: r.lang, Escalated: escalated,
+		Lang: notifyLang(ev.Lang, r.lang), Escalated: escalated,
 		SnapshotURL: ev.SnapshotURL, Source: ev.Source, SourceRef: ev.SourceRef,
 		AIStatus: ev.Tags["ai_degraded"], // ADR-032 annotation, "" when healthy
 		TraceID:  telemetry.TraceID(ctx), // ADR-033 trace correlation

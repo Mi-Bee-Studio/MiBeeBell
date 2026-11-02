@@ -56,6 +56,7 @@ type Event struct {
 	DedupCount  int               // merged occurrence count (dedup window)
 	SnapshotURL string
 	Node        string // handling node (mesh, ADR-029); single-node = hostname
+	Lang        string // optional per-sender notification language (envelope `lang`); empty = global default
 	FiredAt     time.Time
 	ResolvedAt  *time.Time // non-nil marks a resolve event
 	RawJSON     string     // original payload for audit/replay

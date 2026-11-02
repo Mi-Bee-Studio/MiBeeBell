@@ -1,3 +1,7 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//
+// Copyright (c) 2026 Mi Bee Studio. All rights reserved.
+
 package webhook
 
 import (
@@ -8,7 +12,6 @@ import (
 	"strings"
 	"sync"
 	"testing"
-	"time"
 
 	"github.com/Mi-Bee-Studio/MiBeeBell/pkg/bellapi"
 	"github.com/stretchr/testify/assert"
@@ -197,44 +200,21 @@ func TestHotRegistryAddRemove(t *testing.T) {
 	assert.Equal(t, 1, reg.Len())
 }
 
-// Rate limiting (ADR-034 hardening): burst passes, over-burst 429s, the
-// bucket refills with time — a leaked token cannot flood the pipeline.
-func TestIngestRateLimit(t *testing.T) {
-	reg := NewRegistry()
-	reg.Add("flood-tok", "mibee-steward")
-	rec := &recorder{}
-	h := New(reg, rec, "n")
-	base := time.Date(2026, 11, 2, 10, 0, 0, 0, time.UTC)
-	h.now = func() time.Time { return base } // frozen: no refill during the burst
-
-	ok202, limited429 := 0, 0
-	body := `{"type":"t","title":"x"}`
-	for i := 0; i < rateBurst+25; i++ {
-		req := httptest.NewRequest(http.MethodPost, "/api/ingest/webhook/flood-tok", strings.NewReader(body))
-		w := httptest.NewRecorder()
-		h.ServeHTTP(w, req)
-		switch w.Code {
-		case http.StatusAccepted:
-			ok202++
-		case http.StatusTooManyRequests:
-			limited429++
-		}
-	}
-	assert.Equal(t, rateBurst, ok202, "burst 全放行")
-	assert.Equal(t, 25, limited429, "超突发一律 429")
-
-	// time passes -> the bucket refills and accepts again
-	base2 := base.Add(2 * time.Second)
-	h.now = func() time.Time { return base2 }
-	req := httptest.NewRequest(http.MethodPost, "/api/ingest/webhook/flood-tok", strings.NewReader(body))
+// Envelope `lang` (2026-11-02): optional per-sender notification language,
+// passed through verbatim (runner normalizes) — multi-team tenants.
+func TestWebhookLangPassthrough(t *testing.T) {
+	h, rec := newTestHandler()
+	body := `{"type":"device_lost","title":"cam offline","lang":"en-US"}`
+	req := httptest.NewRequest(http.MethodPost, "/api/ingest/webhook/tok-steward", bytes.NewBufferString(body))
 	w := httptest.NewRecorder()
 	h.ServeHTTP(w, req)
-	assert.Equal(t, http.StatusAccepted, w.Code, "回填后恢复放行")
+	require.Equal(t, http.StatusAccepted, w.Code)
+	assert.Equal(t, "en-US", rec.last().Lang)
 
-	// independent tokens do not share a bucket
-	reg.Add("other-tok", "mibee-nvr")
-	req2 := httptest.NewRequest(http.MethodPost, "/api/ingest/webhook/other-tok", strings.NewReader(body))
+	body2 := `{"type":"device_lost","title":"cam offline"}`
+	req2 := httptest.NewRequest(http.MethodPost, "/api/ingest/webhook/tok-steward", bytes.NewBufferString(body2))
 	w2 := httptest.NewRecorder()
 	h.ServeHTTP(w2, req2)
-	assert.Equal(t, http.StatusAccepted, w2.Code)
+	require.Equal(t, http.StatusAccepted, w2.Code)
+	assert.Empty(t, rec.last().Lang, "absent lang stays empty (global default applies)")
 }

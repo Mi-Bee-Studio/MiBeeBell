@@ -254,7 +254,7 @@
             <div class="notif-detail" onclick={(e) => e.stopPropagation()} role="presentation">
               <div class="kv">
                 <span class="k">{t(lang, 'source')}</span><span class="v">{pascal(n, 'Source') || t(lang, 'never')}</span>
-                <span class="k">event</span><span class="v mono">{pascal(n, 'EventID')}</span>
+                <span class="k">{t(lang, 'eventKey')}</span><span class="v mono">{pascal(n, 'EventID')}</span>
                 {#if pascal(n, 'AIStatus')}
                   <span class="k">AI</span><span class="v" style="color:var(--warn)">{pascal(n, 'AIStatus')}</span>
                 {/if}
@@ -262,7 +262,7 @@
                   <span class="k">{t(lang, 'traceIdLabel')}</span><span class="v mono">{pascal(n, 'TraceID')}</span>
                 {/if}
                 {#if pascal(n, 'SnapshotURL')}
-                  <span class="k">snapshot</span><span class="v"><a href={pascal(n, 'SnapshotURL')} target="_blank" rel="noopener">{pascal(n, 'SnapshotURL')}</a></span>
+                  <span class="k">{t(lang, 'snapshotKey')}</span><span class="v"><a href={pascal(n, 'SnapshotURL')} target="_blank" rel="noopener">{pascal(n, 'SnapshotURL')}</a></span>
                 {/if}
               </div>
               {#if prettyBody(n)}<pre class="snippet">{prettyBody(n)}</pre>{/if}
