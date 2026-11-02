@@ -78,7 +78,7 @@ ADR-032 的"可发现"面：每个已挂载 analyzer 的实时健康 + tier-2 �
 }
 ```
 
-`state` ∈ `ok` | `degraded`（有失败但未开熔断）| `half_open`（试探中）| `breaker_open`。
+`state` ∈ `ok` | `degraded`（有失败但未开熔断）| `half_open`（试探中）| `breaker_open`。**挂载未调用的分析器也从启动起列出**（零统计 `ok` 行）——健康卡不会等首个事件才出现。
 通知对象（`GET /api/v1/notifications` 条目）新增 `AIStatus`（降级标注，空 = 健康）与 `TraceID`（OTel 管道 trace，见 [observability.md](observability.md)）。
 
 ### 2.2.1 通用 webhook 摄取的安全行为
