@@ -248,3 +248,40 @@ func (panicProcessor) Stage() bellapi.Stage { return bellapi.StagePreRoute }
 func (panicProcessor) Process(_ context.Context, _ *bellapi.Event, _ bellapi.PipelineState) (bellapi.Decision, error) {
 	panic("boom")
 }
+
+// Event-level language (2026-11-02): a sender declares its notification
+// language per envelope (`lang`); the notification uses it, falling back to
+// the global runner language when unset — multi-team tenants can each get
+// their own language from one Bell instance.
+func TestNotifyUsesEventLangOverGlobal(t *testing.T) {
+	rl := offlineRule()
+	var got []*store.Notification
+	rig := newRig(t, rl)
+	rig.runner = NewRunner(Config{
+		Store: rig.db, Clock: rig.clock, Esc: rig.esc, RulesTTL: time.Hour,
+		Lang: "zh-CN",
+		OnNotify: func(_ context.Context, n *store.Notification, _ *bellapi.Event, _ *rule.Rule) {
+			got = append(got, n)
+		},
+	})
+	ctx := context.Background()
+	ev := &bellapi.Event{
+		ID: "e-lang-1", Source: "mibee-nvr", Type: "health.lost",
+		Severity: bellapi.SeverityError, Title: "cam offline", Lang: "en-US", DedupKey: "lang-1",
+	}
+	require.NoError(t, rig.db.InsertEvent(ctx, ev))
+	rig.runner.Handle(ctx, ev)
+	require.Len(t, got, 1)
+	assert.Equal(t, "en-US", got[0].Lang, "event lang wins over global")
+
+	rig.now = rig.now.Add(6 * time.Minute) // clear the rule-level cooldown anchor
+	got = nil
+	ev2 := &bellapi.Event{
+		ID: "e-lang-2", Source: "mibee-nvr", Type: "health.lost",
+		Severity: bellapi.SeverityError, Title: "cam offline", SourceRef: "cam-2", DedupKey: "lang-2",
+	}
+	require.NoError(t, rig.db.InsertEvent(ctx, ev2))
+	rig.runner.Handle(ctx, ev2)
+	require.Len(t, got, 1)
+	assert.Equal(t, "zh-CN", got[0].Lang, "unset event lang falls back to global")
+}
