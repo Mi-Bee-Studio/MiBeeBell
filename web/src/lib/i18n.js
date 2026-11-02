@@ -161,6 +161,7 @@ const dict = {
     defaultSource: '默认来源',
     tokenValue: '令牌（留空自动生成）',
     tokenOnceHint: '请立即复制——完整令牌只显示这一次，列表中此后只见尾 4 位。',
+    tokenSecurityHint: '令牌即凭证：疑似泄露立即删除（即时断权）并重建；每令牌限速（突发 120、持续 300/分钟），超限 429 并计入 bell_ingest_rejected_total 指标。',
     copied: '已复制',
     tokenSourcePh: '如 mibee-steward / mibee-nvr / 留空 = custom',
     // settings center (ADR-035)
@@ -364,6 +365,7 @@ const dict = {
     defaultSource: 'Default source',
     tokenValue: 'Token (empty = generate)',
     tokenOnceHint: 'Copy it now — the full token is shown only this once; the list keeps just the last 4 chars.',
+    tokenSecurityHint: 'A token is a credential: on suspected leak, delete it (instantly revoked) and create a new one. Per-token rate limit (burst 120, sustained 300/min) answers floods with 429 + bell_ingest_rejected_total.',
     copied: 'Copied',
     tokenSourcePh: 'e.g. mibee-steward / mibee-nvr / empty = custom',
     // settings center (ADR-035)
