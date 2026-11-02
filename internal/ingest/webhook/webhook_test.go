@@ -195,3 +195,22 @@ func TestHotRegistryAddRemove(t *testing.T) {
 	assert.Equal(t, http.StatusBadRequest, w3.Code)
 	assert.Equal(t, 1, reg.Len())
 }
+
+// Envelope `lang` (2026-11-02): optional per-sender notification language,
+// passed through verbatim (runner normalizes) — multi-team tenants.
+func TestWebhookLangPassthrough(t *testing.T) {
+	h, rec := newTestHandler()
+	body := `{"type":"device_lost","title":"cam offline","lang":"en-US"}`
+	req := httptest.NewRequest(http.MethodPost, "/api/ingest/webhook/tok-steward", bytes.NewBufferString(body))
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, req)
+	require.Equal(t, http.StatusAccepted, w.Code)
+	assert.Equal(t, "en-US", rec.last().Lang)
+
+	body2 := `{"type":"device_lost","title":"cam offline"}`
+	req2 := httptest.NewRequest(http.MethodPost, "/api/ingest/webhook/tok-steward", bytes.NewBufferString(body2))
+	w2 := httptest.NewRecorder()
+	h.ServeHTTP(w2, req2)
+	require.Equal(t, http.StatusAccepted, w2.Code)
+	assert.Empty(t, rec.last().Lang, "absent lang stays empty (global default applies)")
+}

@@ -103,6 +103,7 @@ type payload struct {
 	Resolved    bool              `json:"resolved"`
 	SnapshotURL string            `json:"snapshot_url"`
 	DedupKey    string            `json:"dedup_key"`
+	Lang        string            `json:"lang"` // optional notification language, passed through verbatim
 }
 
 // Source returns the default source bound to a token.
@@ -169,6 +170,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		Tags:        p.Tags,
 		SnapshotURL: p.SnapshotURL,
 		Node:        h.node,
+		Lang:        p.Lang,
 		FiredAt:     now,
 		CreatedAt:   now,
 		RawJSON:     string(body),

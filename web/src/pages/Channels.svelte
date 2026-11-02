@@ -257,7 +257,7 @@
         <p class="hint mono">+{editing.extraKeys.join(', ')}</p>
       {/if}
     {:else}
-      <label class="lbl">config (JSON)</label>
+      <label class="lbl">{t(lang, 'configJson')}</label>
       <textarea class="code" rows="8" bind:value={editing.configText}></textarea>
     {/if}
 
