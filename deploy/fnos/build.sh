@@ -14,7 +14,8 @@ cd "${ROOT}"
 
 echo "==> cross-compiling linux/arm64 static binary"
 CGO_ENABLED=0 GOOS=linux GOARCH=arm64 \
-  go build -trimpath -o "${OUT}/app/bin/mibee-bell" ./cmd/mibee-bell/
+  go build -trimpath -ldflags "-s -w -X main.version=${VERSION}" \
+  -o "${OUT}/app/bin/mibee-bell" ./cmd/mibee-bell/
 
 echo "==> assembling fnpack project"
 mkdir -p "${OUT}/app/bin" "${OUT}/app/ui/images" "${OUT}/config" "${OUT}/cmd"

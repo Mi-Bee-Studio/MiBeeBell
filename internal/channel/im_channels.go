@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/url"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/Mi-Bee-Studio/MiBeeBell/pkg/bellapi"
@@ -161,6 +162,8 @@ func (d *dingtalkRobot) Send(ctx context.Context, msg bellapi.RenderedMessage) e
 
 type feishuRobot struct {
 	webhook string
+	secret  string // 可选：签名校验安全模式（加签）
+	keyword string // 可选：关键词安全模式——确保文本含该词，否则飞书 19024 拒收
 	client  *http.Client
 }
 
@@ -174,7 +177,7 @@ func init() {
 		if err != nil {
 			return nil, err
 		}
-		return &feishuRobot{webhook: hook, client: c}, nil
+		return &feishuRobot{webhook: hook, secret: cfg["secret"], keyword: cfg["keyword"], client: c}, nil
 	})
 }
 
@@ -183,10 +186,26 @@ func (f *feishuRobot) RateLimit() (int, time.Duration) {
 	return 18, time.Minute
 }
 
+// feishuSign 飞书加签（官方参考实现）：HMAC-SHA256(key=ts+"\n"+secret, msg="") → base64。
+func feishuSign(tsSec string, secret string) string {
+	mac := hmac.New(sha256.New, []byte(tsSec+"\n"+secret))
+	return base64.StdEncoding.EncodeToString(mac.Sum(nil))
+}
+
 func (f *feishuRobot) Send(ctx context.Context, msg bellapi.RenderedMessage) error {
+	text := msg.Title + "\n" + msg.Body
+	// 关键词匹配大小写敏感（实测 MiBeeBell 不命中 bell）；已含则不重复追加
+	if f.keyword != "" && !strings.Contains(text, f.keyword) {
+		text += "\n" + f.keyword
+	}
 	payload := map[string]any{
 		"msg_type": "text",
-		"content":  map[string]string{"text": msg.Title + "\n" + msg.Body},
+		"content":  map[string]string{"text": text},
+	}
+	if f.secret != "" {
+		ts := strconv.FormatInt(time.Now().Unix(), 10)
+		payload["timestamp"] = ts
+		payload["sign"] = feishuSign(ts, f.secret)
 	}
 	err := postJSON(ctx, f.client, f.webhook, payload)
 	return err
