@@ -415,7 +415,7 @@
         </select>
       </div>
       <div>
-        <label class="lbl">timezone</label>
+        <label class="lbl">{t(lang, 'timezoneLabel')}</label>
         <input bind:value={render.timezone} placeholder="Asia/Shanghai" />
       </div>
       <div>
