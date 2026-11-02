@@ -457,3 +457,28 @@ func TestEnrichGateStatusSnapshot(t *testing.T) {
 	assert.NotEmpty(t, st.Analyzers[0].LastError)
 	assert.False(t, st.BreakerOpen, "一次失败不开熔断")
 }
+
+// 挂载即上报（ADR-032 可发现面）：分析器挂载但尚未被调用时，status 也必须
+// 列出它们（零统计 ok 行）——健康卡从启动起可见，而非首事件后才出现。
+func TestEnrichGateStatusListsMountedBeforeFirstCall(t *testing.T) {
+	local := &fakeAnalyzer{name: "a-local", tier: 1}
+	cloud := &fakeAnalyzer{name: "b-cloud", tier: 2}
+	g := newEnrichGate(AIConfig{Analyzers: []bellapi.Analyzer{local, cloud}, DailyBudget: 9})
+
+	st := g.Status()
+	require.Len(t, st.Analyzers, 2, "未调用也要列出挂载的分析器")
+	assert.Equal(t, "a-local", st.Analyzers[0].Name)
+	assert.Equal(t, "ok", st.Analyzers[0].State)
+	assert.Equal(t, 2, st.Analyzers[1].Tier)
+	assert.False(t, st.Degraded)
+	assert.Equal(t, 9, st.DailyBudget)
+
+	// 首次失败后：同一行升级为 degraded（行合并而非重复）
+	local.setErr(errors.New("down"))
+	_, err := g.Process(context.Background(), withKey("st-mount"), nil)
+	require.NoError(t, err)
+	st = g.Status()
+	require.Len(t, st.Analyzers, 2, "行合并，不重复")
+	assert.Equal(t, "degraded", st.Analyzers[0].State)
+	assert.Equal(t, 1, st.Analyzers[0].ConsecutiveFails)
+}

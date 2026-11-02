@@ -164,6 +164,10 @@ type Event struct {
 
 ## 3. 配置模型（config.yaml）
 
+> **Web 管理优先（ADR-035）**：`ai`（含熔断钮）、`enrich`、`otel`、`ingest` 的五个兼容开关、`render`、`storage.retention`、摄取令牌与管理密码均可在设置页/API 管理（落盘回此文件，标注 restart_required 的节重启生效）；yaml 手改仍有效（ingest 令牌以 DB 为准，yaml 仅首启种子）。留 yaml 的：`server`、`auth`（首启）、`crypto`、`mesh`、`storage.driver/path`、`ingest.mqtt`。
+
+
+
 ```yaml
 server:
   listen: ":9080"

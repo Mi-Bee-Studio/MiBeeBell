@@ -455,6 +455,12 @@ func (e *enrichGate) Status() AIStatusSnapshot {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	snap := AIStatusSnapshot{DailyBudget: e.cfg.DailyBudget, Tier2Used: e.used}
+	// mounted analyzers first (zero-stats rows until first call — the health
+	// card must be visible from boot, not appear only after the first event)
+	rows := make(map[string]AnalyzerStatus, len(e.cfg.Analyzers))
+	for _, a := range e.cfg.Analyzers {
+		rows[a.Name()] = AnalyzerStatus{Name: a.Name(), Tier: a.Tier(), State: "ok"}
+	}
 	for name, be := range e.breaker {
 		st := AnalyzerStatus{
 			Name: name, Tier: be.tier, ConsecutiveFails: be.fails,
@@ -483,6 +489,9 @@ func (e *enrichGate) Status() AIStatusSnapshot {
 			t := be.lastOKAt
 			st.LastOKAt = &t
 		}
+		rows[name] = st // live stats win over the zero-stats mount row
+	}
+	for _, st := range rows {
 		snap.Analyzers = append(snap.Analyzers, st)
 	}
 	// deterministic order (map iteration varies)
