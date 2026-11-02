@@ -2,9 +2,13 @@ package channel
 
 import (
 	"context"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/base64"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -102,6 +106,63 @@ func TestFeishuRobot(t *testing.T) {
 
 	ch2, _ := Build("feishu_robot", map[string]string{"webhook": fakePlatform(t, 200, `{"code":19021,"msg":"sign match"}`).URL})
 	require.Error(t, ch2.Send(context.Background(), msg()))
+}
+
+// 飞书加签算法与官方 Python 参考一致：HMAC-SHA256(key=ts+"\n"+secret, msg="") → base64。
+// 2026-11-02 对真实机器人实证（probe-1 code 0 / 缺签名 19021）。
+func TestFeishuRobotSigned(t *testing.T) {
+	var payload map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewDecoder(r.Body).Decode(&payload)
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(`{"code":0}`))
+	}))
+	t.Cleanup(srv.Close)
+
+	ch, err := Build("feishu_robot", map[string]string{"webhook": srv.URL, "secret": "SEC"})
+	require.NoError(t, err)
+	require.NoError(t, ch.Send(context.Background(), msg()))
+
+	ts, _ := payload["timestamp"].(string)
+	require.NotEmpty(t, ts, "signed mode must carry timestamp (seconds)")
+	assert.Len(t, ts, 10, "timestamp must be seconds, not millis")
+	sign, _ := payload["sign"].(string)
+	mac := hmac.New(sha256.New, []byte(ts+"\n"+"SEC"))
+	assert.Equal(t, base64.StdEncoding.EncodeToString(mac.Sum(nil)), sign)
+
+	// 无 secret 时不带签名字段（兼容自定义关键词/IP 白名单模式）
+	payload = nil
+	ch2, err := Build("feishu_robot", map[string]string{"webhook": srv.URL})
+	require.NoError(t, err)
+	require.NoError(t, ch2.Send(context.Background(), msg()))
+	assert.NotContains(t, payload, "sign")
+	assert.NotContains(t, payload, "timestamp")
+}
+
+// 关键词安全模式：文本不含关键词时追加，保证投递不被 19024 拒。
+// 飞书关键词匹配大小写敏感（2026-11-02 实证 "MiBeeBell" 不命中 "bell"）。
+func TestFeishuRobotKeyword(t *testing.T) {
+	var payload map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewDecoder(r.Body).Decode(&payload)
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(`{"code":0}`))
+	}))
+	t.Cleanup(srv.Close)
+
+	ch, err := Build("feishu_robot", map[string]string{"webhook": srv.URL, "keyword": "bell"})
+	require.NoError(t, err)
+	require.NoError(t, ch.Send(context.Background(), msg()))
+	text := payload["content"].(map[string]any)["text"].(string)
+	assert.Contains(t, text, "bell", "keyword must be present so Feishu keyword filter passes")
+
+	// 文本已含关键词时不重复追加
+	payload = nil
+	ch2, err := Build("feishu_robot", map[string]string{"webhook": srv.URL, "keyword": "离线"})
+	require.NoError(t, err)
+	require.NoError(t, ch2.Send(context.Background(), msg()))
+	text2 := payload["content"].(map[string]any)["text"].(string)
+	assert.Equal(t, 1, strings.Count(text2, "离线"), "keyword already present must not be appended again")
 }
 
 func TestTelegram(t *testing.T) {
