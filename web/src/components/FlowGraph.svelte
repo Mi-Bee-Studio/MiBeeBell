@@ -1,0 +1,331 @@
+<script>
+  // Live flow panel for the notification center: entry → routing →
+  // channel as a three-column graph. Topology (rules/channels) is loaded
+  // here; notifications come from the parent list so counts stay in step
+  // with what the user sees below. Live SSE events become particles that
+  // travel the matching edge (source→rule on `notification`, rule→channel
+  // on `delivery`, coloured by outcome) and flash the node they land on.
+  //
+  // Interaction: each tier folds into one aggregate node (crowded tiers
+  // fold automatically until the user touches them), a node click focuses
+  // its one-hop neighbourhood, and the whole panel collapses to a header.
+  // 2D is SVG; 3D (three.js) is a lazy chunk mounted only on demand.
+  import { onDestroy } from 'svelte';
+  import { api } from '../lib/api.js';
+  import { t } from '../lib/i18n.js';
+  import { live } from '../lib/live.js';
+  import {
+    buildFlow, collapseTiers, layoutFlow, pulsesFor, remapId, focusSet,
+    shortLabel, createPulseBus, pulseColor, TIERS,
+  } from '../lib/flowModel.js';
+  import Icon from './Icon.svelte';
+
+  let { lang = 'zh-CN', notifications = [] } = $props();
+
+  // ── persisted panel state ───────────────────────────────────────
+  const LS = 'mibeebell_flow';
+  function readLS() {
+    try { return JSON.parse(globalThis.localStorage?.getItem(LS) ?? '{}') || {}; } catch { return {}; }
+  }
+  const saved = readLS();
+  let open = $state(saved.open ?? (globalThis.innerWidth ?? 1200) > 640);
+  let mode = $state(saved.mode === '3d' ? '3d' : '2d');
+  let collapsedUser = $state(saved.collapsed ?? {});   // tiers the user folded/unfolded explicitly
+  let focus = $state(null);
+  let cw = $state(1000);                               // container width (bind:clientWidth)
+  let lastEvent = $state(null);
+  let webglFail = $state('');
+
+  function persist() {
+    try { globalThis.localStorage?.setItem(LS, JSON.stringify({ open, mode, collapsed: collapsedUser })); } catch { /* quota */ }
+  }
+
+  // ── topology ────────────────────────────────────────────────────
+  let rules = $state([]);
+  let channels = $state([]);
+  async function loadTopo() {
+    try {
+      const [r, c] = await Promise.all([api.listRules(), api.listChannels()]);
+      rules = r.rules ?? [];
+      channels = c.channels ?? [];
+    } catch { /* panel degrades to notification-derived nodes */ }
+  }
+  loadTopo();
+  const topoTimer = setInterval(loadTopo, 120000);
+
+  const AUTO_FOLD = 7; // tiers larger than this fold until the user says otherwise
+  const flow = $derived(buildFlow({ rules, channels, notifications }));
+  const collapsed = $derived.by(() => {
+    const out = {};
+    for (const tier of TIERS) {
+      out[tier] = tier in collapsedUser ? !!collapsedUser[tier] : flow[tier].length > AUTO_FOLD;
+    }
+    return out;
+  });
+  const view = $derived(collapseTiers(flow, collapsed));
+  const narrow = $derived(cw < 640);
+  const layout = $derived(layoutFlow(view, narrow
+    ? { width: 640, nodeW: 150, nodeH: 36, gap: 10, pad: 18, minHeight: 150 }
+    : { width: 1000, nodeW: 196, nodeH: 40, gap: 14, pad: 26, minHeight: 190 }));
+  const keep = $derived(focusSet(view, focus));
+  const empty = $derived(flow.sources.length + flow.rules.length + flow.channels.length === 0);
+  const hasTraffic = $derived(flow.s2r.length > 0);
+
+  $effect(() => {
+    // a focused node that got folded away or removed clears the focus
+    if (focus && !layout.byId.has(focus)) focus = null;
+  });
+
+  function toggleTier(tier) {
+    collapsedUser = { ...collapsedUser, [tier]: !collapsed[tier] };
+    persist();
+  }
+  function toggleFocus(id) { focus = focus === id ? null : id; }
+  function setMode(m) { mode = m; webglFail = ''; persist(); }
+  function toggleOpen() { open = !open; persist(); }
+
+  const tierKey = { sources: 'flowSources', rules: 'flowRules', channels: 'flowChannels' };
+  const tierLabel = (tier) => t(lang, tierKey[tier]);
+  function nodeTitle(n) {
+    if (n.agg) return `${tierLabel(n.tier)} ×${n.agg} · ${n.count}`;
+    const bits = [n.label, `${n.count}`];
+    if (n.ghost) bits.push(t(lang, 'flowGhost'));
+    else if (n.enabled === false) bits.push(t(lang, 'disabled'));
+    if (n.type) bits.push(n.type);
+    if (n.health) bits.push(n.health);
+    return bits.join(' · ');
+  }
+  function health(n) {
+    if (n.kind !== 'channel' || n.agg || n.ghost) return '';
+    return n.health === 'ok' ? 'ok' : n.health ? 'bad' : 'unknown';
+  }
+
+  // ── live pulses ─────────────────────────────────────────────────
+  const bus = createPulseBus();
+  const edgeEls = new Map();   // edge id → <path>
+  const nodeEls = new Map();   // node id → <g>
+  const flashTimers = new Map();
+  let particleLayer = $state(null);
+  let particles = [];
+  let raf = 0;
+
+  function registerEdge(el, id) {
+    edgeEls.set(id, el);
+    return { update(nid) { edgeEls.delete(id); id = nid; edgeEls.set(id, el); }, destroy() { edgeEls.delete(id); } };
+  }
+  function registerNode(el, id) {
+    nodeEls.set(id, el);
+    return { update(nid) { nodeEls.delete(id); id = nid; nodeEls.set(id, el); }, destroy() { nodeEls.delete(id); } };
+  }
+
+  function flashNode(id, tone = 'ok') {
+    const el = nodeEls.get(id);
+    if (!el) return;
+    el.classList.remove('hit-ok', 'hit-bad', 'hit-info', 'hit-muted');
+    void el.getBoundingClientRect(); // restart the CSS animation
+    el.classList.add(`hit-${tone}`);
+    clearTimeout(flashTimers.get(id));
+    flashTimers.set(id, setTimeout(() => el.classList.remove(`hit-${tone}`), 760));
+  }
+
+  const NS = 'http://www.w3.org/2000/svg';
+  function spawn(path, tone, toId) {
+    if (!particleLayer || particles.length > 90) return;
+    const len = path.getTotalLength();
+    if (!len) return;
+    const mk = (r, cls) => {
+      const c = document.createElementNS(NS, 'circle');
+      c.setAttribute('r', r);
+      c.setAttribute('class', `particle ${cls} ${tone}`);
+      particleLayer.appendChild(c);
+      return c;
+    };
+    particles.push({ path, len, t0: performance.now(), dur: 950 + Math.min(len, 800) * 0.25, head: mk(3.6, 'head'), tail: mk(2.4, 'tail'), toId, tone });
+    if (!raf) raf = requestAnimationFrame(step);
+  }
+  function step(now) {
+    raf = 0;
+    for (let i = particles.length - 1; i >= 0; i--) {
+      const p = particles[i];
+      const t = (now - p.t0) / p.dur;
+      if (t >= 1) {
+        p.head.remove(); p.tail.remove();
+        particles.splice(i, 1);
+        flashNode(p.toId, p.tone);
+        continue;
+      }
+      const e = t * (2 - t); // ease-out
+      const a = p.path.getPointAtLength(e * p.len);
+      const b = p.path.getPointAtLength(Math.max(0, e - 0.07) * p.len);
+      p.head.setAttribute('cx', a.x); p.head.setAttribute('cy', a.y);
+      p.tail.setAttribute('cx', b.x); p.tail.setAttribute('cy', b.y);
+    }
+    if (particles.length) raf = requestAnimationFrame(step);
+  }
+
+  // Pulses reach the bus already folded into whatever is drawn (tier
+  // aggregates when collapsed); `raw` keeps the real names for the footer.
+  const bare = (id) => (id ?? '').replace(/^\w+:/, '');
+  function handlePulse(p) {
+    if (p.kind === 'esc') {
+      lastEvent = { kind: 'esc', from: bare(p.raw.node), to: '', status: t(lang, 'escalated'), at: Date.now() };
+      if (mode === '2d' && open) flashNode(p.node, 'info');
+      return;
+    }
+    const tone = pulseColor(p);
+    lastEvent = { kind: p.kind, status: p.status, from: bare(p.raw.from), to: bare(p.raw.to), at: Date.now() };
+    if (mode !== '2d' || !open) return;
+    flashNode(p.from, 'info');
+    const path = edgeEls.get(`${p.from}→${p.to}`);
+    if (path) spawn(path, tone, p.to);
+    else flashNode(p.to, tone);
+  }
+  const offBus = bus.on(handlePulse);
+
+  // The SSE hub replays its ring buffer on every fresh connect; those
+  // are old events, not live traffic. Index them (so deliveries can be
+  // attributed later) but suppress the animation burst for a short
+  // window after each (re)connect.
+  let armedAt = 0;
+  const offLive = live.subscribe((ev) => {
+    if (ev.kind === 'status') { if (ev.connected) armedAt = Date.now(); return; }
+    if (ev.kind !== 'notification' && ev.kind !== 'delivery' && ev.kind !== 'escalation') return;
+    const pulses = pulsesFor(ev, flow.index);
+    if (Date.now() - armedAt < 2500) return;
+    for (const p of pulses) {
+      bus.emit({
+        ...p,
+        raw: { from: p.from, to: p.to, node: p.node },
+        from: remapId(p.from, collapsed), to: remapId(p.to, collapsed), node: remapId(p.node, collapsed),
+      });
+    }
+  });
+
+  onDestroy(() => {
+    offLive(); offBus();
+    clearInterval(topoTimer);
+    if (raf) cancelAnimationFrame(raf);
+    for (const tm of flashTimers.values()) clearTimeout(tm);
+  });
+
+  const C = { info: 'var(--info)', ok: 'var(--ok)', bad: 'var(--bad)', muted: 'var(--muted)' };
+</script>
+
+<section class="flow card" class:folded={!open} bind:clientWidth={cw}>
+  <header class="flow-head">
+    <button class="ghost sm fold" onclick={toggleOpen} aria-expanded={open} aria-controls="flow-body">
+      <Icon name={open ? 'chevronDown' : 'chevronRight'} size={15} />
+    </button>
+    <span class="ttl"><Icon name="flow" size={17} /> {t(lang, 'flowTitle')}</span>
+    <span class="sub muted">{t(lang, 'flowSub')}</span>
+    {#if hasTraffic && live.connected}<span class="chip accent live"><Icon name="zap" size={12} /> {t(lang, 'liveOn')}</span>{/if}
+    <span class="spacer"></span>
+    {#if open}
+      {#if focus}
+        <button class="ghost sm" onclick={() => (focus = null)}><Icon name="x" size={13} /> {t(lang, 'flowClearFocus')}</button>
+      {/if}
+      <div class="seg" role="tablist" aria-label="view mode">
+        <button class:on={mode === '2d'} onclick={() => setMode('2d')} role="tab" aria-selected={mode === '2d'}><Icon name="grid" size={13} /> 2D</button>
+        <button class:on={mode === '3d'} onclick={() => setMode('3d')} role="tab" aria-selected={mode === '3d'}><Icon name="cube" size={13} /> 3D</button>
+      </div>
+    {/if}
+  </header>
+
+  {#if open}
+    <div class="flow-body" id="flow-body">
+      {#if empty}
+        <p class="flow-empty muted">{t(lang, 'flowEmpty')}</p>
+      {:else}
+        <div class="flow-cols">
+          {#each TIERS as tier}
+            <div class="col {tier}">
+              <span class="sw"></span>
+              <span class="nm">{tierLabel(tier)}</span>
+              <span class="n mono">{flow[tier].length}</span>
+              {#if flow[tier].length > 1}
+                <button class="ghost sm" onclick={() => toggleTier(tier)} title={t(lang, collapsed[tier] ? 'flowExpandTier' : 'flowCollapseTier')}>
+                  <Icon name={collapsed[tier] ? 'maximize' : 'minimize'} size={13} />
+                </button>
+              {/if}
+            </div>
+          {/each}
+        </div>
+
+        {#if mode === '3d'}
+          {#await import('./FlowGraph3D.svelte')}
+            <div class="flow-3d-wait muted"><span class="spin"></span> three.js…</div>
+          {:then m}
+            <m.default {layout} {keep} {bus} {lang} {tierLabel} onfail={(msg) => { webglFail = msg; mode = '2d'; }} />
+          {:catch}
+            <p class="form-err">three.js load failed</p>
+          {/await}
+        {:else}
+          <div class="flow-svg-wrap">
+            <svg class="flow-svg" viewBox="0 0 {layout.width} {layout.height}" role="img" aria-label={t(lang, 'flowTitle')}>
+              <g class="edges">
+                {#each layout.edges as e (e.id)}
+                  <path
+                    class="fedge"
+                    class:esc={e.esc}
+                    class:dim={keep && !(keep.has(e.from) && keep.has(e.to))}
+                    d={e.d}
+                    stroke-width={e.width}
+                    use:registerEdge={e.id}
+                  >
+                    <title>{e.from.replace(/^\w+:/, '')} → {e.to.replace(/^\w+:/, '')} · {e.count}{e.esc ? ` · ${t(lang, 'escalated')}` : ''}</title>
+                  </path>
+                {/each}
+              </g>
+              <g class="particles" bind:this={particleLayer}></g>
+              <g class="nodes">
+                {#each layout.nodes as n (n.id)}
+                  <g
+                    class="fnode {n.tier}"
+                    class:off={n.enabled === false}
+                    class:ghost={n.ghost}
+                    class:agg={n.agg}
+                    class:dim={keep && !keep.has(n.id)}
+                    class:focus={focus === n.id}
+                    transform="translate({n.x - n.w / 2},{n.y - n.h / 2})"
+                    role="button"
+                    tabindex="0"
+                    aria-pressed={focus === n.id}
+                    onclick={() => toggleFocus(n.id)}
+                    onkeydown={(e) => (e.key === 'Enter' || e.key === ' ') && (e.preventDefault(), toggleFocus(n.id))}
+                    use:registerNode={n.id}
+                  >
+                    <title>{nodeTitle(n)}</title>
+                    {#if n.agg}
+                      <rect class="stack" x="8" y="-8" width={n.w - 16} height={n.h} rx="6" />
+                      <rect class="stack" x="4" y="-4" width={n.w - 8} height={n.h} rx="6" />
+                    {/if}
+                    <rect class="box" width={n.w} height={n.h} rx="6" />
+                    <rect class="bar" width="3" height={n.h} rx="1.5" />
+                    <text class="lbl" x="13" y={n.h / 2 + 4.5}>
+                      {n.agg ? `${tierLabel(n.tier)} ×${n.agg}` : shortLabel(n.label, narrow ? 13 : 19)}
+                    </text>
+                    {#if health(n)}<circle class="hdot {health(n)}" cx={n.w - 40} cy={n.h / 2} r="3.4" />{/if}
+                    <text class="cnt mono" x={n.w - 11} y={n.h / 2 + 4.5} text-anchor="end">{n.count}</text>
+                  </g>
+                {/each}
+              </g>
+            </svg>
+          </div>
+        {/if}
+
+        <footer class="flow-foot muted">
+          <span class="lg"><i style="background:{C.info}"></i>{tierLabel('sources')} → <i style="background:var(--accent)"></i>{tierLabel('rules')} → <i style="background:{C.ok}"></i>{tierLabel('channels')}</span>
+          <span class="lg"><i class="line"></i>{t(lang, 'flowLegendPlain')} · <i class="line dashed"></i>{t(lang, 'flowLegendEsc')}</span>
+          <span class="lg"><i style="background:{C.bad}"></i>{t(lang, 'failed')}</span>
+          <span class="spacer"></span>
+          {#if webglFail}<span style="color:var(--warn)">{webglFail}</span>{/if}
+          {#if lastEvent}
+            <span class="mono last">{t(lang, 'flowLast')}: {lastEvent.from}{#if lastEvent.to} → {lastEvent.to}{/if}{#if lastEvent.kind !== 's2r'} · {lastEvent.status}{/if}</span>
+          {:else}
+            <span>{t(lang, 'flowFocusHint')}</span>
+          {/if}
+        </footer>
+      {/if}
+    </div>
+  {/if}
+</section>

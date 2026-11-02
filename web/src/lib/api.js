@@ -123,11 +123,12 @@ export function sevColor(sev) {
   }[sev] || 'var(--muted)';
 }
 
+// sevIcon names the glyph (lib/icons.js) for a severity.
 export function sevIcon(sev) {
   return {
-    info: 'ℹ',
-    warning: '⚠',
-    error: '⚑',
-    critical: '☠',
-  }[sev] || '🔔';
+    info: 'info',
+    warning: 'alert',
+    error: 'flag',
+    critical: 'octagonAlert',
+  }[sev] || 'bell';
 }

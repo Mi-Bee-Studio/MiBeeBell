@@ -5,6 +5,7 @@
   import Modal from '../components/Modal.svelte';
   import ConfirmDialog from '../components/ConfirmDialog.svelte';
   import EmptyState from '../components/EmptyState.svelte';
+  import Icon from '../components/Icon.svelte';
 
   let { lang = 'zh-CN', prefill = null, onprefillconsumed } = $props();
 
@@ -106,14 +107,14 @@
 
 <div class="page-head">
   <div>
-    <h1>🔀 {t(lang, 'navRules')}</h1>
+    <h1><Icon name="route" size={19} /> {t(lang, 'navRules')}</h1>
     <div class="sub">{rules.length} rule(s)</div>
   </div>
-  <button class="primary" onclick={startNew}>＋ {t(lang, 'newRule')}</button>
+  <button class="primary" onclick={startNew}><Icon name="plus" size={14} /> {t(lang, 'newRule')}</button>
 </div>
 
 {#if rules.length === 0}
-  <EmptyState art="🔀" title={t(lang, 'emptyRuleTitle')} desc={t(lang, 'emptyRuleDesc')}>
+  <EmptyState art="route" title={t(lang, 'emptyRuleTitle')} desc={t(lang, 'emptyRuleDesc')}>
     {#snippet action()}
       <button class="primary" onclick={startNew}>{t(lang, 'newRule')}</button>
     {/snippet}
@@ -123,7 +124,7 @@
     {#each rules as r (r.ID)}
       <div class="item-card" class:off={!r.Enabled}>
         <div class="head">
-          <div class="ico">🔀</div>
+          <div class="ico"><Icon name="route" size={18} /></div>
           <div class="ttl">
             <div class="nm">{r.Name}</div>
             <div class="ty">{matchLabel(r)}{r.Match?.severity_gte ? ` · ≥${r.Match.severity_gte}` : ''}</div>
@@ -137,17 +138,17 @@
           {#each (r.Channels ?? []) as ch}
             <span class="chip accent">→ {ch}</span>
           {:else}
-            <span class="chip">∅ {t(lang, 'targetChannels')}</span>
+            <span class="chip"><Icon name="minus" size={11} /> {t(lang, 'targetChannels')}</span>
           {/each}
-          <span class="chip" title={t(lang, 'cooldown')}>❄ {r.CooldownSeconds ?? 0}s</span>
-          {#if r.EscalateAfterSeconds}<span class="chip" title={t(lang, 'escalateAfter')}>⏫ {r.EscalateAfterSeconds}s → {(r.EscalateTo ?? []).join(', ') || '?'}</span>{/if}
-          <span class="chip">#${r.Priority ?? 100}</span>
+          <span class="chip" title={t(lang, 'cooldown')}><Icon name="clock" size={11} /> {r.CooldownSeconds ?? 0}s</span>
+          {#if r.EscalateAfterSeconds}<span class="chip" title={t(lang, 'escalateAfter')}><Icon name="chevronsUp" size={11} /> {r.EscalateAfterSeconds}s → {(r.EscalateTo ?? []).join(', ') || '?'}</span>{/if}
+          <span class="chip" title={t(lang, 'priority')}>#{r.Priority ?? 100}</span>
         </div>
         <div class="foot">
           <span class="muted" style="font-size:11px">ID {r.ID}</span>
           <div class="right">
-            <button class="sm" onclick={() => edit(r)}>✎ {t(lang, 'edit')}</button>
-            <button class="sm danger" onclick={() => (confirmDel = r.ID)}>{t(lang, 'delete')}</button>
+            <button class="sm" onclick={() => edit(r)}><Icon name="edit" size={12} /> {t(lang, 'edit')}</button>
+            <button class="sm danger" onclick={() => (confirmDel = r.ID)}><Icon name="trash" size={12} /> {t(lang, 'delete')}</button>
           </div>
         </div>
       </div>

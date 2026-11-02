@@ -5,12 +5,12 @@
   import { toast } from './lib/toast.js';
   import { live, startLive, stopLive } from './lib/live.js';
   import BellMark from './components/BellMark.svelte';
+  import Icon from './components/Icon.svelte';
   import ToastHost from './components/ToastHost.svelte';
   import Login from './pages/Login.svelte';
   import History from './pages/History.svelte';
   import Rules from './pages/Rules.svelte';
   import Channels from './pages/Channels.svelte';
-  import Mesh from './pages/Mesh.svelte';
   import Settings from './pages/Settings.svelte';
 
   let lang = $state(normalizeLang(globalThis.localStorage?.getItem('mibeebell_lang') ?? 'zh-CN'));
@@ -23,8 +23,14 @@
     lang = l;
     globalThis.localStorage?.setItem('mibeebell_lang', l);
   }
-  function nav(r) { route = r; location.hash = r; }
-  function hashChange() { route = location.hash.replace('#', '') || '/history'; }
+  // /mesh now lives inside Settings — keep old links working.
+  function normalizeRoute(r) { return r === '/mesh' ? '/settings' : r; }
+  function nav(r) { route = normalizeRoute(r); location.hash = route; }
+  function hashChange() {
+    const raw = location.hash.replace('#', '') || '/history';
+    route = normalizeRoute(raw);
+    if (route !== raw) location.replace(`#${route}`); // don't let old links linger
+  }
 
   async function refreshUnread() {
     try {
@@ -74,11 +80,10 @@
   });
 
   const NAV = [
-    ["/history", "navHistory", "🔔"],
-    ["/rules", "navRules", "🔀"],
-    ["/channels", "navChannels", "📡"],
-    ["/mesh", "navMesh", "🕸"],
-    ["/settings", "navSettings", "⚙️"],
+    ["/history", "navHistory", "bell"],
+    ["/rules", "navRules", "route"],
+    ["/channels", "navChannels", "antenna"],
+    ["/settings", "navSettings", "sliders"],
   ];
 </script>
 
@@ -95,6 +100,7 @@
             class:active={route === r}
             onclick={() => nav(r)}
           >
+            <Icon name={ico} size={16} />
             {t(lang, key)}
             {#if r === '/history' && unread > 0}<span class="navdot" title="{unread}"></span>{/if}
           </a>
@@ -110,15 +116,13 @@
         <option value="zh-CN">中文</option>
         <option value="en-US">EN</option>
       </select>
-      <button class="ghost" onclick={logout}>{t(lang, 'logout')}</button>
+      <button class="ghost" onclick={logout}><Icon name="logout" size={15} /> {t(lang, 'logout')}</button>
     </header>
     <main class="shell">
       {#if route === '/rules'}
         <Rules {lang} prefill={rulePrefill} onprefillconsumed={() => (rulePrefill = null)} />
       {:else if route === '/channels'}
         <Channels {lang} />
-      {:else if route === '/mesh'}
-        <Mesh {lang} />
       {:else if route === '/settings'}
         <Settings {lang} />
       {:else}
@@ -131,7 +135,7 @@
     <nav class="bottomnav" aria-label="main">
       {#each NAV as [r, key, ico]}
         <a href={`#${r}`} class:active={route === r} onclick={() => nav(r)}>
-          <span class="ico">{ico}</span>
+          <span class="ico"><Icon name={ico} size={19} /></span>
           <span>{t(lang, key)}</span>
           {#if r === "/history" && unread > 0}<span class="navdot" title="{unread}"></span>{/if}
         </a>

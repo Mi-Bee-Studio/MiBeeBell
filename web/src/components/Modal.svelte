@@ -1,5 +1,6 @@
 <script>
   // Centered modal with overlay-click / Esc close. Content is slotted.
+  import Icon from './Icon.svelte';
   let { title = '', onclose, children, footer } = $props();
   function onKey(e) {
     if (e.key === 'Escape') onclose?.();
@@ -14,7 +15,7 @@
   <div class="modal" role="dialog" aria-modal="true" aria-label={title}>
     <div class="m-head">
       {title}
-      <button class="ghost icon x" onclick={onclose} aria-label="close">✕</button>
+      <button class="ghost icon x" onclick={onclose} aria-label="close"><Icon name="x" size={15} /></button>
     </div>
     <div class="m-body">
       {@render children?.()}

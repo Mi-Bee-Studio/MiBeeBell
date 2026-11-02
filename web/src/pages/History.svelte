@@ -7,6 +7,8 @@
   import { live } from '../lib/live.js';
   import SeverityBadge from '../components/SeverityBadge.svelte';
   import EmptyState from '../components/EmptyState.svelte';
+  import Icon from '../components/Icon.svelte';
+  import FlowGraph from '../components/FlowGraph.svelte';
 
   let { lang = 'zh-CN', oncreateRule } = $props();
 
@@ -149,7 +151,7 @@
         freshIds = [...freshIds, d.ID ?? d.id];
         setTimeout(() => { freshIds = freshIds.filter((x) => x !== (d.ID ?? d.id)); }, 1200);
         if (d.Severity === 'critical' || d.Severity === 'error') {
-          toast.bad(d.Title ?? "🔔");
+          toast.bad(d.Title ?? t(lang, 'appTitle'));
         }
       }
     }
@@ -166,9 +168,9 @@
 
 <div class="page-head">
   <div>
-    <h1>{t(lang, 'navHistory')}</h1>
+    <h1><Icon name="bell" size={19} /> {t(lang, 'navHistory')}</h1>
     <div class="sub">
-      {#if liveOn}<span class="chip accent">⚡ {t(lang, 'liveOn')}</span>
+      {#if liveOn}<span class="chip accent"><Icon name="zap" size={12} /> {t(lang, 'liveOn')}</span>
       {:else}<span class="chip">{t(lang, live.lastEventId ? 'liveReconnecting' : 'liveOff')}</span>{/if}
     </div>
   </div>
@@ -189,12 +191,14 @@
   <div class="stat {silences.length ? 'ok' : ''}"><span class="v">{silences.length}</span><span class="k">{t(lang, 'activeSilences')}</span></div>
 </div>
 
+<FlowGraph {lang} notifications={notifications} />
+
 {#if silences.length}
   <div class="row" style="margin-bottom:14px">
     {#each silences as s (s.ID ?? s.id)}
       <span class="chip accent" title="{absTime(pascal(s,'StartsAt') ?? pascal(s,'starts_at'))} → {absTime(pascal(s,'EndsAt') ?? pascal(s,'ends_at'))}">
-        🔕 {t(lang,'expiresAt')} {relTime(pascal(s, 'EndsAt') ?? pascal(s, 'ends_at'), lang)}
-        <button class="ghost sm" onclick={() => liftSilence(s.ID ?? s.id)} aria-label="lift">✕</button>
+        <Icon name="bellOff" size={13} /> {t(lang,'expiresAt')} {relTime(pascal(s, 'EndsAt') ?? pascal(s, 'ends_at'), lang)}
+        <button class="ghost sm" onclick={() => liftSilence(s.ID ?? s.id)} aria-label="lift"><Icon name="x" size={12} /></button>
       </span>
     {/each}
   </div>
@@ -212,6 +216,7 @@
     <span>{t(lang, 'filterUnread')}</span>
   </label>
   <div class="grow search">
+    <Icon name="search" size={15} class="sico" />
     <input placeholder={t(lang, 'searchPlaceholder')} bind:value={search} />
   </div>
 </div>
@@ -220,7 +225,7 @@
 
 {#if filtered.length === 0}
   <EmptyState
-    art="🔔"
+    art="bell"
     title={t(lang, notifications.length ? 'emptyNotifFiltered' : 'emptyNotifTitle')}
     desc={notifications.length ? '' : t(lang, 'emptyNotifDesc')}
   />
@@ -236,13 +241,13 @@
         onclick={() => toggle(n)}
         onkeydown={(e) => (e.key === 'Enter' || e.key === ' ') && toggle(n)}
       >
-        <div class="sev-ico" style="background:color-mix(in srgb, {sevColor(pascal(n, 'Severity'))} 16%, transparent)">{sevIcon(pascal(n, 'Severity'))}</div>
+        <div class="sev-ico" style="background:color-mix(in srgb, {sevColor(pascal(n, 'Severity'))} 16%, transparent);color:{sevColor(pascal(n, 'Severity'))}"><Icon name={sevIcon(pascal(n, 'Severity'))} size={17} /></div>
         <div class="main">
           <div class="t1">
             <span class="title">{pascal(n, 'Title')}</span>
             <SeverityBadge sev={pascal(n, 'Severity')} />
-            {#if pascal(n, 'Escalated')}<span class="badge esc">⏫ {t(lang, 'escalated')}</span>{/if}
-            {#if pascal(n, 'AIStatus')}<span class="badge ai-degraded" title={pascal(n, 'AIStatus')}>🤖 {t(lang, 'aiDegraded')}</span>{/if}
+            {#if pascal(n, 'Escalated')}<span class="badge esc"><Icon name="chevronsUp" size={11} /> {t(lang, 'escalated')}</span>{/if}
+            {#if pascal(n, 'AIStatus')}<span class="badge ai-degraded" title={pascal(n, 'AIStatus')}><Icon name="bot" size={11} /> {t(lang, 'aiDegraded')}</span>{/if}
           </div>
           <div class="t2">
             {#if pascal(n, 'Source')}<span class="chip">{pascal(n, 'Source')}</span>{/if}
@@ -288,13 +293,13 @@
 
               <div class="row" style="margin-top:12px">
                 <span class="muted" style="font-size:12px">{t(lang, 'feedbackQ')}</span>
-                <button class="sm" onclick={() => sendFeedback(n, true)} disabled={tested.has(pascal(n, 'EventID'))}>👍 {t(lang, 'useful')}</button>
-                <button class="sm" onclick={() => sendFeedback(n, false)} disabled={tested.has(pascal(n, 'EventID'))}>👎 {t(lang, 'falseAlarm')}</button>
+                <button class="sm" onclick={() => sendFeedback(n, true)} disabled={tested.has(pascal(n, 'EventID'))}><Icon name="thumbsUp" size={13} /> {t(lang, 'useful')}</button>
+                <button class="sm" onclick={() => sendFeedback(n, false)} disabled={tested.has(pascal(n, 'EventID'))}><Icon name="thumbsDown" size={13} /> {t(lang, 'falseAlarm')}</button>
                 {#if !pascal(n, 'ReadAt')}
                   <button class="sm ghost" onclick={() => markRead(n)}>{t(lang, 'markRead')}</button>
                 {/if}
                 {#if pascal(n, 'SourceRef')}
-                  <button class="sm ghost" onclick={() => oncreateRule?.(n)}>⚙ {t(lang, 'ruleFromThis')}</button>
+                  <button class="sm ghost" onclick={() => oncreateRule?.(n)}><Icon name="route" size={13} /> {t(lang, 'ruleFromThis')}</button>
                 {/if}
               </div>
             </div>

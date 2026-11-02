@@ -6,6 +6,7 @@
   import Modal from '../components/Modal.svelte';
   import ConfirmDialog from '../components/ConfirmDialog.svelte';
   import EmptyState from '../components/EmptyState.svelte';
+  import Icon from '../components/Icon.svelte';
 
   let { lang = 'zh-CN' } = $props();
 
@@ -91,7 +92,7 @@
     if (!editing.Name.trim()) { toast.bad(t(lang, 'requiredMissing')); return; }
     const miss = missingRequired();
     if (miss.length) { toast.bad(`${t(lang, 'requiredMissing')}: ${miss.join(', ')}`); return; }
-    if (editing.jsonMode && !safeJson()) { toast.bad('JSON ✕'); return; }
+    if (editing.jsonMode && !safeJson()) { toast.bad('JSON parse error'); return; }
     saving = true;
     try {
       const cfg = editing.jsonMode ? safeJson() : (() => {
@@ -141,7 +142,7 @@
   }
 
   function typeMeta(ty) {
-    return channelSchemas[ty] || { icon: '❓', label: { zh: ty, en: ty }, desc: { zh: '', en: '' } };
+    return channelSchemas[ty] || { icon: 'link', label: { zh: ty, en: ty }, desc: { zh: '', en: '' } };
   }
 
   load();
@@ -149,14 +150,14 @@
 
 <div class="page-head">
   <div>
-    <h1>📡 {t(lang, 'navChannels')}</h1>
+    <h1><Icon name="antenna" size={19} /> {t(lang, 'navChannels')}</h1>
     <div class="sub">{channels.length} {t(lang, 'channelCountUnit')}</div>
   </div>
-  <button class="primary" onclick={() => (picking = true)}>＋ {t(lang, 'newChannel')}</button>
+  <button class="primary" onclick={() => (picking = true)}><Icon name="plus" size={14} /> {t(lang, 'newChannel')}</button>
 </div>
 
 {#if channels.length === 0}
-  <EmptyState art="📡" title={t(lang, 'emptyChannelTitle')} desc={t(lang, 'emptyChannelDesc')}>
+  <EmptyState art="antenna" title={t(lang, 'emptyChannelTitle')} desc={t(lang, 'emptyChannelDesc')}>
     {#snippet action()}
       <button class="primary" onclick={() => (picking = true)}>{t(lang, 'newChannel')}</button>
     {/snippet}
@@ -167,7 +168,7 @@
       {@const meta = typeMeta(c.Type)}
       <div class="item-card" class:off={!c.Enabled}>
         <div class="head">
-          <div class="ico">{meta.icon}</div>
+          <div class="ico"><Icon name={meta.icon} size={18} /></div>
           <div class="ttl">
             <div class="nm">{c.Name}</div>
             <div class="ty">{lang === 'en-US' ? meta.label.en : meta.label.zh}</div>
@@ -181,7 +182,7 @@
           <span class="chip">{c.Type}</span>
           {#if testResult[c.Name]}
             <span class="chip {testResult[c.Name] === 'ok' ? 'accent' : ''}">
-              {testResult[c.Name] === 'ok' ? '✓' : '✕'} {testResult[c.Name] === 'ok' ? t(lang, 'testOk') : testResult[c.Name].slice(5)}
+              <Icon name={testResult[c.Name] === 'ok' ? 'check' : 'x'} size={11} /> {testResult[c.Name] === 'ok' ? t(lang, 'testOk') : testResult[c.Name].slice(5)}
             </span>
           {/if}
         </div>
@@ -193,11 +194,11 @@
           <span class="muted" style="font-size:11px">ID {c.ID}</span>
           <div class="right">
             <button class="sm" onclick={() => test(c)} disabled={testing === c.Name}>
-              {#if testing === c.Name}<span class="spin"></span>{/if}
+              {#if testing === c.Name}<span class="spin"></span>{:else}<Icon name="send" size={12} />{/if}
               {t(lang, 'test')}
             </button>
-            <button class="sm" onclick={() => edit(c)}>✎ {t(lang, 'edit')}</button>
-            <button class="sm danger" onclick={() => (confirmDel = c.ID)}>{t(lang, 'delete')}</button>
+            <button class="sm" onclick={() => edit(c)}><Icon name="edit" size={12} /> {t(lang, 'edit')}</button>
+            <button class="sm danger" onclick={() => (confirmDel = c.ID)}><Icon name="trash" size={12} /> {t(lang, 'delete')}</button>
           </div>
         </div>
       </div>
@@ -212,7 +213,7 @@
         {@const meta = channelSchemas[ty]}
         <button class="item-card" style="text-align:left;cursor:pointer" onclick={() => startNew(ty)}>
           <div class="head">
-            <div class="ico">{meta.icon}</div>
+            <div class="ico"><Icon name={meta.icon} size={18} /></div>
             <div class="ttl">
               <div class="nm">{lang === 'en-US' ? meta.label.en : meta.label.zh}</div>
               <div class="ty mono">{ty}</div>

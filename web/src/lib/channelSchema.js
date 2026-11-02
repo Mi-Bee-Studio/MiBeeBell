@@ -3,9 +3,10 @@
 // the Channels page editor so users never hand-write JSON.
 //
 // field.type: text | url | secret | number
+// icon: glyph name from lib/icons.js (flat monoline set)
 export const channelSchemas = {
   webhook: {
-    icon: '🔗',
+    icon: 'link',
     label: { zh: 'Webhook', en: 'Webhook' },
     desc: { zh: 'POST JSON 到任意 HTTP 地址，支持 HMAC 签名', en: 'POST JSON to any HTTP endpoint, optional HMAC signature' },
     fields: [
@@ -15,7 +16,7 @@ export const channelSchemas = {
     ],
   },
   wecom_robot: {
-    icon: '💬',
+    icon: 'message',
     label: { zh: '企业微信机器人', en: 'WeCom robot' },
     desc: { zh: '企业微信群机器人，需要 Webhook Key', en: 'WeCom group robot via webhook key' },
     fields: [
@@ -25,7 +26,7 @@ export const channelSchemas = {
     ],
   },
   dingtalk_robot: {
-    icon: '💬',
+    icon: 'message',
     label: { zh: '钉钉机器人', en: 'DingTalk robot' },
     desc: { zh: '钉钉群机器人，支持加签模式', en: 'DingTalk group robot, supports signing' },
     fields: [
@@ -36,7 +37,7 @@ export const channelSchemas = {
     ],
   },
   feishu_robot: {
-    icon: '💬',
+    icon: 'message',
     label: { zh: '飞书机器人', en: 'Feishu robot' },
     desc: { zh: '飞书自定义机器人 Webhook', en: 'Feishu custom-bot webhook' },
     fields: [
@@ -45,7 +46,7 @@ export const channelSchemas = {
     ],
   },
   telegram: {
-    icon: '✈️',
+    icon: 'send',
     label: { zh: 'Telegram', en: 'Telegram' },
     desc: { zh: 'Telegram Bot 推送到指定会话', en: 'Telegram bot push to a chat' },
     fields: [
@@ -56,7 +57,7 @@ export const channelSchemas = {
     ],
   },
   slack_webhook: {
-    icon: '💬',
+    icon: 'message',
     label: { zh: 'Slack', en: 'Slack' },
     desc: { zh: 'Slack Incoming Webhook', en: 'Slack incoming webhook' },
     fields: [
@@ -65,7 +66,7 @@ export const channelSchemas = {
     ],
   },
   discord_webhook: {
-    icon: '🎮',
+    icon: 'message',
     label: { zh: 'Discord', en: 'Discord' },
     desc: { zh: 'Discord 频道 Webhook', en: 'Discord channel webhook' },
     fields: [
@@ -74,7 +75,7 @@ export const channelSchemas = {
     ],
   },
   smtp: {
-    icon: '📧',
+    icon: 'mail',
     label: { zh: '邮件 (SMTP)', en: 'Email (SMTP)' },
     desc: { zh: '发送告警邮件到多个收件人', en: 'Deliver alert emails to multiple recipients' },
     fields: [
@@ -87,7 +88,7 @@ export const channelSchemas = {
     ],
   },
   scout: {
-    icon: '📱',
+    icon: 'smartphone',
     label: { zh: '蜂探 App', en: 'MiBee Scout' },
     desc: { zh: '投递到蜂探通知中心（随通知表落库）', en: 'Deliver to the Scout notification center (stored in the notifications table)' },
     fields: [
@@ -95,7 +96,7 @@ export const channelSchemas = {
     ],
   },
   bark: {
-    icon: '🍎',
+    icon: 'bell',
     label: { zh: 'Bark (iOS)', en: 'Bark (iOS)' },
     desc: { zh: 'iOS Bark 推送，支持自建服务端', en: 'iOS push via Bark, self-hosted server supported' },
     fields: [
@@ -107,7 +108,7 @@ export const channelSchemas = {
     ],
   },
   ntfy: {
-    icon: '📣',
+    icon: 'megaphone',
     label: { zh: 'ntfy', en: 'ntfy' },
     desc: { zh: 'ntfy 通知（ntfy.sh 或自建），手机/桌面均可收', en: 'ntfy notifications (ntfy.sh or self-hosted), phone and desktop' },
     fields: [
@@ -118,7 +119,7 @@ export const channelSchemas = {
     ],
   },
   pushover: {
-    icon: '📨',
+    icon: 'send',
     label: { zh: 'Pushover', en: 'Pushover' },
     desc: { zh: 'Pushover 推送（iOS/Android/桌面，付费应用）', en: 'Pushover notifications (iOS/Android/desktop, paid app)' },
     fields: [
@@ -129,7 +130,7 @@ export const channelSchemas = {
     ],
   },
   wecom_app: {
-    icon: '💼',
+    icon: 'briefcase',
     label: { zh: '企业微信应用消息', en: 'WeCom app message' },
     desc: { zh: '自建应用推送到成员（含微信插件），可 @指定人', en: 'Self-built app push to members (incl. WeChat plugin)' },
     fields: [
@@ -142,7 +143,7 @@ export const channelSchemas = {
     ],
   },
   twilio: {
-    icon: '📞',
+    icon: 'phone',
     label: { zh: 'Twilio 短信', en: 'Twilio SMS' },
     desc: { zh: '付费短信渠道，建议只挂 critical 升级链', en: 'Paid SMS, recommended for critical escalation only' },
     fields: [
@@ -155,7 +156,7 @@ export const channelSchemas = {
     ],
   },
   pagerduty: {
-    icon: '🚨',
+    icon: 'siren',
     label: { zh: 'PagerDuty', en: 'PagerDuty' },
     desc: { zh: 'Events v2 事件（dedup_key 自动关联），建议挂升级链', en: 'Events v2 (dedup_key correlated), for escalation chains' },
     fields: [
@@ -165,7 +166,7 @@ export const channelSchemas = {
     ],
   },
   opsgenie: {
-    icon: '🔔',
+    icon: 'bell',
     label: { zh: 'Opsgenie', en: 'Opsgenie' },
     desc: { zh: 'Opsgenie 告警（severity→P1-P4），建议挂升级链', en: 'Opsgenie alerts (severity→P1-P4), for escalation chains' },
     fields: [
@@ -175,7 +176,7 @@ export const channelSchemas = {
     ],
   },
   line: {
-    icon: '💬',
+    icon: 'message',
     label: { zh: 'LINE', en: 'LINE' },
     desc: { zh: 'LINE Messaging API 文本推送', en: 'LINE Messaging API text push' },
     fields: [

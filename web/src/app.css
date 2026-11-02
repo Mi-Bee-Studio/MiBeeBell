@@ -50,6 +50,10 @@ a:hover { text-decoration: underline; }
 ::-webkit-scrollbar-thumb:hover { background: #3a3f52; }
 ::-webkit-scrollbar-track { background: transparent; }
 
+/* ── icons (inline SVG glyphs, see components/Icon.svelte) ───────── */
+svg.icon { flex: none; display: inline-block; vertical-align: -0.18em; }
+h1 svg.icon, .brand svg.icon { color: var(--accent); }
+
 /* ── layout ─────────────────────────────────────────────────────── */
 .app { min-height: 100vh; display: flex; flex-direction: column; }
 .shell { flex: 1; width: 100%; max-width: 1080px; margin: 0 auto; padding: 20px 20px 60px; }
@@ -145,7 +149,7 @@ a:hover { text-decoration: underline; }
 .chip.accent { border-color: var(--accent-ring); color: var(--accent); background: var(--accent-soft); }
 .chip.clickable { cursor: pointer; }
 .chip.clickable:hover { border-color: var(--border-strong); color: var(--text); }
-.badge { display: inline-block; padding: 1px 8px; border-radius: 999px; font-size: 11px; font-weight: 700; letter-spacing: 0.03em; }
+.badge { display: inline-flex; align-items: center; gap: 4px; padding: 1px 8px; border-radius: 999px; font-size: 11px; font-weight: 700; letter-spacing: 0.03em; }
 .badge.sev-info { color: var(--info); background: var(--info-soft); }
 .badge.sev-warning { color: var(--warn); background: var(--warn-soft); }
 .badge.sev-error { color: #ff9c6e; background: rgba(255, 156, 110, 0.13); }
@@ -160,7 +164,7 @@ a:hover { text-decoration: underline; }
 .item-card { display: flex; flex-direction: column; gap: 10px; background: var(--card); border: 1px solid var(--border); border-radius: var(--radius); padding: 14px 16px; }
 .item-card.off { opacity: 0.55; }
 .item-card .head { display: flex; align-items: center; gap: 10px; }
-.item-card .head .ico { width: 34px; height: 34px; flex: none; border-radius: 9px; display: grid; place-items: center; font-size: 17px; background: var(--accent-soft); }
+.item-card .head .ico { width: 34px; height: 34px; flex: none; border-radius: 9px; display: grid; place-items: center; font-size: 17px; background: var(--accent-soft); color: var(--accent); }
 .item-card .head .ttl { flex: 1; min-width: 0; }
 .item-card .head .ttl .nm { font-weight: 700; overflow-wrap: anywhere; }
 .item-card .head .ttl .ty { color: var(--muted); font-size: 12px; }
@@ -218,7 +222,7 @@ select { appearance: none; background-image: linear-gradient(45deg, transparent 
 .hint { color: var(--muted); font-size: 12px; margin-top: 4px; }
 .search { position: relative; }
 .search input { padding-left: 30px; }
-.search::before { content: "⌕"; position: absolute; left: 10px; top: 50%; transform: translateY(-50%); color: var(--muted); font-size: 15px; pointer-events: none; }
+.search .sico { position: absolute; left: 10px; top: 50%; transform: translateY(-50%); color: var(--muted); pointer-events: none; }
 
 .pick { display: flex; flex-wrap: wrap; gap: 6px; }
 .pick .pk { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; padding: 4px 11px; border-radius: 999px; font-size: 12.5px; background: var(--bg-raised); border: 1px solid var(--border); color: var(--text-2); transition: border-color 0.15s, color 0.15s, background 0.15s; }
@@ -247,7 +251,7 @@ select { appearance: none; background-image: linear-gradient(45deg, transparent 
 
 /* ── empty state ────────────────────────────────────────────────── */
 .empty { display: flex; flex-direction: column; align-items: center; gap: 10px; padding: 46px 20px; text-align: center; color: var(--muted); }
-.empty .art { font-size: 34px; opacity: 0.75; }
+.empty .art { display: flex; color: var(--muted); opacity: 0.8; }
 .empty .t { color: var(--text-2); font-weight: 600; }
 .empty .d { font-size: 12.5px; max-width: 380px; }
 
@@ -304,9 +308,113 @@ pre.snippet { background: var(--bg-raised); border: 1px solid var(--border); pad
     color: var(--text-2); font-size: 10.5px; font-weight: 500; text-decoration: none;
   }
   .bottomnav a.active { color: var(--accent); background: var(--accent-soft); }
-  .bottomnav a .ico { font-size: 17px; line-height: 1.25; }
+  .bottomnav a .ico { display: flex; line-height: 1; }
   .bottomnav a .navdot { position: absolute; top: 3px; right: 7px; width: 7px; height: 7px; border-radius: 50%; background: var(--bad); animation: pulse 2s infinite; }
   .shell { padding-bottom: calc(78px + env(safe-area-inset-bottom)); }
   .toast-host { bottom: calc(70px + env(safe-area-inset-bottom)); }
   .login-wrap { padding: 20px; }
+}
+
+/* ── flow graph panel (notification center) ─────────────────────────
+   Flat "blueprint" look: blueprint-grid backdrop, monospace node
+   labels, colour-coded tiers (source=blue, routing=orange, channel=
+   green). Particles and hit flashes are animated imperatively from
+   FlowGraph.svelte; everything here is static styling. */
+.flow { margin-bottom: 16px; }
+.flow-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.flow-head .fold { padding: 3px 5px; }
+.flow-head .ttl { display: flex; align-items: center; gap: 7px; font-weight: 700; font-size: 14px; }
+.flow-head .ttl svg.icon { color: var(--accent); }
+.flow-head .sub { font-size: 12px; }
+.flow-head .live { font-size: 11px; padding: 0 8px; }
+.flow-head .spacer { flex: 1; }
+.flow-head .seg button { display: inline-flex; align-items: center; gap: 4px; }
+.flow-body { margin-top: 10px; }
+.flow-empty { margin: 8px 0 4px; font-size: 12.5px; }
+.flow-cols { display: grid; grid-template-columns: 1fr 1.05fr 1fr; gap: 8px; margin-bottom: 6px; }
+.flow-cols .col { display: flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 600; color: var(--text-2); min-width: 0; }
+.flow-cols .col.rules { justify-content: center; }
+.flow-cols .col.channels { justify-content: flex-end; }
+.flow-cols .sw { width: 8px; height: 8px; border-radius: 2px; flex: none; }
+.flow-cols .sources .sw { background: var(--info); }
+.flow-cols .rules .sw { background: var(--accent); }
+.flow-cols .channels .sw { background: var(--ok); }
+.flow-cols .n { color: var(--muted); font-size: 11px; }
+.flow-cols button { padding: 2px 5px; }
+
+.flow-svg-wrap {
+  max-height: 460px; overflow-y: auto; overflow-x: hidden;
+  border: 1px solid var(--border); border-radius: var(--radius-sm);
+  background-color: rgba(14, 15, 20, 0.5);
+  background-image: linear-gradient(rgba(255, 255, 255, 0.024) 1px, transparent 1px), linear-gradient(90deg, rgba(255, 255, 255, 0.024) 1px, transparent 1px);
+  background-size: 24px 24px;
+}
+.flow-svg { display: block; width: 100%; height: auto; }
+
+.fedge { fill: none; stroke: var(--border-strong); stroke-linecap: round; opacity: 0.85; }
+.fedge.esc { stroke: var(--accent); stroke-dasharray: 6 5; opacity: 0.5; }
+.fedge.dim { opacity: 0.08; }
+.fedge:not(.dim):hover { stroke: var(--text-2); opacity: 1; }
+
+.fnode { cursor: pointer; outline: none; transition: opacity 0.2s; }
+.fnode .box { fill: var(--card); stroke: var(--border-strong); stroke-width: 1; transition: stroke 0.15s, fill 0.15s; }
+.fnode:hover .box, .fnode:focus-visible .box { stroke: var(--text-2); }
+.fnode.focus .box { stroke: var(--accent); stroke-width: 1.6; }
+.fnode .bar { fill: var(--muted); }
+.fnode.sources .bar { fill: var(--info); }
+.fnode.rules .bar { fill: var(--accent); }
+.fnode.channels .bar { fill: var(--ok); }
+.fnode .lbl { fill: var(--text); font-size: 12.5px; font-family: var(--mono); }
+.fnode .cnt { fill: var(--text-2); font-size: 11px; font-family: var(--mono); }
+.fnode.sources .cnt { fill: var(--info); }
+.fnode.rules .cnt { fill: var(--accent); }
+.fnode.channels .cnt { fill: var(--ok); }
+.fnode .stack { fill: var(--bg-raised); stroke: var(--border); }
+.fnode .hdot.ok { fill: var(--ok); }
+.fnode .hdot.bad { fill: var(--bad); }
+.fnode .hdot.unknown { fill: var(--muted); }
+.fnode.off { opacity: 0.5; }
+.fnode.off .lbl { fill: var(--muted); }
+.fnode.ghost .box { stroke-dasharray: 4 3; }
+.fnode.ghost .lbl { fill: var(--muted); font-style: italic; }
+.fnode.dim { opacity: 0.16; }
+.fnode.hit-ok .box { animation: fhit 0.75s ease-out; --fhit-c: var(--ok); --fhit-bg: var(--ok-soft); }
+.fnode.hit-bad .box { animation: fhit 0.75s ease-out; --fhit-c: var(--bad); --fhit-bg: var(--bad-soft); }
+.fnode.hit-info .box { animation: fhit 0.75s ease-out; --fhit-c: var(--info); --fhit-bg: var(--info-soft); }
+.fnode.hit-muted .box { animation: fhit 0.75s ease-out; --fhit-c: var(--muted); --fhit-bg: rgba(125, 130, 143, 0.14); }
+@keyframes fhit {
+  0% { stroke: var(--fhit-c); stroke-width: 3; fill: var(--fhit-bg); }
+  100% { stroke: var(--border-strong); stroke-width: 1; fill: var(--card); }
+}
+.particle { pointer-events: none; }
+.particle.head { fill: var(--pc); }
+.particle.tail { fill: var(--pc); opacity: 0.35; }
+.particle.info { --pc: var(--info); }
+.particle.ok { --pc: var(--ok); }
+.particle.bad { --pc: var(--bad); }
+.particle.muted { --pc: var(--muted); }
+
+.flow-foot { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; font-size: 11.5px; margin-top: 8px; }
+.flow-foot .lg { display: inline-flex; align-items: center; gap: 5px; }
+.flow-foot i { display: inline-block; width: 8px; height: 8px; border-radius: 2px; }
+.flow-foot i.line { width: 16px; height: 0; border-radius: 0; border-top: 2px solid var(--border-strong); }
+.flow-foot i.line.dashed { border-top-style: dashed; border-color: var(--accent); }
+.flow-foot .spacer { flex: 1; }
+.flow-foot .last { color: var(--text-2); }
+
+.flow-3d {
+  position: relative; height: 380px; overflow: hidden;
+  border: 1px solid var(--border); border-radius: var(--radius-sm);
+  background: radial-gradient(640px 320px at 50% 115%, rgba(249, 115, 22, 0.07), transparent 70%), rgba(14, 15, 20, 0.6);
+  background-image: linear-gradient(rgba(255, 255, 255, 0.024) 1px, transparent 1px), linear-gradient(90deg, rgba(255, 255, 255, 0.024) 1px, transparent 1px);
+  background-size: 24px 24px;
+}
+.flow-3d canvas { display: block; width: 100%; height: 100%; }
+.flow-3d .hint3d { position: absolute; right: 10px; bottom: 8px; font-size: 11px; pointer-events: none; }
+.flow-3d-wait { display: flex; align-items: center; justify-content: center; gap: 8px; height: 140px; font-size: 12px; }
+
+@media (max-width: 640px) {
+  .flow-head .sub { display: none; }
+  .flow-3d { height: 260px; }
+  .flow-svg-wrap { max-height: 340px; }
 }

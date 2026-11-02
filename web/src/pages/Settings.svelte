@@ -5,6 +5,8 @@
   import Modal from '../components/Modal.svelte';
   import ConfirmDialog from '../components/ConfirmDialog.svelte';
   import EmptyState from '../components/EmptyState.svelte';
+  import Icon from '../components/Icon.svelte';
+  import ClusterCard from '../components/ClusterCard.svelte';
 
   let { lang = 'zh-CN' } = $props();
 
@@ -168,11 +170,11 @@
 
 <div class="page-head">
   <div>
-    <h1>⚙️ {t(lang, 'settings')}</h1>
-    <div class="sub">{t(lang, 'aiProviders')} · {t(lang, 'enrichServices')}</div>
+    <h1><Icon name="sliders" size={19} /> {t(lang, 'settings')}</h1>
+    <div class="sub">{t(lang, 'clusterSection')} · {t(lang, 'aiProviders')} · {t(lang, 'enrichServices')}</div>
   </div>
   <div class="row" style="gap:8px">
-    <button onclick={() => (editPwd = { current: '', next: '', confirm: '' })}>🔑 {t(lang, 'changePassword')}</button>
+    <button onclick={() => (editPwd = { current: '', next: '', confirm: '' })}><Icon name="key" size={14} /> {t(lang, 'changePassword')}</button>
     <button class="primary" onclick={save} disabled={saving || !loaded}>
       {saving ? t(lang, 'loading') : t(lang, 'save')}
     </button>
@@ -181,16 +183,19 @@
 
 {#if needRestart}
   <div class="card" style="border-color:var(--warn);margin-bottom:14px">
-    <span style="color:var(--warn)">⏳</span> {t(lang, 'restartHint')}
+    <span style="color:var(--warn)"><Icon name="clock" size={14} /></span> {t(lang, 'restartHint')}
   </div>
 {/if}
+
+<!-- cluster / HA status (moved here from the former top-level page) -->
+<ClusterCard {lang} />
 
 <!-- AI runtime health (ADR-032) -->
 {#if aiStatus?.analyzers?.length}
   <div class="card" style="margin-bottom:14px">
     <div class="row" style="justify-content:space-between">
       <div>
-        <strong>🫀 {t(lang, 'aiHealth')}</strong>
+        <strong><Icon name="activity" size={15} /> {t(lang, 'aiHealth')}</strong>
         <p class="hint" style="margin:4px 0 0">{t(lang, 'aiHealthDesc')}</p>
       </div>
       <span class="chip">{t(lang, 'aiBudgetToday')}: {aiStatus.tier2_used_today ?? 0}/{aiStatus.daily_budget ?? 0}</span>
@@ -199,7 +204,7 @@
       {#each aiStatus.analyzers as a (a.name)}
         <div class="item-card">
           <div class="head">
-            <div class="ico" style="background:color-mix(in srgb, {aiStateClass(a)} 16%, transparent)">🤖</div>
+            <div class="ico" style="background:color-mix(in srgb, {aiStateClass(a)} 16%, transparent);color:{aiStateClass(a)}"><Icon name="bot" size={18} /></div>
             <div class="ttl">
               <div class="nm mono">{a.name}</div>
               <div class="ty" style="color:{aiStateClass(a)}">● {aiStateLabel(a)} · T{a.tier}</div>
@@ -224,10 +229,10 @@
 <div class="card" style="margin-bottom:14px">
   <div class="row" style="justify-content:space-between">
     <div>
-      <strong>☁️ {t(lang, 'aiProviders')}</strong>
+      <strong><Icon name="cloud" size={15} /> {t(lang, 'aiProviders')}</strong>
       <p class="hint" style="margin:4px 0 0">{t(lang, 'aiProvidersDesc')}</p>
     </div>
-    <button onclick={startProvider}>＋ {t(lang, 'newProvider')}</button>
+    <button onclick={startProvider}><Icon name="plus" size={14} /> {t(lang, 'newProvider')}</button>
   </div>
   {#if providerCount === 0}
     <p class="muted" style="margin:12px 0 0">{t(lang, 'aiOff')}</p>
@@ -236,7 +241,7 @@
       {#each ai.providers as p (p.name)}
         <div class="item-card">
           <div class="head">
-            <div class="ico">☁️</div>
+            <div class="ico"><Icon name="cloud" size={18} /></div>
             <div class="ttl">
               <div class="nm">{p.name}</div>
               <div class="ty">{p.model || '—'}</div>
@@ -247,9 +252,9 @@
             {#if p.lang}<span class="chip">{p.lang}</span>{/if}
           </div>
           <div class="foot">
-            <span class="muted" style="font-size:11px">⏱ {p.timeout_seconds || 2}s</span>
+            <span class="muted" style="font-size:11px;display:inline-flex;align-items:center;gap:4px"><Icon name="clock" size={12} /> {p.timeout_seconds || 2}s</span>
             <div class="right">
-              <button class="sm" onclick={() => editP(p)}>✎ {t(lang, 'edit')}</button>
+              <button class="sm" onclick={() => editP(p)}><Icon name="edit" size={12} /> {t(lang, 'edit')}</button>
               <button class="sm danger" onclick={() => (confirmDel = { kind: 'provider', name: p.name })}>{t(lang, 'delete')}</button>
             </div>
           </div>
@@ -263,7 +268,7 @@
 <div class="card" style="margin-bottom:14px">
   <div class="row" style="justify-content:space-between">
     <div>
-      <strong>🧠 {t(lang, 'aiDecision')}</strong>
+      <strong><Icon name="cpu" size={15} /> {t(lang, 'aiDecision')}</strong>
       <p class="hint" style="margin:4px 0 0">{t(lang, 'aiDecisionDesc')}</p>
     </div>
     <label class="toggle">
@@ -308,7 +313,7 @@
 
 <!-- budget & cache -->
 <div class="card" style="margin-bottom:14px">
-  <strong>💰 {t(lang, 'budgetAndCache')}</strong>
+  <strong><Icon name="gauge" size={15} /> {t(lang, 'budgetAndCache')}</strong>
   <div class="field-grid" style="margin-top:8px">
     <div>
       <label class="lbl">{t(lang, 'dailyBudget')}</label>
@@ -335,7 +340,7 @@
   <div class="card" style="margin-bottom:14px">
     <div class="row" style="justify-content:space-between">
       <div>
-        <strong>📊 {t(lang, 'observability')}</strong>
+        <strong><Icon name="eye" size={15} /> {t(lang, 'observability')}</strong>
         <p class="hint" style="margin:4px 0 0">{t(lang, 'observabilityDesc')}</p>
       </div>
       <div class="row" style="gap:10px;align-items:center">
@@ -380,7 +385,7 @@
   <div class="card" style="margin-bottom:14px">
     <div class="row" style="justify-content:space-between">
       <div>
-        <strong>🔌 {t(lang, 'ingestSwitches')}</strong>
+        <strong><Icon name="inbox" size={15} /> {t(lang, 'ingestSwitches')}</strong>
         <p class="hint" style="margin:4px 0 0">{t(lang, 'ingestSwitchesDesc')}</p>
       </div>
       <button onclick={() => saveSection('ingest')}>{t(lang, 'saveSection')}</button>
@@ -401,7 +406,7 @@
   <div class="card" style="margin-bottom:14px">
     <div class="row" style="justify-content:space-between">
       <div>
-        <strong>🗂️ {t(lang, 'renderRetention')}</strong>
+        <strong><Icon name="database" size={15} /> {t(lang, 'renderRetention')}</strong>
         <p class="hint" style="margin:4px 0 0">{t(lang, 'renderRetentionDesc')}</p>
       </div>
       <button onclick={() => { saveSection('render'); saveSection('retention'); }}>{t(lang, 'saveSection')}</button>
@@ -438,11 +443,11 @@
 <div class="card" style="margin-bottom:14px">
   <div class="row" style="justify-content:space-between">
     <div>
-      <strong>🔑 {t(lang, 'ingestTokens')}</strong>
+      <strong><Icon name="key" size={15} /> {t(lang, 'ingestTokens')}</strong>
       <p class="hint" style="margin:4px 0 0">{t(lang, 'ingestTokensDesc')}</p>
-      <p class="hint" style="margin:2px 0 0;color:var(--warn)">🛡 {t(lang, 'tokenSecurityHint')}</p>
+      <p class="hint" style="margin:2px 0 0;color:var(--warn)"><Icon name="shield" size={12} /> {t(lang, 'tokenSecurityHint')}</p>
     </div>
-    <button onclick={() => (editToken = { name: '', default_source: '', token: '' })}>＋ {t(lang, 'newToken')}</button>
+    <button onclick={() => (editToken = { name: '', default_source: '', token: '' })}><Icon name="plus" size={14} /> {t(lang, 'newToken')}</button>
   </div>
   {#if tokens.length === 0}
     <p class="muted" style="margin:12px 0 0">—</p>
@@ -451,7 +456,7 @@
       {#each tokens as tk (tk.id)}
         <div class="item-card">
           <div class="head">
-            <div class="ico">🔑</div>
+            <div class="ico"><Icon name="key" size={18} /></div>
             <div class="ttl">
               <div class="nm">{tk.name}</div>
               <div class="ty mono">{tk.token}</div>
@@ -460,7 +465,7 @@
           <div class="foot">
             <span class="chip">{tk.default_source || 'custom'}</span>
             <div class="right">
-              <button class="sm danger" onclick={() => delToken(tk.id)}>✕ {t(lang, 'delete')}</button>
+              <button class="sm danger" onclick={() => delToken(tk.id)}><Icon name="trash" size={12} /> {t(lang, 'delete')}</button>
             </div>
           </div>
         </div>
@@ -471,10 +476,10 @@
 
 {#if createdToken}
   <div class="card" style="border-color:var(--warn);margin-bottom:14px">
-    <strong>⚠️ {t(lang, 'tokenOnceHint')}</strong>
+    <strong style="display:inline-flex;align-items:center;gap:6px;color:var(--warn)"><Icon name="alert" size={15} /> {t(lang, 'tokenOnceHint')}</strong>
     <div class="row" style="margin-top:8px;gap:8px;align-items:center">
       <code class="mono" style="word-break:break-all">{createdToken}</code>
-      <button class="sm" onclick={() => { navigator.clipboard?.writeText(createdToken); toast.ok(t(lang, 'copied')); }}>⧉</button>
+      <button class="sm" onclick={() => { navigator.clipboard?.writeText(createdToken); toast.ok(t(lang, 'copied')); }} aria-label="copy"><Icon name="copy" size={13} /></button>
       <button class="sm" onclick={() => (createdToken = null)}>{t(lang, 'close')}</button>
     </div>
   </div>
@@ -484,10 +489,10 @@
 <div class="card" style="margin-bottom:14px">
   <div class="row" style="justify-content:space-between">
     <div>
-      <strong>🔌 {t(lang, 'enrichServices')}</strong>
+      <strong><Icon name="plug" size={15} /> {t(lang, 'enrichServices')}</strong>
       <p class="hint" style="margin:4px 0 0">{t(lang, 'enrichDesc')}</p>
     </div>
-    <button onclick={startService}>＋ {t(lang, 'newService')}</button>
+    <button onclick={startService}><Icon name="plus" size={14} /> {t(lang, 'newService')}</button>
   </div>
   {#if (enrich ?? []).length === 0}
     <p class="muted" style="margin:12px 0 0">—</p>
@@ -496,16 +501,16 @@
       {#each enrich as s (s.name)}
         <div class="item-card">
           <div class="head">
-            <div class="ico">🔌</div>
+            <div class="ico"><Icon name="plug" size={18} /></div>
             <div class="ttl">
               <div class="nm">{s.name}</div>
               <div class="ty mono">{s.url}</div>
             </div>
           </div>
           <div class="foot">
-            <span class="muted" style="font-size:11px">⏱ {s.timeout_seconds || 10}s{#if s.stage} · {s.stage}{/if}</span>
+            <span class="muted" style="font-size:11px;display:inline-flex;align-items:center;gap:4px"><Icon name="clock" size={12} /> {s.timeout_seconds || 10}s{#if s.stage} · {s.stage}{/if}</span>
             <div class="right">
-              <button class="sm" onclick={() => editS(s)}>✎ {t(lang, 'edit')}</button>
+              <button class="sm" onclick={() => editS(s)}><Icon name="edit" size={12} /> {t(lang, 'edit')}</button>
               <button class="sm danger" onclick={() => (confirmDel = { kind: 'service', name: s.name })}>{t(lang, 'delete')}</button>
             </div>
           </div>
