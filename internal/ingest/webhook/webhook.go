@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/Mi-Bee-Studio/MiBeeBell/internal/ingest/httpx"
+	"github.com/Mi-Bee-Studio/MiBeeBell/internal/metrics"
 	"github.com/Mi-Bee-Studio/MiBeeBell/pkg/bellapi"
 )
 
@@ -79,18 +80,60 @@ func (r *Registry) Len() int {
 	return len(r.m)
 }
 
+// Per-token rate limiting (ADR-034 hardening): a leaked token must not be
+// able to flood the pipeline with forged alerts. Token bucket per token —
+// burst covers a legitimate rescan storm, the refill rate caps sustained
+// abuse; over-limit requests get 429 and a rejected counter.
+const (
+	rateBurst  = 120
+	ratePerSec = 5 // sustained cap = 300 events/min per token
+)
+
+type tokenBucket struct {
+	tokens float64
+	last   time.Time
+}
+
+// limiter is a per-key token bucket set (keyed by the token value).
+type limiter struct {
+	mu sync.Mutex
+	m  map[string]*tokenBucket
+}
+
+func (l *limiter) allow(key string, now time.Time) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	b, ok := l.m[key]
+	if !ok {
+		b = &tokenBucket{tokens: rateBurst, last: now}
+		l.m[key] = b
+	}
+	b.tokens += now.Sub(b.last).Seconds() * ratePerSec
+	if b.tokens > rateBurst {
+		b.tokens = rateBurst
+	}
+	b.last = now
+	if b.tokens < 1 {
+		return false
+	}
+	b.tokens--
+	return true
+}
+
 // Handler serves POST /api/ingest/webhook/{token}.
 type Handler struct {
 	tokens TokenSource
 	bus    Publisher
 	node   string
 	now    func() time.Time
+	lim    limiter
 }
 
 // New builds a Handler; tokens resolves ingest tokens to their default
 // source (empty source falls back to "custom").
 func New(tokens TokenSource, bus Publisher, node string) *Handler {
-	return &Handler{tokens: tokens, bus: bus, node: node, now: time.Now}
+	return &Handler{tokens: tokens, bus: bus, node: node, now: time.Now,
+		lim: limiter{m: map[string]*tokenBucket{}}}
 }
 
 type payload struct {
@@ -119,7 +162,15 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	token = strings.Trim(token, "/")
 	source, ok := h.Source(token)
 	if !ok {
+		metrics.IngestRejected.WithLabelValues("unknown_token").Inc()
 		httpx.Error(w, http.StatusNotFound, "unknown_token", "ingest token not found")
+		return
+	}
+	if !h.lim.allow(token, h.now()) {
+		metrics.IngestRejected.WithLabelValues("rate_limited").Inc()
+		w.Header().Set("Retry-After", "1")
+		httpx.Error(w, http.StatusTooManyRequests, "rate_limited",
+			"ingest rate limit exceeded (burst 120, sustained 5/s per token)")
 		return
 	}
 	if source == "" {

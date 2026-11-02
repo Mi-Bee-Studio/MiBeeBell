@@ -113,6 +113,8 @@ service:
 
 ## 3. Runbook：AI 层挂了怎么确认与恢复
 
+> **令牌泄露 runbook（摄取安全）**：`increase(bell_ingest_rejected_total[5m]) > 0` 或某 source 事件量异常 → 设置页删除对应令牌（即时断权）→ 新建并回填发送方；trace/日志已确认不落令牌本体（url.path 脱敏）。
+
 1. **确认**：`GET /api/v1/ai/status` 看 `analyzers[].state` 与 `last_error`；或 UI 设置页健康卡片。
 2. **不需要做任何事来保住告警流**——降级是设计内行为，通知一直在发（带 [AI增强降级] 标注）。
 3. 修复端点（key/网络/base_url）后，等熔断冷却（默认 60s）自动半开试探；成功即恢复，标注消失。也可重启进程立即重置熔断器。

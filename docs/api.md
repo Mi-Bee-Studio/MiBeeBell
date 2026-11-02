@@ -81,6 +81,13 @@ ADR-032 的"可发现"面：每个已挂载 analyzer 的实时健康 + tier-2 �
 `state` ∈ `ok` | `degraded`（有失败但未开熔断）| `half_open`（试探中）| `breaker_open`。
 通知对象（`GET /api/v1/notifications` 条目）新增 `AIStatus`（降级标注，空 = 健康）与 `TraceID`（OTel 管道 trace，见 [observability.md](observability.md)）。
 
+### 2.2.1 通用 webhook 摄取的安全行为
+
+- 每令牌**限速**：令牌桶突发 120、持续 5/s（≈300/分钟）——超限 `429 {"error":{"code":"rate_limited"}}` + `Retry-After: 1`；合法重扫风暴远低于此
+- 未知令牌 `404`；两者都计入指标 `bell_ingest_rejected_total{reason=unknown_token|rate_limited}`（泄露/滥用的发现信号）
+- trace 侧 `url.path` 恒脱敏为 `/api/ingest/webhook/***`（令牌不进任何 span）
+- 泄露应急：设置页删除该令牌（**即时断权、免重启**）→ 新建令牌填回发送方
+
 ### 2.3 摄取令牌（`/api/v1/ingest-tokens`，ADR-034）
 
 外部系统推送用的 webhook 凭证，Web/DB 管理、**增删即时生效（免重启）**。`config.yaml ingest.webhook_tokens` 仅在表为空的首次启动时播种。

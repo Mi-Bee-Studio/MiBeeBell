@@ -9,6 +9,7 @@ package telemetry
 
 import (
 	"net/http"
+	"strings"
 
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
@@ -37,6 +38,16 @@ func (r *statusRecorder) Flush() {
 	}
 }
 
+// redactPath masks credential-bearing path segments before they land in
+// span attributes (ADR-033 leak fix): ingest tokens ride the URL, so an
+// unredacted url.path would publish every token to the trace backend.
+func redactPath(p string) string {
+	if strings.HasPrefix(p, "/api/ingest/webhook/") {
+		return "/api/ingest/webhook/***"
+	}
+	return p
+}
+
 // HTTPMiddleware wraps one handler with a server span: extracts the W3C
 // traceparent (a sender like MiBeeSteward continues its trace here), records
 // method/route/status, and injects the resulting traceparent into the
@@ -51,7 +62,7 @@ func HTTPMiddleware(route string, next http.Handler) http.Handler {
 				// W3C stable HTTP semantic keys, spelled literally so the
 				// semconv package version never gates compilation
 				attribute.String("http.request.method", r.Method),
-				attribute.String("url.path", r.URL.Path),
+				attribute.String("url.path", redactPath(r.URL.Path)),
 				attribute.String("bell.route", route),
 			))
 		defer span.End()
