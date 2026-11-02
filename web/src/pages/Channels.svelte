@@ -150,7 +150,7 @@
 <div class="page-head">
   <div>
     <h1>📡 {t(lang, 'navChannels')}</h1>
-    <div class="sub">{channels.length} channel(s)</div>
+    <div class="sub">{channels.length} {t(lang, 'channelCountUnit')}</div>
   </div>
   <button class="primary" onclick={() => (picking = true)}>＋ {t(lang, 'newChannel')}</button>
 </div>

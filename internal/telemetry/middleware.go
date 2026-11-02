@@ -28,6 +28,15 @@ func (r *statusRecorder) WriteHeader(code int) {
 	r.ResponseWriter.WriteHeader(code)
 }
 
+// Flush forwards http.Flusher so SSE (/api/stream) survives the wrap —
+// the type assertion in the handler would fail otherwise and every stream
+// would 500 "streaming unsupported" on both the TCP and gateway listeners.
+func (r *statusRecorder) Flush() {
+	if f, ok := r.ResponseWriter.(http.Flusher); ok {
+		f.Flush()
+	}
+}
+
 // HTTPMiddleware wraps one handler with a server span: extracts the W3C
 // traceparent (a sender like MiBeeSteward continues its trace here), records
 // method/route/status, and injects the resulting traceparent into the

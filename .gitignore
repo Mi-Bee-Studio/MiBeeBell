@@ -13,3 +13,4 @@ deploy/fnos/out/
 
 # 本地 agent 说明，绝不入库（含内网信息）
 AGENTS.md
+tmp-deploy/
