@@ -35,6 +35,12 @@ var (
 		Name: "bell_enrich_total", Help: "External http_enrich calls, by instance and result (applied|noop|error).",
 	}, []string{"name", "result"})
 
+	// IngestRejected counts webhook ingest denials by reason — the leak/
+	// abuse discovery signal for token security (ADR-034 hardening).
+	IngestRejected = promauto.NewCounterVec(prometheus.CounterOpts{
+		Name: "bell_ingest_rejected_total", Help: "Webhook ingest requests rejected, by reason (unknown_token|rate_limited).",
+	}, []string{"reason"})
+
 	// AICalls counts analyzer invocations by analyzer and result.
 	AICalls = promauto.NewCounterVec(prometheus.CounterOpts{
 		Name: "bell_ai_calls_total", Help: "Analyzer calls, by analyzer and result (ok|error|timeout|panic|cache_hit|budget_skipped|breaker_skipped).",

@@ -440,6 +440,7 @@
     <div>
       <strong>🔑 {t(lang, 'ingestTokens')}</strong>
       <p class="hint" style="margin:4px 0 0">{t(lang, 'ingestTokensDesc')}</p>
+      <p class="hint" style="margin:2px 0 0;color:var(--warn)">🛡 {t(lang, 'tokenSecurityHint')}</p>
     </div>
     <button onclick={() => (editToken = { name: '', default_source: '', token: '' })}>＋ {t(lang, 'newToken')}</button>
   </div>

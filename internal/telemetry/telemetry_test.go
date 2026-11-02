@@ -144,3 +144,27 @@ func (s *lineSink) lines() []string {
 }
 
 var _ io.Writer = (*lineSink)(nil)
+
+// ADR-033 leak fix: ingest tokens ride the URL — span attributes must carry
+// the redacted path, never the credential.
+func TestHTTPMiddlewareRedactsIngestToken(t *testing.T) {
+	rec := installRecorder(t)
+	h := HTTPMiddleware("test", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	req := httptest.NewRequest(http.MethodPost, "/api/ingest/webhook/super-secret-tok-42", nil)
+	h.ServeHTTP(httptest.NewRecorder(), req)
+
+	spans := rec.Ended()
+	require.Len(t, spans, 1)
+	var path string
+	var all strings.Builder
+	for _, kv := range spans[0].Attributes() {
+		if string(kv.Key) == "url.path" {
+			path = kv.Value.AsString()
+		}
+		all.WriteString(kv.Value.AsString())
+	}
+	assert.Equal(t, "/api/ingest/webhook/***", path)
+	assert.NotContains(t, all.String(), "super-secret-tok-42")
+}
