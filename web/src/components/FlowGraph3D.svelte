@@ -12,7 +12,7 @@
   import * as THREE from 'three';
   import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
   import { t } from '../lib/i18n.js';
-  import { shortLabel, pulseColor } from '../lib/flowModel.js';
+  import { pulseColor } from '../lib/flowModel.js';
 
   let { layout, keep = null, bus, lang = 'zh-CN', tierLabel = (x) => x, onfail } = $props();
 
@@ -56,10 +56,16 @@
       g.setLineDash([10, 8]); g.lineWidth = 3; g.strokeStyle = tone;
       g.strokeRect(14, 12, W - 28, H - 24); g.setLineDash([]);
     }
-    const label = n.agg ? `${tierLabel(n.tier)} ×${n.agg}` : shortLabel(n.label, 20);
+    const label0 = n.agg ? `${tierLabel(n.tier)} ×${n.agg}` : n.label;
     g.fillStyle = CSS.text;
     g.font = `600 ${Math.round(H * 0.36)}px ui-monospace, "Cascadia Code", Consolas, "PingFang SC", "Microsoft YaHei", monospace`;
     g.textBaseline = 'middle';
+    // keep the label clear of the right-aligned count badge: measure and
+    // truncate on the actual canvas instead of a fixed char budget
+    const maxW = W - 34 - 76;
+    let label = String(label0);
+    while (label.length > 1 && g.measureText(label).width > maxW) label = label.slice(0, -1);
+    if (label !== String(label0)) label = `${label.slice(0, -1)}…`;
     g.fillText(label, 34, H / 2 + 2);
     g.textAlign = 'right';
     g.fillStyle = tone;
