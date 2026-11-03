@@ -18,7 +18,7 @@
   import { live } from '../lib/live.js';
   import {
     buildFlow, scopeFlow, collapseTiers, layoutFlow, pulsesFor, remapId, focusSet,
-    shortLabel, createPulseBus, pulseColor, TIERS,
+    shortLabel, createPulseBus, pulseColor, TIERS, pick, ruleId,
   } from '../lib/flowModel.js';
   import Icon from './Icon.svelte';
 
@@ -250,6 +250,22 @@
         from: remapId(p.from, collapsed), to: remapId(p.to, collapsed), node: remapId(p.node, collapsed),
       });
     }
+  });
+
+  // Seed the footer ticker from the fetched list until the first live
+  // event arrives: after a backend restart the hub's replay ring is
+  // empty, so without this the panel would show no recent data at all
+  // until the next alert.
+  $effect(() => {
+    if (lastEvent || !notes.length) return;
+    const n = notes[0];
+    const rid = Number(pick(n, 'RuleID') ?? 0);
+    const rule = rid ? flow.rules.find((r) => r.id === ruleId(rid)) : null;
+    lastEvent = {
+      kind: 's2r', status: '', tone: SEV_TONE[pick(n, 'Severity')] ?? 'info',
+      at: Date.parse(pick(n, 'CreatedAt') ?? '') || Date.now(),
+      from: String(pick(n, 'Source') ?? '?'), to: rule ? rule.label : '',
+    };
   });
 
   onDestroy(() => {
