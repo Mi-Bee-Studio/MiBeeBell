@@ -1,10 +1,12 @@
 <script>
-  // Live flow panel for the notification center: entry → routing →
-  // channel as a three-column graph. Topology (rules/channels) is loaded
-  // here; notifications come from the parent list so counts stay in step
-  // with what the user sees below. Live SSE events become particles that
-  // travel the matching edge (source→rule on `notification`, rule→channel
-  // on `delivery`, coloured by outcome) and flash the node they land on.
+  // Live flow panel: entry → routing → channel as a three-column graph.
+  // Topology (rules/channels) is loaded here. The notification center
+  // passes its own list so counts stay in step with what the user sees
+  // below; embeds on the rules/channels pages pass nothing and get a
+  // recent window fetched here, scoped to their subject via `scope`.
+  // Live SSE events become particles that travel the matching edge
+  // (source→rule on `notification`, rule→channel on `delivery`, coloured
+  // by outcome) and flash the node they land on.
   //
   // Interaction: each tier folds into one aggregate node (crowded tiers
   // fold automatically until the user touches them), a node click focuses
@@ -15,15 +17,15 @@
   import { t } from '../lib/i18n.js';
   import { live } from '../lib/live.js';
   import {
-    buildFlow, collapseTiers, layoutFlow, pulsesFor, remapId, focusSet,
+    buildFlow, scopeFlow, collapseTiers, layoutFlow, pulsesFor, remapId, focusSet,
     shortLabel, createPulseBus, pulseColor, TIERS,
   } from '../lib/flowModel.js';
   import Icon from './Icon.svelte';
 
-  let { lang = 'zh-CN', notifications = [] } = $props();
+  let { lang = 'zh-CN', notifications = null, scope = 'full' } = $props();
 
   // ── persisted panel state ───────────────────────────────────────
-  const LS = 'mibeebell_flow';
+  const LS = scope === 'full' ? 'mibeebell_flow' : `mibeebell_flow_${scope}`;
   function readLS() {
     try { return JSON.parse(globalThis.localStorage?.getItem(LS) ?? '{}') || {}; } catch { return {}; }
   }
@@ -40,7 +42,7 @@
     try { globalThis.localStorage?.setItem(LS, JSON.stringify({ open, mode, collapsed: collapsedUser })); } catch { /* quota */ }
   }
 
-  // ── topology ────────────────────────────────────────────────────
+  // ── topology + notification window ──────────────────────────────
   let rules = $state([]);
   let channels = $state([]);
   async function loadTopo() {
@@ -51,10 +53,22 @@
     } catch { /* panel degrades to notification-derived nodes */ }
   }
   loadTopo();
-  const topoTimer = setInterval(loadTopo, 120000);
+
+  // Scoped embeds have no list of their own — pull the same recent
+  // window the notification center shows, refreshed with the topology.
+  let fetchedNotes = $state([]);
+  const notes = $derived(Array.isArray(notifications) ? notifications : fetchedNotes);
+  async function loadNotes() {
+    try {
+      const r = await api.notifications('?limit=50');
+      fetchedNotes = r.notifications ?? [];
+    } catch { /* flow degrades to config-only wiring */ }
+  }
+  $effect(() => { if (!Array.isArray(notifications)) loadNotes(); });
+  const topoTimer = setInterval(() => { loadTopo(); if (!Array.isArray(notifications)) loadNotes(); }, 120000);
 
   const AUTO_FOLD = 7; // tiers larger than this fold until the user says otherwise
-  const flow = $derived(buildFlow({ rules, channels, notifications }));
+  const flow = $derived(scopeFlow(buildFlow({ rules, channels, notifications: notes }), scope));
   const collapsed = $derived.by(() => {
     const out = {};
     for (const tier of TIERS) {
@@ -217,7 +231,7 @@
       <Icon name={open ? 'chevronDown' : 'chevronRight'} size={15} />
     </button>
     <span class="ttl"><Icon name="flow" size={17} /> {t(lang, 'flowTitle')}</span>
-    <span class="sub muted">{t(lang, 'flowSub')}</span>
+    <span class="sub muted">{t(lang, scope === 'rules' ? 'flowSubRules' : scope === 'channels' ? 'flowSubChannels' : 'flowSub')}</span>
     {#if hasTraffic && live.connected}<span class="chip accent live"><Icon name="zap" size={12} /> {t(lang, 'liveOn')}</span>{/if}
     <span class="spacer"></span>
     {#if open}

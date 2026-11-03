@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import {
-  buildFlow, collapseTiers, pulsesFor, indexNotification, remapId,
+  buildFlow, scopeFlow, collapseTiers, pulsesFor, indexNotification, remapId,
   layoutFlow, focusSet, edgeWidth, tierOf, pick, createPulseBus, pulseColor,
 } from './flowModel.js';
 
@@ -62,6 +62,54 @@ describe('buildFlow', () => {
   it('accepts snake_case keys too (SSE shapes)', () => {
     const flow = buildFlow({ rules: [], channels: [], notifications: [{ id: 'x', source: 's', rule_id: 3 }] });
     expect(flow.s2r).toContainEqual({ from: 'src:s', to: 'rule:3', count: 1 });
+  });
+});
+
+describe('scopeFlow', () => {
+  const R = [
+    { ID: 1, Name: 'r1', Match: { source: 'edge-agent' }, Channels: ['c1'], EscalateTo: [], Enabled: true },
+    { ID: 2, Name: 'idle', Match: {}, Channels: [], EscalateTo: [], Enabled: true }, // wired to nothing
+  ];
+  const C = [
+    { Name: 'c1', Type: 'ntfy', Enabled: true, HealthStatus: 'ok' },
+    { Name: 'spare', Type: 'smtp', Enabled: true, HealthStatus: '' }, // targeted by no rule
+  ];
+  const N = [
+    { ID: 'a', Source: 'nvr', RuleID: 1 },
+    { ID: 'b', Source: 'orphan', RuleID: 0 }, // never attributed to a rule
+  ];
+  const f = buildFlow({ rules: R, channels: C, notifications: N });
+
+  it('passes the flow through untouched on full or unknown scope', () => {
+    expect(scopeFlow(f, 'full')).toBe(f);
+    expect(scopeFlow(f, 'weird')).toBe(f);
+  });
+
+  it('rules scope: every rule stays; untargeted channels and rule-less sources drop', () => {
+    const v = scopeFlow(f, 'rules');
+    expect(v.rules.map((r) => r.id).sort()).toEqual(['rule:1', 'rule:2']);
+    expect(v.channels.map((c) => c.id)).toEqual(['ch:c1']);
+    expect(v.sources.map((s) => s.id)).toEqual(['src:nvr', 'src:edge-agent']); // observed + rule selector
+    expect(v.s2r).toEqual([{ from: 'src:nvr', to: 'rule:1', count: 1 }]);
+    expect(v.r2c.map((e) => `${e.from}→${e.to}`)).toEqual(['rule:1→ch:c1']);
+  });
+
+  it('channels scope: every channel stays; unwired rules and selector-only sources drop', () => {
+    const v = scopeFlow(f, 'channels');
+    expect(v.channels.map((c) => c.id).sort()).toEqual(['ch:c1', 'ch:spare']);
+    expect(v.rules.map((r) => r.id)).toEqual(['rule:1']);
+    expect(v.sources.map((s) => s.id)).toEqual(['src:nvr']);
+    expect(v.s2r.every((e) => e.to === 'rule:1')).toBe(true);
+  });
+
+  it('ghost rules keep their history edges in rules scope but drop out of channels scope', () => {
+    const flow = buildFlow({ rules: R, channels: C, notifications: [...N, { ID: 'c', Source: 'zbx', RuleID: 9 }] });
+    const vr = scopeFlow(flow, 'rules');
+    expect(vr.rules.find((r) => r.id === 'rule:9')?.ghost).toBe(true);
+    expect(vr.sources.map((s) => s.id)).toContain('src:zbx');
+    const vc = scopeFlow(flow, 'channels');
+    expect(vc.rules.find((r) => r.id === 'rule:9')).toBeUndefined();
+    expect(vc.sources.map((s) => s.id)).toEqual(['src:nvr']);
   });
 });
 

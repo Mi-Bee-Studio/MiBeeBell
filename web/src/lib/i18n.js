@@ -215,9 +215,11 @@ const dict = {
     deleteServiceTitle: '删除这个打标服务？',
     deleteServiceDesc: '保存后该服务不再被调用。',
     aiOff: '未配置任何 AI——通知走纯规则管道。',
-    // flow graph (notification center)
+    // flow graph (notification center + scoped embeds)
     flowTitle: '数据流',
     flowSub: '入口 → 路由 → 渠道，实时',
+    flowSubRules: '每条路由关联的入口与渠道，实时',
+    flowSubChannels: '各渠道关联的路由与入口，实时',
     flowSources: '入口',
     flowRules: '路由',
     flowChannels: '渠道',
@@ -443,9 +445,11 @@ const dict = {
     deleteServiceTitle: 'Delete this tagging service?',
     deleteServiceDesc: 'After saving, this service is no longer called.',
     aiOff: 'No AI configured — notifications run through the pure rule pipeline.',
-    // flow graph (notification center)
+    // flow graph (notification center + scoped embeds)
     flowTitle: 'Data flow',
     flowSub: 'source → routing → channel, live',
+    flowSubRules: 'sources and channels per rule, live',
+    flowSubChannels: 'rules and sources per channel, live',
     flowSources: 'Sources',
     flowRules: 'Routing',
     flowChannels: 'Channels',

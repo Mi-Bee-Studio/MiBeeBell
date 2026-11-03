@@ -6,6 +6,7 @@
   import ConfirmDialog from '../components/ConfirmDialog.svelte';
   import EmptyState from '../components/EmptyState.svelte';
   import Icon from '../components/Icon.svelte';
+  import FlowGraph from '../components/FlowGraph.svelte';
 
   let { lang = 'zh-CN', prefill = null, onprefillconsumed } = $props();
 
@@ -112,6 +113,8 @@
   </div>
   <button class="primary" onclick={startNew}><Icon name="plus" size={14} /> {t(lang, 'newRule')}</button>
 </div>
+
+<FlowGraph {lang} scope="rules" />
 
 {#if rules.length === 0}
   <EmptyState art="route" title={t(lang, 'emptyRuleTitle')} desc={t(lang, 'emptyRuleDesc')}>

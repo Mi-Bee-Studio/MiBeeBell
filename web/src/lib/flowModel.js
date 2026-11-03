@@ -74,7 +74,7 @@ export function buildFlow({ rules = [], channels = [], notifications = [] } = {}
     const id = Number(pick(r, 'ID'));
     seenRules.add(id);
     const src = pick(pick(r, 'Match'), 'source') || '';
-    if (src && !srcMap.has(src)) srcMap.set(src, { id: srcId(src), label: src, kind: 'source', count: 0 });
+    if (src && !srcMap.has(src)) srcMap.set(src, { id: srcId(src), label: src, kind: 'source', count: 0, sel: true });
     ruleNodes.push({
       id: ruleId(id), label: pick(r, 'Name') || `#${id}`, kind: 'rule',
       count: ruleCount.get(id) ?? 0,
@@ -120,6 +120,39 @@ export function buildFlow({ rules = [], channels = [], notifications = [] } = {}
   return {
     sources, rules: ruleNodes, channels: [...chMap.values()],
     s2r: [...s2rMap.values()], r2c: [...r2cMap.values()], index,
+  };
+}
+
+// scopeFlow narrows a flow to the part one page owns. The notification
+// center draws the full graph; the rules page keeps every rule plus the
+// sources associated with them (observed traffic or a rule selector) and
+// the channels they target; the channels page keeps every channel plus
+// the rules wired into it and the sources that actually flowed. Counts
+// and the notification index pass through untouched — pruning only
+// hides nodes/edges.
+export function scopeFlow(flow, scope = 'full') {
+  if (scope !== 'rules' && scope !== 'channels') return flow;
+  if (scope === 'rules') {
+    const ruleIds = new Set(flow.rules.map((r) => r.id));
+    const chIds = new Set(flow.r2c.map((e) => e.to));
+    const srcIds = new Set(flow.s2r.map((e) => e.from));
+    return {
+      ...flow,
+      sources: flow.sources.filter((s) => srcIds.has(s.id) || s.sel),
+      channels: flow.channels.filter((c) => chIds.has(c.id)),
+      s2r: flow.s2r.filter((e) => ruleIds.has(e.to)),
+      r2c: flow.r2c,
+    };
+  }
+  const ruleIds = new Set(flow.r2c.map((e) => e.from));
+  const s2r = flow.s2r.filter((e) => ruleIds.has(e.to));
+  const srcIds = new Set(s2r.map((e) => e.from));
+  return {
+    ...flow,
+    sources: flow.sources.filter((s) => srcIds.has(s.id)),
+    rules: flow.rules.filter((r) => ruleIds.has(r.id)),
+    s2r,
+    r2c: flow.r2c,
   };
 }
 

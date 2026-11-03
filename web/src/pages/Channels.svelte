@@ -7,6 +7,7 @@
   import ConfirmDialog from '../components/ConfirmDialog.svelte';
   import EmptyState from '../components/EmptyState.svelte';
   import Icon from '../components/Icon.svelte';
+  import FlowGraph from '../components/FlowGraph.svelte';
 
   let { lang = 'zh-CN' } = $props();
 
@@ -155,6 +156,8 @@
   </div>
   <button class="primary" onclick={() => (picking = true)}><Icon name="plus" size={14} /> {t(lang, 'newChannel')}</button>
 </div>
+
+<FlowGraph {lang} scope="channels" />
 
 {#if channels.length === 0}
   <EmptyState art="antenna" title={t(lang, 'emptyChannelTitle')} desc={t(lang, 'emptyChannelDesc')}>
