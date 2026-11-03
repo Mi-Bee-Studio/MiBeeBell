@@ -165,7 +165,7 @@ export function indexNotification(index, n) {
   const id = pick(n, 'ID');
   if (id !== undefined) index.set(String(id), { source, ruleID: rid });
   if (!rid) return null;
-  return { kind: 's2r', from: srcId(source), to: ruleId(rid), status: 'sent', noteId: id !== undefined ? String(id) : '' };
+  return { kind: 's2r', from: srcId(source), to: ruleId(rid), status: 'sent', sev: String(pick(n, 'Severity') ?? 'info'), noteId: id !== undefined ? String(id) : '' };
 }
 
 // pulsesFor maps one live bus event to zero or more edge pulses.

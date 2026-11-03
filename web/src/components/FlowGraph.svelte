@@ -81,7 +81,21 @@
     }
     return out;
   });
-  const view = $derived(collapseTiers(flow, collapsed));
+  // Live count bumps: real SSE events tick the node badges up between
+  // data refreshes; any refresh of the notification window resyncs
+  // (its payload already contains those events).
+  let liveBump = $state(new Map());
+  function bump(id) {
+    if (!id) return;
+    liveBump = new Map(liveBump).set(id, (liveBump.get(id) ?? 0) + 1);
+  }
+  $effect(() => { notes; liveBump = new Map(); });
+  const flowLive = $derived.by(() => {
+    if (!liveBump.size) return flow;
+    const mix = (list) => list.map((n) => ({ ...n, count: n.count + (liveBump.get(n.id) ?? 0) }));
+    return { ...flow, sources: mix(flow.sources), rules: mix(flow.rules), channels: mix(flow.channels) };
+  });
+  const view = $derived(collapseTiers(flowLive, collapsed));
   const narrow = $derived(cw < 640);
   const layout = $derived(layoutFlow(view, narrow
     ? { width: 640, nodeW: 150, nodeH: 36, gap: 10, pad: 18, minHeight: 150 }
@@ -185,14 +199,26 @@
   // Pulses reach the bus already folded into whatever is drawn (tier
   // aggregates when collapsed); `raw` keeps the real names for the footer.
   const bare = (id) => (id ?? '').replace(/^\w+:/, '');
+  const SEV_TONE = { info: 'info', warning: 'warn', error: 'bad', critical: 'bad' };
+  function toneOf(p) {
+    if (p.kind === 'esc') return 'accent';
+    if (p.kind === 's2r') return SEV_TONE[p.sev] ?? 'info';
+    return pulseColor(p); // ok / bad / muted by delivery outcome
+  }
+  function setLast(p, fromOverride) {
+    lastEvent = {
+      kind: p.kind, status: p.status, tone: toneOf(p), at: Date.now(),
+      from: bare(fromOverride ?? p.from ?? p.node), to: p.to ? bare(p.to) : '',
+    };
+  }
   function handlePulse(p) {
     if (p.kind === 'esc') {
-      lastEvent = { kind: 'esc', from: bare(p.raw.node), to: '', status: t(lang, 'escalated'), at: Date.now() };
+      lastEvent = { kind: 'esc', status: t(lang, 'escalated'), tone: 'accent', at: Date.now(), from: bare(p.raw.node), to: '' };
       if (mode === '2d' && open) flashNode(p.node, 'info');
       return;
     }
     const tone = pulseColor(p);
-    lastEvent = { kind: p.kind, status: p.status, from: bare(p.raw.from), to: bare(p.raw.to), at: Date.now() };
+    setLast(p, p.raw.from);
     if (mode !== '2d' || !open) return;
     flashNode(p.from, 'info');
     const path = edgeEls.get(`${p.from}→${p.to}`);
@@ -203,15 +229,21 @@
 
   // The SSE hub replays its ring buffer on every fresh connect; those
   // are old events, not live traffic. Index them (so deliveries can be
-  // attributed later) but suppress the animation burst for a short
+  // attributed later), seed the footer ticker so the panel shows data
+  // from the first second, but suppress the animation burst for a short
   // window after each (re)connect.
   let armedAt = 0;
   const offLive = live.subscribe((ev) => {
     if (ev.kind === 'status') { if (ev.connected) armedAt = Date.now(); return; }
     if (ev.kind !== 'notification' && ev.kind !== 'delivery' && ev.kind !== 'escalation') return;
     const pulses = pulsesFor(ev, flow.index);
-    if (Date.now() - armedAt < 2500) return;
+    if (Date.now() - armedAt < 2500) {
+      for (const p of pulses) setLast(p);
+      return;
+    }
     for (const p of pulses) {
+      if (p.kind === 's2r') { bump(p.from); bump(p.to); }
+      else if (p.kind === 'r2c') bump(p.to);
       bus.emit({
         ...p,
         raw: { from: p.from, to: p.to, node: p.node },
@@ -293,6 +325,13 @@
                   >
                     <title>{e.from.replace(/^\w+:/, '')} → {e.to.replace(/^\w+:/, '')} · {e.count}{e.esc ? ` · ${t(lang, 'escalated')}` : ''}</title>
                   </path>
+                  <path
+                    class="fedge-flow"
+                    class:s2r={e.from.startsWith('src:')}
+                    class:esc={e.esc}
+                    class:dim={keep && !(keep.has(e.from) && keep.has(e.to))}
+                    d={e.d}
+                  />
                 {/each}
               </g>
               <g class="particles" bind:this={particleLayer}></g>
@@ -339,7 +378,9 @@
           <span class="spacer"></span>
           {#if webglFail}<span style="color:var(--warn)">{webglFail}</span>{/if}
           {#if lastEvent}
-            <span class="mono last">{t(lang, 'flowLast')}: {lastEvent.from}{#if lastEvent.to} → {lastEvent.to}{/if}{#if lastEvent.kind !== 's2r'} · {lastEvent.status}{/if}</span>
+            {#key lastEvent.at}
+              <span class="mono last"><i class="dot {lastEvent.tone}"></i>{t(lang, 'flowLast')} {new Date(lastEvent.at).toTimeString().slice(0, 8)} · {lastEvent.from}{#if lastEvent.to} → {lastEvent.to}{/if}{#if lastEvent.kind !== 's2r'} · {lastEvent.status}{/if}</span>
+            {/key}
           {:else}
             <span>{t(lang, 'flowFocusHint')}</span>
           {/if}

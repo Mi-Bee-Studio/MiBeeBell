@@ -153,8 +153,10 @@ describe('pulsesFor', () => {
   it('notification → s2r pulse and index entry', () => {
     const idx = new Map();
     const pulses = pulsesFor({ kind: 'notification', data: { ID: 'n9', Source: 's', RuleID: 4 } }, idx);
-    expect(pulses).toEqual([{ kind: 's2r', from: 'src:s', to: 'rule:4', status: 'sent', noteId: 'n9' }]);
+    expect(pulses).toEqual([{ kind: 's2r', from: 'src:s', to: 'rule:4', status: 'sent', sev: 'info', noteId: 'n9' }]);
     expect(idx.get('n9')).toEqual({ source: 's', ruleID: 4 });
+    const warned = pulsesFor({ kind: 'notification', data: { ID: 'n10', Source: 's', RuleID: 4, Severity: 'critical' } }, idx);
+    expect(warned[0].sev).toBe('critical');
   });
 
   it('delivery → r2c pulse with status via the index', () => {

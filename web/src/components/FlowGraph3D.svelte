@@ -30,7 +30,7 @@
   let nodes = new Map();       // id → { group, card, wire, base:{x,y,z} }
   let edges = new Map();       // id → { curve, mesh }
   const particles = [];        // { mesh, curve, t0, dur, toId, tone }
-  let ro, idleTimer, offBus, running = false, ready = false;
+  let ro, idleTimer, driftTimer = 0, offBus, running = false, ready = false;
   let raycaster, pointer;      // picking
   let hoverId = null, downAt = null;
 
@@ -261,6 +261,24 @@
     particles.push({ mesh, curve: e.curve, t0: performance.now(), dur: 1100, toId: p.to, tone });
   }
 
+  // Ambient drifters: a dim particle wanders a random edge every second
+  // or so, so the graph keeps moving between real events. Purely
+  // decorative — they never flash a node (that would read as an alert).
+  function spawnDrift() {
+    if (!graph || !running || document.hidden) return;
+    if (particles.length > 30) return;
+    const list = [...edges.values()];
+    if (!list.length) return;
+    const e = list[Math.floor(Math.random() * list.length)];
+    const mesh = new THREE.Mesh(
+      new THREE.SphereGeometry(0.15, 8, 8),
+      new THREE.MeshBasicMaterial({ color: 0x8a93a8, transparent: true, opacity: 0.42 }),
+    );
+    mesh.position.copy(e.curve.getPoint(0));
+    graph.add(mesh);
+    particles.push({ mesh, curve: e.curve, t0: performance.now(), dur: 2400 + Math.random() * 1000, drift: true });
+  }
+
   // ── frame loop ──────────────────────────────────────────────────
   function frame() {
     if (!running) return;
@@ -271,7 +289,7 @@
       if (t >= 1) {
         graph.remove(p.mesh); p.mesh.geometry.dispose(); p.mesh.material.dispose();
         particles.splice(i, 1);
-        flash(p.toId, p.tone);
+        if (!p.drift) flash(p.toId, p.tone);
         continue;
       }
       const e = t * (2 - t);
@@ -353,6 +371,9 @@
     offBus = bus?.on?.(handlePulse);
     running = true;
     renderer.setAnimationLoop(frame);
+    if (!globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches) {
+      driftTimer = setInterval(spawnDrift, 900);
+    }
   });
 
   // rebuild when the layout or the focus set changes (both change the
@@ -365,6 +386,7 @@
   onDestroy(() => {
     running = false;
     offBus?.();
+    clearInterval(driftTimer);
     clearTimeout(idleTimer);
     ro?.disconnect();
     if (renderer?.domElement) {

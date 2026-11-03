@@ -355,6 +355,18 @@ pre.snippet { background: var(--bg-raised); border: 1px solid var(--border); pad
 .fedge.esc { stroke: var(--accent); stroke-dasharray: 6 5; opacity: 0.5; }
 .fedge.dim { opacity: 0.08; }
 .fedge:not(.dim):hover { stroke: var(--text-2); opacity: 1; }
+/* ambient flow: a short dash continuously travels each edge from→to so
+   the graph reads as live even between real events */
+.fedge-flow {
+  fill: none; stroke: var(--ok); stroke-width: 1.4; stroke-linecap: round;
+  stroke-dasharray: 3 26; stroke-dashoffset: 29;
+  opacity: 0.5; pointer-events: none;
+  animation: flowdash 1.5s linear infinite;
+}
+.fedge-flow.s2r { stroke: var(--info); }
+.fedge-flow.esc { stroke: var(--accent); }
+.fedge-flow.dim { opacity: 0; }
+@keyframes flowdash { from { stroke-dashoffset: 29; } to { stroke-dashoffset: 0; } }
 
 .fnode { cursor: pointer; outline: none; transition: opacity 0.2s; }
 /* scoped embeds: the page's subject tier stays full strength, the other
@@ -410,7 +422,18 @@ pre.snippet { background: var(--bg-raised); border: 1px solid var(--border); pad
 .flow-foot i.line { width: 16px; height: 0; border-radius: 0; border-top: 2px solid var(--border-strong); }
 .flow-foot i.line.dashed { border-top-style: dashed; border-color: var(--accent); }
 .flow-foot .spacer { flex: 1; }
-.flow-foot .last { color: var(--text-2); }
+.flow-foot .last { color: var(--text-2); animation: tickin 0.35s ease-out; }
+.flow-foot .last .dot { width: 7px; height: 7px; border-radius: 50%; margin-right: 6px; background: var(--muted); }
+.flow-foot .last .dot.info { background: var(--info); }
+.flow-foot .last .dot.warn { background: var(--warn); }
+.flow-foot .last .dot.bad { background: var(--bad); }
+.flow-foot .last .dot.ok { background: var(--ok); }
+.flow-foot .last .dot.accent { background: var(--accent); }
+@keyframes tickin { from { opacity: 0; transform: translateY(3px); } to { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion: reduce) {
+  .fedge-flow { animation: none; opacity: 0; }
+  .flow-foot .last { animation: none; }
+}
 
 .flow-3d {
   position: relative; height: 380px; overflow: hidden;
