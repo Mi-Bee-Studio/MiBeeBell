@@ -15,6 +15,7 @@
   import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
   import { t } from '../lib/i18n.js';
   import { pulseColor } from '../lib/flowModel.js';
+  import { nodeTipParts, isDragGesture } from '../lib/flowView.js';
 
   let { layout, keep = null, bus, lang = 'zh-CN', tierLabel = (x) => x, subject = null, onpick, onfail } = $props();
 
@@ -197,14 +198,15 @@
     hoverId = id;
     if (renderer?.domElement) renderer.domElement.style.cursor = id ? 'pointer' : '';
     if (!id || !tipEl) { if (tipEl) tipEl.classList.remove('on'); return; }
-    const n = layout.byId.get(id);
-    if (!n) return;
-    const bits = [n.agg ? `${tierLabel(n.tier)} ×${n.agg}` : n.label, `${n.count}`];
-    if (n.type) bits.push(n.type);
-    if (n.health === 'ok') bits.push(t(lang, 'healthOk'));
-    else if (n.health) bits.push(t(lang, 'healthBad'));
-    if (n.ghost) bits.push(t(lang, 'flowGhost'));
-    else if (n.enabled === false) bits.push(t(lang, 'disabled'));
+    const p = nodeTipParts(layout.byId.get(id), tierLabel);
+    if (!p) return;
+    // same bit order as the 2D <title> (lib/flowView.nodeTipParts)
+    const bits = [p.label, `${p.count}`];
+    if (p.state === 'ghost') bits.push(t(lang, 'flowGhost'));
+    else if (p.state === 'disabled') bits.push(t(lang, 'disabled'));
+    if (p.type) bits.push(p.type);
+    if (p.health === 'ok') bits.push(t(lang, 'healthOk'));
+    else if (p.health) bits.push(t(lang, 'healthBad'));
     tipEl.textContent = bits.join(' · ');
     tipEl.classList.add('on');
   }
@@ -222,7 +224,7 @@
     downAt = { x: ev.clientX, y: ev.clientY };
   }
   function onPointerMove(ev) {
-    if (downAt && Math.hypot(ev.clientX - downAt.x, ev.clientY - downAt.y) > 6) return; // orbiting
+    if (downAt && isDragGesture(downAt, ev)) return; // orbiting
     const id = pickAt(ev);
     if (id !== hoverId) setHover(id);
     if (id) placeTip(ev);
@@ -231,7 +233,7 @@
     const wasDown = downAt;
     downAt = null;
     if (!wasDown || !onpick) return;
-    if (Math.hypot(ev.clientX - wasDown.x, ev.clientY - wasDown.y) > 6) return; // that was a drag
+    if (isDragGesture(wasDown, ev)) return; // that was a drag
     const id = pickAt(ev);
     if (id) onpick(id);
   }
@@ -344,16 +346,23 @@
     camera = new THREE.PerspectiveCamera(38, 16 / 9, 0.1, 500);
     const hw = layout.height * S;
     camera.position.set(layout.width * S * 0.28, hw * 0.45 + 5, 46);
+    // one reduced-motion check drives every autonomous movement: camera
+    // auto-orbit and the ambient drift particles (spawned below).
+    const reduceMotion = !!globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
     controls = new OrbitControls(camera, renderer.domElement);
     controls.target.set(0, 0, 0);
     controls.enableDamping = true;
     controls.dampingFactor = 0.08;
-    controls.autoRotate = true;
+    controls.autoRotate = !reduceMotion;
     controls.autoRotateSpeed = 0.55;
     controls.minDistance = 8;
     controls.maxDistance = 160;
     controls.addEventListener('start', () => { controls.autoRotate = false; clearTimeout(idleTimer); });
-    controls.addEventListener('end', () => { clearTimeout(idleTimer); idleTimer = setTimeout(() => { if (controls) controls.autoRotate = true; }, 9000); });
+    controls.addEventListener('end', () => {
+      clearTimeout(idleTimer);
+      if (reduceMotion) return;
+      idleTimer = setTimeout(() => { if (controls) controls.autoRotate = true; }, 9000);
+    });
 
     raycaster = new THREE.Raycaster();
     pointer = new THREE.Vector2();
@@ -371,7 +380,7 @@
     offBus = bus?.on?.(handlePulse);
     running = true;
     renderer.setAnimationLoop(frame);
-    if (!globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches) {
+    if (!reduceMotion) {
       driftTimer = setInterval(spawnDrift, 900);
     }
   });
@@ -405,7 +414,7 @@
   });
 </script>
 
-<div class="flow-3d" bind:this={host} role="img" aria-label="3D">
+<div class="flow-3d" bind:this={host} role="img" aria-label={t(lang, 'flowAria3D')}>
   <div class="tip3d" bind:this={tipEl}></div>
   <span class="hint3d muted">{t(lang, 'flowHint3D')}</span>
 </div>

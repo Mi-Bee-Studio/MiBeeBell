@@ -169,7 +169,7 @@
 <FlowGraph {lang} scope="channels" />
 
 {#if !loaded}
-  <div class="grid2" aria-busy="true" aria-label="loading">
+  <div class="grid2" aria-busy="true" aria-label={t(lang, 'loading')}>
     {#each Array(4) as _}
       <div class="skel skel-card" style="height:120px"></div>
     {/each}

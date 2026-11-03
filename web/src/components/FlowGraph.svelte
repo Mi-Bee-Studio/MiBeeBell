@@ -20,18 +20,22 @@
     buildFlow, scopeFlow, collapseTiers, layoutFlow, pulsesFor, remapId, focusSet,
     shortLabel, createPulseBus, pulseColor, TIERS, pick, ruleId,
   } from '../lib/flowModel.js';
+  import { nodeTipParts } from '../lib/flowView.js';
   import Icon from './Icon.svelte';
 
   let { lang = 'zh-CN', notifications = null, scope = 'full' } = $props();
 
   // The tier a scoped embed is about — drawn full strength while the
   // other tiers recede into context, and never auto-folded.
-  const subject = scope === 'rules' ? 'rules' : scope === 'channels' ? 'channels' : null;
+  let subject = $derived(scope === 'rules' ? 'rules' : scope === 'channels' ? 'channels' : null);
 
   // ── persisted panel state ───────────────────────────────────────
-  const LS = scope === 'full' ? 'mibeebell_flow' : `mibeebell_flow_${scope}`;
+  // scope is read once here (props are stable for a mounted instance)
+  // — wrapped in a function so the compiler doesn't flag the init-time
+  // read as a captured-locally reference.
+  const lsKey = () => (scope === 'full' ? 'mibeebell_flow' : `mibeebell_flow_${scope}`);
   function readLS() {
-    try { return JSON.parse(globalThis.localStorage?.getItem(LS) ?? '{}') || {}; } catch { return {}; }
+    try { return JSON.parse(globalThis.localStorage?.getItem(lsKey()) ?? '{}') || {}; } catch { return {}; }
   }
   const saved = readLS();
   let open = $state(saved.open ?? (globalThis.innerWidth ?? 1200) > 640);
@@ -43,7 +47,7 @@
   let webglFail = $state('');
 
   function persist() {
-    try { globalThis.localStorage?.setItem(LS, JSON.stringify({ open, mode, collapsed: collapsedUser })); } catch { /* quota */ }
+    try { globalThis.localStorage?.setItem(lsKey(), JSON.stringify({ open, mode, collapsed: collapsedUser })); } catch { /* quota */ }
   }
 
   // ── topology + notification window ──────────────────────────────
@@ -119,13 +123,17 @@
 
   const tierKey = { sources: 'flowSources', rules: 'flowRules', channels: 'flowChannels' };
   const tierLabel = (tier) => t(lang, tierKey[tier]);
+  // Tooltip/title bits are normalized in lib/flowView.js so 2D and 3D
+  // always describe a node the same way (ghost vs disabled order used
+  // to drift between the two renderers).
   function nodeTitle(n) {
-    if (n.agg) return `${tierLabel(n.tier)} ×${n.agg} · ${n.count}`;
-    const bits = [n.label, `${n.count}`];
-    if (n.ghost) bits.push(t(lang, 'flowGhost'));
-    else if (n.enabled === false) bits.push(t(lang, 'disabled'));
-    if (n.type) bits.push(n.type);
-    if (n.health) bits.push(n.health);
+    const p = nodeTipParts(n, tierLabel);
+    if (!p) return '';
+    const bits = [p.label, `${p.count}`];
+    if (p.state === 'ghost') bits.push(t(lang, 'flowGhost'));
+    else if (p.state === 'disabled') bits.push(t(lang, 'disabled'));
+    if (p.type) bits.push(p.type);
+    if (p.health) bits.push(p.health);
     return bits.join(' · ');
   }
   function health(n) {
@@ -299,7 +307,7 @@
       {#if focus}
         <button class="ghost sm" onclick={() => (focus = null)}><Icon name="x" size={13} /> {t(lang, 'flowClearFocus')}</button>
       {/if}
-      <div class="seg" role="tablist" aria-label="view mode">
+      <div class="seg" role="tablist" aria-label={t(lang, 'ariaViewMode')}>
         <button class:on={mode === '2d'} onclick={() => setMode('2d')} role="tab" aria-selected={mode === '2d'}><Icon name="grid" size={13} /> 2D</button>
         <button class:on={mode === '3d'} onclick={() => setMode('3d')} role="tab" aria-selected={mode === '3d'}><Icon name="cube" size={13} /> 3D</button>
       </div>
@@ -332,7 +340,7 @@
           {:then m}
             <m.default {layout} {keep} {bus} {lang} {tierLabel} {subject} onpick={(id) => toggleFocus(id)} onfail={(msg) => { webglFail = msg; mode = '2d'; }} />
           {:catch}
-            <p class="form-err">three.js load failed</p>
+            <p class="form-err">{t(lang, 'flowLoadFailed')}</p>
           {/await}
         {:else}
           <div class="flow-svg-wrap">

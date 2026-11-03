@@ -5,7 +5,7 @@
   import { relTime, absTime, parseTs } from '../lib/time.js';
   import { toast } from '../lib/toast.js';
   import { live } from '../lib/live.js';
-  import { pascal, filterNotifications, unreadCount } from '../lib/notifFilter.js';
+  import { pascal, filterNotifications, overviewStats } from '../lib/notifFilter.js';
   import SeverityBadge from '../components/SeverityBadge.svelte';
   import EmptyState from '../components/EmptyState.svelte';
   import ConfirmDialog from '../components/ConfirmDialog.svelte';
@@ -51,17 +51,12 @@
   // (pure logic lives in lib/notifFilter.js and is unit-tested)
   let filtered = $derived(filterNotifications(notifications, { sev: sevFilter, unreadOnly, search }));
 
-  let todayCount = $derived.by(() => {
-    const d = new Date();
-    const start = new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
-    return notifications.filter((n) => parseTs(pascal(n, 'CreatedAt')) >= start).length;
-  });
-  let todayCritical = $derived.by(() => {
-    const d = new Date();
-    const start = new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
-    return notifications.filter((n) => parseTs(pascal(n, 'CreatedAt')) >= start && pascal(n, 'Severity') === 'critical').length;
-  });
-  let unreadCountStat = $derived(unreadCount(notifications));
+  // header cards: today / today-critical / unread — one pass in
+  // lib/notifFilter.js (day-boundary logic was hand-written twice here)
+  let stats = $derived(overviewStats(notifications, now));
+  let todayCount = $derived(stats.today);
+  let todayCritical = $derived(stats.critical);
+  let unreadCountStat = $derived(stats.unread);
 
   async function toggle(n) {
     const id = pascal(n, 'ID');
@@ -197,7 +192,7 @@
     {#each silences as s (s.ID ?? s.id)}
       <span class="chip accent" title="{absTime(pascal(s,'StartsAt') ?? pascal(s,'starts_at'))} → {absTime(pascal(s,'EndsAt') ?? pascal(s,'ends_at'))}">
         <Icon name="bellOff" size={13} /> {t(lang,'expiresAt')} {relTime(pascal(s, 'EndsAt') ?? pascal(s, 'ends_at'), lang)}
-        <button class="ghost sm" onclick={() => liftSilence(s.ID ?? s.id)} aria-label="lift"><Icon name="x" size={12} /></button>
+        <button class="ghost sm" onclick={() => liftSilence(s.ID ?? s.id)} aria-label={t(lang, 'ariaLift')}><Icon name="x" size={12} /></button>
       </span>
     {/each}
   </div>
@@ -224,7 +219,7 @@
 
 {#if !loaded && !error}
   <!-- first load: skeleton rows instead of flashing the empty state -->
-  <div class="skel-list" aria-busy="true" aria-label="loading">
+  <div class="skel-list" aria-busy="true" aria-label={t(lang, 'loading')}>
     {#each Array(5) as _}
       <div class="skel skel-card">
         <div class="skel-line w70"></div>

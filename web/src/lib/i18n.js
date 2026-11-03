@@ -247,6 +247,10 @@ const dict = {
     flowGhost: '已删除',
     flowNoWebGL: '当前环境不支持 WebGL，已回退 2D。',
     flowHint3D: '点击节点聚焦 · 悬停看详情 · 拖动旋转 · 滚轮缩放',
+    flowAria3D: '三维数据流图——入口、路由与渠道的实时流动',
+    flowLoadFailed: '3D 视图加载失败，已回退 2D。',
+    ariaViewMode: '视图模式',
+    ariaLift: '解除静默',
     // settings: cluster section (moved from its own page)
     clusterSection: '集群（高可用）',
     clusterSectionDesc: '多节点全活集群：规则、渠道、静默实时同步，投递权按去重键租约互斥。',
@@ -490,6 +494,10 @@ const dict = {
     flowGhost: 'deleted',
     flowNoWebGL: 'WebGL unavailable here — back to 2D.',
     flowHint3D: 'click a node to focus · hover for details · drag to orbit · wheel to zoom',
+    flowAria3D: '3D data-flow graph — live traffic through entry, routing and channels',
+    flowLoadFailed: '3D view failed to load — back to 2D.',
+    ariaViewMode: 'View mode',
+    ariaLift: 'Lift silence',
     // settings: cluster section (moved from its own page)
     clusterSection: 'Cluster (HA)',
     clusterSectionDesc: 'All-active multi-node cluster: rules, channels and silences sync live; delivery is mutually exclusive via dedup-key leases.',

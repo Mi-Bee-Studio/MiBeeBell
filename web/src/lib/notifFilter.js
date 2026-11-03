@@ -1,6 +1,8 @@
 // Notification list filtering — pure functions extracted from
 // History.svelte so the exact behaviour behind the severity segment,
 // unread toggle, and search box is unit-testable.
+import { parseTs } from './time.js';
+
 // pascal reads a field that may arrive PascalCase (Go JSON) or
 // snake_case (re-encoded proxies).
 export function pascal(n, k) {
@@ -25,4 +27,32 @@ export function filterNotifications(list, { sev = '', unreadOnly = false, search
 // unreadCount: items with no ReadAt (null/undefined/empty = unread).
 export function unreadCount(list) {
   return list.filter((n) => !pascal(n, 'ReadAt')).length;
+}
+
+// dayStart: local midnight (ms) of the instant `now` — the boundary the
+// overview "today" cards use. Unparseable / missing input → 0 so it can
+// never match a real timestamp (a garbage date must not count as today).
+export function dayStart(now) {
+  const ms = typeof now === 'number' ? now : parseTs(now);
+  if (!ms) return 0;
+  const d = new Date(ms);
+  return new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+}
+
+// overviewStats: the three header cards (today / today-critical /
+// unread) in one pass over the list — previously hand-computed twice
+// in History.svelte with duplicated day-boundary logic.
+export function overviewStats(list, now = Date.now()) {
+  const start = dayStart(now);
+  let today = 0;
+  let critical = 0;
+  let unread = 0;
+  for (const n of list) {
+    if (!pascal(n, 'ReadAt')) unread += 1;
+    if (!start) continue;
+    if (parseTs(pascal(n, 'CreatedAt')) < start) continue;
+    today += 1;
+    if (pascal(n, 'Severity') === 'critical') critical += 1;
+  }
+  return { today, critical, unread };
 }

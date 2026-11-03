@@ -263,7 +263,7 @@
 </nav>
 
 {#if !loaded}
-  <div class="skel-list" aria-busy="true" aria-label="loading">
+  <div class="skel-list" aria-busy="true" aria-label={t(lang, 'loading')}>
     {#each Array(3) as _}
       <div class="skel skel-card" style="height:110px"></div>
     {/each}

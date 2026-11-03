@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { filterNotifications, pascal, unreadCount } from './notifFilter.js';
+import { filterNotifications, pascal, unreadCount, dayStart, overviewStats } from './notifFilter.js';
 
 const n = (o) => ({
   ID: o.id,
@@ -56,5 +56,51 @@ describe('unreadCount', () => {
   it('counts items without ReadAt', () => {
     expect(unreadCount(LIST)).toBe(3);
     expect(unreadCount([])).toBe(0);
+  });
+});
+
+describe('dayStart', () => {
+  it('returns local midnight of the given instant', () => {
+    const now = new Date(2026, 10, 3, 15, 30, 0).getTime(); // 2026-11-03 15:30 local
+    expect(dayStart(now)).toBe(new Date(2026, 10, 3, 0, 0, 0, 0).getTime());
+  });
+  it('unparseable / missing input → 0 (never matches a "today" window)', () => {
+    expect(dayStart('not-a-date')).toBe(0);
+    expect(dayStart(undefined)).toBe(0);
+  });
+});
+
+describe('overviewStats', () => {
+  const NOW = new Date(2026, 10, 3, 15, 0, 0).getTime();
+  const at = (y, m, d, h = 1) => new Date(y, m, d, h, 0, 0).getTime();
+  const mk = (id, createdAt, sev = 'info', readAt = '2026-11-01T00:00:00Z') =>
+    ({ ID: id, CreatedAt: createdAt, Severity: sev, ReadAt: readAt });
+
+  it('counts today / today-critical / unread in one pass', () => {
+    const list = [
+      mk(1, at(2026, 10, 3), 'critical', null),   // today + critical + unread
+      mk(2, at(2026, 10, 3), 'info'),             // today
+      mk(3, at(2026, 10, 2), 'critical', null),   // yesterday critical, unread
+      mk(4, at(2026, 10, 3, 20), 'warning'),      // later today (future hour still today)
+    ];
+    expect(overviewStats(list, NOW)).toEqual({ today: 3, critical: 1, unread: 2 });
+  });
+  it('empty list → all zeros', () => {
+    expect(overviewStats([], NOW)).toEqual({ today: 0, critical: 0, unread: 0 });
+  });
+  it('uses local day boundary (23:59 counts, previous day does not)', () => {
+    const list = [
+      mk(1, at(2026, 10, 3, 23, ) , 'info'),
+      mk(2, at(2026, 10, 2, 23), 'info'),
+    ];
+    const { today } = overviewStats(list, NOW);
+    expect(today).toBe(1);
+  });
+  it('unparseable CreatedAt never counts as today', () => {
+    expect(overviewStats([mk(1, 'garbage')], NOW).today).toBe(0);
+  });
+  it('unread ignores ReadAt value shape (null = unread, set = read)', () => {
+    const list = [mk(1, at(2026, 10, 3), 'info', null), mk(2, at(2026, 10, 3), 'info', '2026-11-03T01:00:00Z')];
+    expect(overviewStats(list, NOW).unread).toBe(1);
   });
 });
