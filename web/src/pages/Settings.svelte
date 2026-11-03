@@ -1,5 +1,5 @@
 <script>
-  import { api } from '../lib/api.js';
+  import { api, endSession } from '../lib/api.js';
   import { t } from '../lib/i18n.js';
   import { toast } from '../lib/toast.js';
   import Modal from '../components/Modal.svelte';
@@ -123,8 +123,11 @@
       await api.changePassword(editPwd.current, editPwd.next);
       editPwd = null;
       toast.ok(t(lang, 'passwordChanged'));
-      localStorage.removeItem('mibeebell_token');
-      setTimeout(() => location.assign('/'), 1200);
+      // Server invalidates every session on a password change: end ours
+      // in-app (token cleared + shell drops to Login). Never
+      // location.assign('/') — under the fnOS gateway prefix that
+      // escapes the app path and lands on a white screen.
+      endSession('password');
     } catch (e) { toast.bad(e.message); }
   }
 

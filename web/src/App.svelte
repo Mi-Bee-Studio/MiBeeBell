@@ -1,6 +1,6 @@
 <script>
   import { onMount } from 'svelte';
-  import { api, getToken, clearToken, probeSession } from './lib/api.js';
+  import { api, getToken, clearToken, probeSession, onAuthLost } from './lib/api.js';
   import { normalizeLang, t } from './lib/i18n.js';
   import { toast } from './lib/toast.js';
   import { live, startLive, stopLive } from './lib/live.js';
@@ -18,6 +18,7 @@
   let authed = $state(!!getToken());
   let unread = $state(0);
   let rulePrefill = $state(null);
+  let liveConn = $state('unknown'); // SSE: up | down | unknown — surfaced in the topbar
 
   function setLang(l) {
     lang = l;
@@ -25,10 +26,18 @@
   }
   // /mesh now lives inside Settings — keep old links working.
   function normalizeRoute(r) { return r === '/mesh' ? '/settings' : r; }
-  function nav(r) { route = normalizeRoute(r); location.hash = route; }
+  // Every navigation resets the scroll position — deep-linked or
+  // long-scrolled pages must not open halfway down the list.
+  function scrollTop() { globalThis.scrollTo?.({ top: 0, behavior: 'instant' }); }
+  function nav(r) {
+    const next = normalizeRoute(r);
+    if (next !== route) { route = next; scrollTop(); }
+    location.hash = route;
+  }
   function hashChange() {
     const raw = location.hash.replace('#', '') || '/history';
-    route = normalizeRoute(raw);
+    const next = normalizeRoute(raw);
+    if (next !== route) { route = next; scrollTop(); }
     if (route !== raw) location.replace(`#${route}`); // don't let old links linger
   }
 
@@ -47,6 +56,18 @@
     clearToken();
     stopLive();
     authed = false;
+    liveConn = 'unknown';
+  }
+
+  // 401 mid-session (expiry/revocation) or endSession() after a password
+  // change: fall back to Login instead of leaving a dead shell. The
+  // reason drives the message — 'password' already toasted in Settings.
+  function onSessionLost(reason) {
+    if (!authed) return;
+    authed = false;
+    liveConn = 'unknown';
+    stopLive();
+    if (reason !== 'password') toast.bad(t(lang, 'sessionExpired'));
   }
 
   // fnOS gateway embed: no stored token, but the request may arrive via
@@ -61,12 +82,16 @@
   onMount(() => {
     globalThis.addEventListener?.('hashchange', hashChange);
     const offLive = live.subscribe((ev) => {
+      if (ev.kind === 'status') liveConn = ev.connected ? 'up' : 'down';
+      if (ev.kind === 'reconnect') liveConn = 'down';
       if (ev.kind === 'notification' && !ev.data?.ReadAt) unread += 1;
       if (ev.kind === 'local-read') unread = Math.max(0, unread - ev.count);
     });
+    const offAuth = onAuthLost(onSessionLost);
     return () => {
       globalThis.removeEventListener?.('hashchange', hashChange);
       offLive();
+      offAuth();
     };
   });
 
@@ -87,11 +112,18 @@
   ];
 </script>
 
+{#snippet connBadge()}
+  {#if liveConn === 'down'}
+    <span class="chip live-off" role="status" title="{t(lang, 'sseDown')}">
+      <span class="ldot"></span>{t(lang, 'liveDown')}
+    </span>
+  {/if}
+{/snippet}
+
 {#if !authed}
   <Login {lang} onlogged={onLogged} />
 {:else}
-  <div class="app">
-    <header class="topbar">
+  <div class="app">    <header class="topbar">
       <span class="brand"><BellMark size={22} /><span class="t">{t(lang, 'appTitle')}</span></span>
       <nav class="topnav">
         {#each NAV as [r, key, ico]}
@@ -107,6 +139,7 @@
         {/each}
       </nav>
       <span class="spacer"></span>
+      {@render connBadge()}
       <select
         style="width:auto"
         value={lang}
@@ -141,6 +174,8 @@
         </a>
       {/each}
     </nav>
-    <ToastHost />
   </div>
 {/if}
+<!-- Toasts live at the root so a session loss (shell → Login) can still
+     surface "session expired" instead of unmounting its own message. -->
+<ToastHost />

@@ -202,6 +202,16 @@ h1 svg.icon, .brand svg.icon { color: var(--accent); }
 .badge.sev-critical { color: var(--bad); background: var(--bad-soft); }
 .badge.ai-degraded { color: var(--warn); background: var(--warn-soft); cursor: help; }
 .badge.esc { color: var(--warn); background: var(--warn-soft); }
+/* SSE-down badge in the topbar — shown only while the stream is down */
+.chip.live-off { color: var(--warn); background: var(--warn-soft); border-color: rgba(234, 179, 8, 0.4); }
+.chip.live-off .ldot {
+  width: 7px; height: 7px; border-radius: 50%; flex: none;
+  background: var(--warn); animation: pulse-warn 1.4s ease-in-out infinite;
+}
+@keyframes pulse-warn {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(234, 179, 8, 0.55); }
+  50% { box-shadow: 0 0 0 4px rgba(234, 179, 8, 0); }
+}
 .muted { color: var(--muted); }
 .mono { font-family: var(--mono); font-size: var(--fs-sm); }
 

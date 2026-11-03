@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { api, getToken, setToken, clearToken, severityClass, login } from './api.js';
+import { api, getToken, setToken, clearToken, severityClass, login, onAuthLost, endSession } from './api.js';
 
 const store = new Map();
 globalThis.localStorage = {
@@ -72,6 +72,65 @@ describe('api paths', () => {
     });
     const r = await api.deliveries('e1');
     expect(r.deliveries).toHaveLength(1);
+  });
+});
+
+describe('session-loss bus (401 → login)', () => {
+  it('401 on an authed call notifies subscribers once per failure', async () => {
+    const seen = [];
+    const off = onAuthLost((r) => seen.push(r));
+    setToken('stale');
+    mockFetch(async () => ({ ok: false, status: 401, json: async () => ({}) }));
+    await expect(api.listRules()).rejects.toThrow('unauthorized');
+    expect(seen).toHaveLength(1);
+    expect(getToken()).toBe('');
+    off();
+  });
+
+  it('401 without a token (login failure / gateway probe) does NOT signal loss', async () => {
+    const seen = [];
+    const off = onAuthLost((r) => seen.push(r));
+    clearToken();
+    mockFetch(async () => ({ ok: false, status: 401, json: async () => ({}) }));
+    await expect(login('bad')).rejects.toThrow();
+    expect(seen).toHaveLength(0);
+    off();
+  });
+
+  it('other status codes never signal loss', async () => {
+    const seen = [];
+    const off = onAuthLost((r) => seen.push(r));
+    setToken('TK');
+    mockFetch(async () => ({ ok: false, status: 500, json: async () => ({}) }));
+    await expect(api.listRules()).rejects.toThrow('500');
+    expect(seen).toHaveLength(0);
+    off();
+  });
+
+  it('endSession clears the token and notifies (password change path)', () => {
+    const seen = [];
+    const off = onAuthLost((r) => seen.push(r));
+    setToken('TK');
+    endSession();
+    expect(getToken()).toBe('');
+    expect(seen).toHaveLength(1);
+    off();
+  });
+
+  it('unsubscribe stops delivery; one bad subscriber cannot break the rest', async () => {
+    const a = [];
+    const offA = onAuthLost((r) => a.push(r));
+    offA();
+    const offBad = onAuthLost(() => { throw new Error('boom'); });
+    const b = [];
+    const offB = onAuthLost((r) => b.push(r));
+    setToken('stale');
+    mockFetch(async () => ({ ok: false, status: 401, json: async () => ({}) }));
+    await expect(api.listRules()).rejects.toThrow('unauthorized');
+    expect(a).toHaveLength(0);
+    expect(b).toHaveLength(1);
+    offBad();
+    offB();
   });
 });
 
