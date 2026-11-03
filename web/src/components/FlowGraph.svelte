@@ -257,9 +257,11 @@
   // Seed the footer ticker from the fetched list until the first live
   // event arrives: after a backend restart the hub's replay ring is
   // empty, so without this the panel would show no recent data at all
-  // until the next alert.
+  // until the next alert. Re-seeds while the topology is still loading
+  // (an early seed resolves rule names to ghost "#id" labels).
   $effect(() => {
-    if (lastEvent || !notes.length) return;
+    if (!notes.length) return;
+    if (lastEvent && !lastEvent.seed) return;
     const n = notes[0];
     const rid = Number(pick(n, 'RuleID') ?? 0);
     const rule = rid ? flow.rules.find((r) => r.id === ruleId(rid)) : null;
@@ -267,6 +269,7 @@
       kind: 's2r', status: '', tone: SEV_TONE[pick(n, 'Severity')] ?? 'info',
       at: Date.parse(pick(n, 'CreatedAt') ?? '') || Date.now(),
       from: String(pick(n, 'Source') ?? '?'), to: rule ? rule.label : '',
+      seed: true,
     };
   });
 
