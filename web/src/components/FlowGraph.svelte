@@ -206,9 +206,11 @@
     return pulseColor(p); // ok / bad / muted by delivery outcome
   }
   function setLast(p, fromOverride) {
+    const labelOf = (id) => flow.rules.find((r) => r.id === id)?.label
+      ?? flow.channels.find((c) => c.id === id)?.label ?? bare(id);
     lastEvent = {
       kind: p.kind, status: p.status, tone: toneOf(p), at: Date.now(),
-      from: bare(fromOverride ?? p.from ?? p.node), to: p.to ? bare(p.to) : '',
+      from: labelOf(fromOverride ?? p.from ?? p.node), to: p.to ? labelOf(p.to) : '',
     };
   }
   function handlePulse(p) {
