@@ -24,6 +24,10 @@
 
   let { lang = 'zh-CN', notifications = null, scope = 'full' } = $props();
 
+  // The tier a scoped embed is about — drawn full strength while the
+  // other tiers recede into context, and never auto-folded.
+  const subject = scope === 'rules' ? 'rules' : scope === 'channels' ? 'channels' : null;
+
   // ── persisted panel state ───────────────────────────────────────
   const LS = scope === 'full' ? 'mibeebell_flow' : `mibeebell_flow_${scope}`;
   function readLS() {
@@ -72,7 +76,8 @@
   const collapsed = $derived.by(() => {
     const out = {};
     for (const tier of TIERS) {
-      out[tier] = tier in collapsedUser ? !!collapsedUser[tier] : flow[tier].length > AUTO_FOLD;
+      const auto = tier === subject ? false : flow[tier].length > AUTO_FOLD;
+      out[tier] = tier in collapsedUser ? !!collapsedUser[tier] : auto;
     }
     return out;
   });
@@ -225,7 +230,7 @@
   const C = { info: 'var(--info)', ok: 'var(--ok)', bad: 'var(--bad)', muted: 'var(--muted)' };
 </script>
 
-<section class="flow card" class:folded={!open} bind:clientWidth={cw}>
+<section class="flow card" class:folded={!open} class:scope-rules={subject === 'rules'} class:scope-channels={subject === 'channels'} bind:clientWidth={cw}>
   <header class="flow-head">
     <button class="ghost sm fold" onclick={toggleOpen} aria-expanded={open} aria-controls="flow-body">
       <Icon name={open ? 'chevronDown' : 'chevronRight'} size={15} />
@@ -269,7 +274,7 @@
           {#await import('./FlowGraph3D.svelte')}
             <div class="flow-3d-wait muted"><span class="spin"></span> three.js…</div>
           {:then m}
-            <m.default {layout} {keep} {bus} {lang} {tierLabel} onpick={(id) => toggleFocus(id)} onfail={(msg) => { webglFail = msg; mode = '2d'; }} />
+            <m.default {layout} {keep} {bus} {lang} {tierLabel} {subject} onpick={(id) => toggleFocus(id)} onfail={(msg) => { webglFail = msg; mode = '2d'; }} />
           {:catch}
             <p class="form-err">three.js load failed</p>
           {/await}

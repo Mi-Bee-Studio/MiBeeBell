@@ -16,7 +16,7 @@
   import { t } from '../lib/i18n.js';
   import { pulseColor } from '../lib/flowModel.js';
 
-  let { layout, keep = null, bus, lang = 'zh-CN', tierLabel = (x) => x, onpick, onfail } = $props();
+  let { layout, keep = null, bus, lang = 'zh-CN', tierLabel = (x) => x, subject = null, onpick, onfail } = $props();
 
   const S = 0.05;                                  // svg units → world units
   const Z = { sources: 5.5, rules: 0, channels: -5.5 };
@@ -128,27 +128,28 @@
     gridH.position.y = -hw / 2 - 2.6;
     graph.add(gridH);
 
-    // nodes
+    // nodes — non-subject tiers on a scoped page render softened
     for (const n of layout.nodes) {
       const p = world(n);
       const dim = !!keep && !keep.has(n.id);
+      const soft = !!subject && n.tier !== subject;
       const grp = new THREE.Group();
       grp.position.set(p.x, p.y, p.z);
       const card = new THREE.Mesh(
         new THREE.PlaneGeometry(p.w, p.h),
-        new THREE.MeshBasicMaterial({ map: cardTexture(n, dim), transparent: true, side: THREE.DoubleSide }),
+        new THREE.MeshBasicMaterial({ map: cardTexture(n, dim), transparent: true, opacity: soft ? 0.8 : 1, side: THREE.DoubleSide }),
       );
       card.userData.id = n.id; // raycast target → focus/hover
       grp.add(card);
       const baseWireColor = HEX[n.ghost ? 'muted' : tierColor[n.tier]];
       const wire = new THREE.LineSegments(
         new THREE.EdgesGeometry(new THREE.BoxGeometry(p.w, p.h, 0.6)),
-        new THREE.LineBasicMaterial({ color: baseWireColor, transparent: true, opacity: dim ? 0.12 : 0.55 }),
+        new THREE.LineBasicMaterial({ color: baseWireColor, transparent: true, opacity: dim ? 0.12 : soft ? 0.3 : 0.55 }),
       );
       wire.position.z = -0.3;
       grp.add(wire);
       graph.add(grp);
-      nodes.set(n.id, { group: grp, card, wire, base: p, dim, baseWireColor });
+      nodes.set(n.id, { group: grp, card, wire, base: p, dim, soft, baseWireColor });
     }
 
     // edges
@@ -281,7 +282,7 @@
       const flashK = n.flashUntil ? Math.max(0, (n.flashUntil - now) / 520) : 0;
       const hovK = id === hoverId ? 0.55 : 0;
       const k = Math.max(flashK, hovK);
-      const baseOp = n.dim ? 0.12 : 0.55;
+      const baseOp = n.dim ? 0.12 : n.soft ? 0.3 : 0.55;
       n.group.scale.setScalar(1 + k * 0.09);
       if (flashK > 0) {
         n.wire.material.color.setHex(n.flashColor);
