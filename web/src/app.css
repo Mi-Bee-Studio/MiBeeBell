@@ -360,9 +360,11 @@ pre.snippet { background: var(--bg-raised); border: 1px solid var(--border); pad
 /* scoped embeds: the page's subject tier stays full strength, the other
    tiers are context and recede (focus dimming still applies on top) */
 .flow.scope-rules .fnode:not(.rules),
-.flow.scope-channels .fnode:not(.channels) { opacity: 0.62; }
+.flow.scope-channels .fnode:not(.channels) { opacity: 0.48; }
 .flow.scope-rules .flow-cols .col:not(.rules),
-.flow.scope-channels .flow-cols .col:not(.channels) { opacity: 0.6; }
+.flow.scope-channels .flow-cols .col:not(.channels) { opacity: 0.55; }
+.flow.scope-rules .fnode.rules .box,
+.flow.scope-channels .fnode.channels .box { fill: var(--card-hover); stroke: var(--text-2); }
 .fnode .box { fill: var(--card); stroke: var(--border-strong); stroke-width: 1; transition: stroke 0.15s, fill 0.15s; }
 .fnode:hover .box, .fnode:focus-visible .box { stroke: var(--text-2); }
 .fnode.focus .box { stroke: var(--accent); stroke-width: 1.6; }

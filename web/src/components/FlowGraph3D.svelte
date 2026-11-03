@@ -137,14 +137,14 @@
       grp.position.set(p.x, p.y, p.z);
       const card = new THREE.Mesh(
         new THREE.PlaneGeometry(p.w, p.h),
-        new THREE.MeshBasicMaterial({ map: cardTexture(n, dim), transparent: true, opacity: soft ? 0.8 : 1, side: THREE.DoubleSide }),
+        new THREE.MeshBasicMaterial({ map: cardTexture(n, dim), transparent: true, opacity: soft ? 0.7 : 1, side: THREE.DoubleSide }),
       );
       card.userData.id = n.id; // raycast target → focus/hover
       grp.add(card);
       const baseWireColor = HEX[n.ghost ? 'muted' : tierColor[n.tier]];
       const wire = new THREE.LineSegments(
         new THREE.EdgesGeometry(new THREE.BoxGeometry(p.w, p.h, 0.6)),
-        new THREE.LineBasicMaterial({ color: baseWireColor, transparent: true, opacity: dim ? 0.12 : soft ? 0.3 : 0.55 }),
+        new THREE.LineBasicMaterial({ color: baseWireColor, transparent: true, opacity: dim ? 0.12 : soft ? 0.25 : 0.55 }),
       );
       wire.position.z = -0.3;
       grp.add(wire);
@@ -282,7 +282,7 @@
       const flashK = n.flashUntil ? Math.max(0, (n.flashUntil - now) / 520) : 0;
       const hovK = id === hoverId ? 0.55 : 0;
       const k = Math.max(flashK, hovK);
-      const baseOp = n.dim ? 0.12 : n.soft ? 0.3 : 0.55;
+      const baseOp = n.dim ? 0.12 : n.soft ? 0.25 : 0.55;
       n.group.scale.setScalar(1 + k * 0.09);
       if (flashK > 0) {
         n.wire.material.color.setHex(n.flashColor);
