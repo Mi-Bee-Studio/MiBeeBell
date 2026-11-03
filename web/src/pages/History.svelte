@@ -18,7 +18,8 @@
   let silences = $state([]);
   let error = $state('');
   let loaded = $state(false);      // first-load gate: skeleton, not empty-state flash
-  let limit = 50;
+  let limit = $state(50);          // load-more window (reactive: the
+                                   // "load more" gate reads it after +=)
   let sevFilter = $state('');      // '' = all
   let unreadOnly = $state(false);
   let search = $state('');

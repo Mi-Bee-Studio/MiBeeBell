@@ -256,13 +256,13 @@
 
 {#if editing}
   <Modal title={editing.ID ? `#${editing.ID} · ${editing.Name}` : `${t(lang, 'newChannel')} · ${typeMeta(editing.Type).label[lang === 'en-US' ? 'en' : 'zh']}`} onclose={() => (editing = null)} dirty={isDirty} {lang}>
-    <label class="lbl">{t(lang, 'channelName')}<span class="req">*</span></label>
-    <input bind:value={editing.Name} placeholder="wecom-ops" />
+    <label class="lbl" for="lf1">{t(lang, 'channelName')}<span class="req">*</span></label>
+    <input id="lf1" bind:value={editing.Name} placeholder="wecom-ops" />
 
     {#if !editing.jsonMode}
       {#each schemaFor(editing.Type)?.fields ?? [] as f}
-        <label class="lbl">{fieldLabel(f, lang)}{#if f.required}<span class="req">*</span>{/if}</label>
-        <input
+        <label class="lbl" for="fld-{f.key}">{fieldLabel(f, lang)}{#if f.required}<span class="req">*</span>{/if}</label>
+        <input id="fld-{f.key}"
           type={f.type === 'secret' ? 'password' : 'text'}
           bind:value={editing.fields[f.key]}
           placeholder={f.placeholder ?? ''}
@@ -276,8 +276,8 @@
         <p class="hint mono">+{editing.extraKeys.join(', ')}</p>
       {/if}
     {:else}
-      <label class="lbl">{t(lang, 'configJson')}</label>
-      <textarea class="code" rows="8" bind:value={editing.configText}></textarea>
+      <label class="lbl" for="lf3">{t(lang, 'configJson')}</label>
+      <textarea id="lf3" class="code" rows="8" bind:value={editing.configText}></textarea>
     {/if}
 
     <div class="row" style="margin-top:14px">

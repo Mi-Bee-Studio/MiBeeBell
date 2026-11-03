@@ -367,27 +367,27 @@
     {#if ai.decision.embedded}
       <div class="field-grid" style="margin-top:8px">
         <div>
-          <label class="lbl">{t(lang, 'minConfidence')}</label>
-          <input type="number" step="0.05" min="0" max="1" bind:value={ai.decision.min_confidence} placeholder="0.7" />
+          <label class="lbl" for="lf12">{t(lang, 'minConfidence')}</label>
+          <input id="lf12" type="number" step="0.05" min="0" max="1" bind:value={ai.decision.min_confidence} placeholder="0.7" />
         </div>
       </div>
     {:else}
       <div class="field-grid" style="margin-top:8px">
         <div>
-          <label class="lbl">{t(lang, 'baseUrl')}<span class="req">*</span></label>
-          <input bind:value={ai.decision.base_url} placeholder="http://192.168.1.10:8000" />
+          <label class="lbl" for="lf13">{t(lang, 'baseUrl')}<span class="req">*</span></label>
+          <input id="lf13" bind:value={ai.decision.base_url} placeholder="http://192.168.1.10:8000" />
         </div>
         <div>
-          <label class="lbl">{t(lang, 'model')}</label>
-          <input bind:value={ai.decision.model} placeholder="multilingual" />
+          <label class="lbl" for="lf14">{t(lang, 'model')}</label>
+          <input id="lf14" bind:value={ai.decision.model} placeholder="multilingual" />
         </div>
         <div>
-          <label class="lbl">{t(lang, 'minConfidence')}</label>
-          <input type="number" step="0.05" min="0" max="1" bind:value={ai.decision.min_confidence} placeholder="0.7" />
+          <label class="lbl" for="lf15">{t(lang, 'minConfidence')}</label>
+          <input id="lf15" type="number" step="0.05" min="0" max="1" bind:value={ai.decision.min_confidence} placeholder="0.7" />
         </div>
         <div>
-          <label class="lbl">{t(lang, 'timeoutSec')}</label>
-          <input type="number" min="0" max="30" bind:value={ai.decision.timeout_seconds} placeholder="2" />
+          <label class="lbl" for="lf16">{t(lang, 'timeoutSec')}</label>
+          <input id="lf16" type="number" min="0" max="30" bind:value={ai.decision.timeout_seconds} placeholder="2" />
         </div>
       </div>
     {/if}
@@ -399,21 +399,21 @@
   <strong><Icon name="gauge" size={15} /> {t(lang, 'budgetAndCache')}</strong>
   <div class="field-grid" style="margin-top:8px">
     <div>
-      <label class="lbl">{t(lang, 'dailyBudget')}</label>
-      <input type="number" min="0" bind:value={ai.daily_budget} />
+      <label class="lbl" for="lf17">{t(lang, 'dailyBudget')}</label>
+      <input id="lf17" type="number" min="0" bind:value={ai.daily_budget} />
       <p class="hint">{t(lang, 'dailyBudgetHint')}</p>
     </div>
     <div>
-      <label class="lbl">{t(lang, 'cacheTtl')}</label>
-      <input type="number" min="0" bind:value={ai.cache_ttl_seconds} />
+      <label class="lbl" for="lf18">{t(lang, 'cacheTtl')}</label>
+      <input id="lf18" type="number" min="0" bind:value={ai.cache_ttl_seconds} />
     </div>
     <div>
-      <label class="lbl">{t(lang, 'breakerThreshold')}</label>
-      <input type="number" min="-1" max="10" bind:value={ai.breaker_failure_threshold} placeholder="3" />
+      <label class="lbl" for="lf19">{t(lang, 'breakerThreshold')}</label>
+      <input id="lf19" type="number" min="-1" max="10" bind:value={ai.breaker_failure_threshold} placeholder="3" />
     </div>
     <div>
-      <label class="lbl">{t(lang, 'breakerCooldown')}</label>
-      <input type="number" min="0" max="3600" bind:value={ai.breaker_cooldown_seconds} placeholder="60" />
+      <label class="lbl" for="lf20">{t(lang, 'breakerCooldown')}</label>
+      <input id="lf20" type="number" min="0" max="3600" bind:value={ai.breaker_cooldown_seconds} placeholder="60" />
     </div>
   </div>
 </div>
@@ -438,27 +438,27 @@
     {#if otel.enabled}
       <div class="field-grid" style="margin-top:10px">
         <div>
-          <label class="lbl">{t(lang, 'otelEndpoint')}</label>
-          <input bind:value={otel.endpoint} placeholder="otel-collector:4317" />
+          <label class="lbl" for="lf21">{t(lang, 'otelEndpoint')}</label>
+          <input id="lf21" bind:value={otel.endpoint} placeholder="otel-collector:4317" />
         </div>
         <div>
-          <label class="lbl">{t(lang, 'otelProtocol')}</label>
-          <select bind:value={otel.protocol}>
+          <label class="lbl" for="lf22">{t(lang, 'otelProtocol')}</label>
+          <select id="lf22" bind:value={otel.protocol}>
             <option value="grpc">grpc</option>
             <option value="http">http</option>
           </select>
         </div>
         <div>
-          <label class="lbl">{t(lang, 'sampleRatio')}</label>
-          <input type="number" step="0.05" min="0" max="1" bind:value={otel.sample_ratio} />
+          <label class="lbl" for="lf23">{t(lang, 'sampleRatio')}</label>
+          <input id="lf23" type="number" step="0.05" min="0" max="1" bind:value={otel.sample_ratio} />
         </div>
         <div style="display:flex;align-items:end;gap:8px;padding-bottom:6px">
           <input type="checkbox" id="otel-insecure" checked={otel.insecure} onchange={(e) => (otel.insecure = e.currentTarget.checked)} />
           <label for="otel-insecure" class="lbl" style="margin:0">{t(lang, 'otelInsecure')}</label>
         </div>
       </div>
-      <label class="lbl">{t(lang, 'otelHeaders')}</label>
-      <textarea class="code" rows="2" bind:value={otel._headersText} placeholder="Authorization: Bearer ***"></textarea>
+      <label class="lbl" for="lf24">{t(lang, 'otelHeaders')}</label>
+      <textarea id="lf24" class="code" rows="2" bind:value={otel._headersText} placeholder="Authorization: Bearer ***"></textarea>
       <p class="hint">{t(lang, 'maskHint')}</p>
     {/if}
   </div>
@@ -544,27 +544,27 @@
     </div>
     <div class="field-grid" style="margin-top:10px">
       <div>
-        <label class="lbl">{t(lang, 'promptLang')}</label>
-        <select bind:value={render.default_lang}>
+        <label class="lbl" for="lf25">{t(lang, 'promptLang')}</label>
+        <select id="lf25" bind:value={render.default_lang}>
           <option value="zh-CN">zh-CN</option>
           <option value="en-US">en-US</option>
         </select>
       </div>
       <div>
-        <label class="lbl">{t(lang, 'timezoneLabel')}</label>
-        <input bind:value={render.timezone} placeholder="Asia/Shanghai" />
+        <label class="lbl" for="lf26">{t(lang, 'timezoneLabel')}</label>
+        <input id="lf26" bind:value={render.timezone} placeholder="Asia/Shanghai" />
       </div>
       <div>
-        <label class="lbl">{t(lang, 'retentionEvents')}</label>
-        <input bind:value={retention.events} placeholder="30d" />
+        <label class="lbl" for="lf27">{t(lang, 'retentionEvents')}</label>
+        <input id="lf27" bind:value={retention.events} placeholder="30d" />
       </div>
       <div>
-        <label class="lbl">{t(lang, 'retentionNotifications')}</label>
-        <input bind:value={retention.notifications} placeholder="90d" />
+        <label class="lbl" for="lf28">{t(lang, 'retentionNotifications')}</label>
+        <input id="lf28" bind:value={retention.notifications} placeholder="90d" />
       </div>
       <div>
-        <label class="lbl">{t(lang, 'retentionDeliveries')}</label>
-        <input bind:value={retention.deliveries} placeholder="30d" />
+        <label class="lbl" for="lf29">{t(lang, 'retentionDeliveries')}</label>
+        <input id="lf29" bind:value={retention.deliveries} placeholder="30d" />
       </div>
     </div>
   </div>
@@ -608,13 +608,13 @@
 
 {#if editPwd}
   <Modal title={t(lang, 'changePassword')} onclose={() => (editPwd = null)} dirty={modalDirty} {lang}>
-    <label class="lbl">{t(lang, 'currentPassword')}</label>
-    <input type="password" bind:value={editPwd.current} autocomplete="current-password" />
-    <label class="lbl">{t(lang, 'newPassword')}</label>
-    <input type="password" bind:value={editPwd.next} autocomplete="new-password" />
+    <label class="lbl" for="lf30">{t(lang, 'currentPassword')}</label>
+    <input id="lf30" type="password" bind:value={editPwd.current} autocomplete="current-password" />
+    <label class="lbl" for="lf31">{t(lang, 'newPassword')}</label>
+    <input id="lf31" type="password" bind:value={editPwd.next} autocomplete="new-password" />
     {#if editPwd.next && editPwd.next !== editPwd.confirm}<p class="hint" style="color:var(--bad)">{t(lang, 'pwdMismatch')}</p>{/if}
-    <label class="lbl">{t(lang, 'confirmNewPassword')}</label>
-    <input type="password" bind:value={editPwd.confirm} autocomplete="new-password" />
+    <label class="lbl" for="lf32">{t(lang, 'confirmNewPassword')}</label>
+    <input id="lf32" type="password" bind:value={editPwd.confirm} autocomplete="new-password" />
     {#snippet footer(close)}
       <button onclick={close}>{t(lang, 'cancel')}</button>
       <button class="primary" disabled={!editPwd.current || !editPwd.next || editPwd.next !== editPwd.confirm} onclick={submitPassword}>{t(lang, 'confirm')}</button>
@@ -624,12 +624,12 @@
 
 {#if editToken}
   <Modal title={t(lang, 'newToken')} onclose={() => (editToken = null)} dirty={modalDirty} {lang}>
-    <label class="lbl">{t(lang, 'tokenName')}</label>
-    <input bind:value={editToken.name} placeholder="steward / nvr / zabbix…" />
-    <label class="lbl">{t(lang, 'defaultSource')}</label>
-    <input bind:value={editToken.default_source} placeholder={t(lang, 'tokenSourcePh')} />
-    <label class="lbl">{t(lang, 'tokenValue')}</label>
-    <input class="mono" bind:value={editToken.token} placeholder="bell-…" autocomplete="off" />
+    <label class="lbl" for="lf33">{t(lang, 'tokenName')}</label>
+    <input id="lf33" bind:value={editToken.name} placeholder="steward / nvr / zabbix…" />
+    <label class="lbl" for="lf34">{t(lang, 'defaultSource')}</label>
+    <input id="lf34" bind:value={editToken.default_source} placeholder={t(lang, 'tokenSourcePh')} />
+    <label class="lbl" for="lf35">{t(lang, 'tokenValue')}</label>
+    <input id="lf35" class="mono" bind:value={editToken.token} placeholder="bell-…" autocomplete="off" />
     {#snippet footer(close)}
       <button onclick={close}>{t(lang, 'cancel')}</button>
       <button class="primary" onclick={createToken}>{t(lang, 'confirm')}</button>
@@ -651,30 +651,30 @@
   <Modal title={t(lang, 'newProvider')} onclose={() => (editProvider = null)} dirty={modalDirty} {lang}>
     <div class="field-grid">
       <div>
-        <label class="lbl">{t(lang, 'providerName')}<span class="req">*</span></label>
-        <input bind:value={editProvider.name} placeholder="deepseek" />
+        <label class="lbl" for="lf36">{t(lang, 'providerName')}<span class="req">*</span></label>
+        <input id="lf36" bind:value={editProvider.name} placeholder="deepseek" />
       </div>
       <div>
-        <label class="lbl">{t(lang, 'model')}</label>
-        <input bind:value={editProvider.model} placeholder="deepseek-chat" />
+        <label class="lbl" for="lf37">{t(lang, 'model')}</label>
+        <input id="lf37" bind:value={editProvider.model} placeholder="deepseek-chat" />
       </div>
     </div>
-    <label class="lbl">{t(lang, 'baseUrl')}<span class="req">*</span></label>
-    <input bind:value={editProvider.base_url} placeholder="https://api.deepseek.com/v1" />
-    <label class="lbl">{t(lang, 'apiKey')}</label>
-    <input type="password" bind:value={editProvider.api_key} placeholder="sk-…" autocomplete="off" />
+    <label class="lbl" for="lf38">{t(lang, 'baseUrl')}<span class="req">*</span></label>
+    <input id="lf38" bind:value={editProvider.base_url} placeholder="https://api.deepseek.com/v1" />
+    <label class="lbl" for="lf39">{t(lang, 'apiKey')}</label>
+    <input id="lf39" type="password" bind:value={editProvider.api_key} placeholder="sk-…" autocomplete="off" />
     {#if editProvider.api_key === '***'}<p class="hint">{t(lang, 'maskHint')}</p>{/if}
     <div class="field-grid">
       <div>
-        <label class="lbl">{t(lang, 'promptLang')}</label>
-        <select bind:value={editProvider.lang}>
+        <label class="lbl" for="lf40">{t(lang, 'promptLang')}</label>
+        <select id="lf40" bind:value={editProvider.lang}>
           <option value="zh-CN">zh-CN</option>
           <option value="en-US">en-US</option>
         </select>
       </div>
       <div>
-        <label class="lbl">{t(lang, 'timeoutSec')}</label>
-        <input type="number" min="0" max="30" bind:value={editProvider.timeout_seconds} />
+        <label class="lbl" for="lf41">{t(lang, 'timeoutSec')}</label>
+        <input id="lf41" type="number" min="0" max="30" bind:value={editProvider.timeout_seconds} />
       </div>
     </div>
     {#snippet footer(close)}
@@ -688,25 +688,25 @@
   <Modal title={t(lang, 'newService')} onclose={() => (editService = null)} dirty={modalDirty} {lang}>
     <div class="field-grid">
       <div>
-        <label class="lbl">{t(lang, 'serviceName')}<span class="req">*</span></label>
-        <input bind:value={editService.name} placeholder="cmdb-tagger" />
+        <label class="lbl" for="lf42">{t(lang, 'serviceName')}<span class="req">*</span></label>
+        <input id="lf42" bind:value={editService.name} placeholder="cmdb-tagger" />
       </div>
       <div>
-        <label class="lbl">{t(lang, 'stage')}</label>
-        <select bind:value={editService.stage}>
+        <label class="lbl" for="lf43">{t(lang, 'stage')}</label>
+        <select id="lf43" bind:value={editService.stage}>
           <option value="">pre_dispatch</option>
           <option value="pre_route">pre_route</option>
           <option value="post_route">post_route</option>
         </select>
       </div>
     </div>
-    <label class="lbl">{t(lang, 'serviceUrl')}<span class="req">*</span></label>
-    <input bind:value={editService.url} placeholder="http://steward:8080/api/enrich" />
-    <label class="lbl">{t(lang, 'headers')}</label>
-    <textarea class="code" rows="3" bind:value={editService.headersText} placeholder="Authorization: Bearer xxx"></textarea>
+    <label class="lbl" for="lf44">{t(lang, 'serviceUrl')}<span class="req">*</span></label>
+    <input id="lf44" bind:value={editService.url} placeholder="http://steward:8080/api/enrich" />
+    <label class="lbl" for="lf45">{t(lang, 'headers')}</label>
+    <textarea id="lf45" class="code" rows="3" bind:value={editService.headersText} placeholder="Authorization: Bearer xxx"></textarea>
     <p class="hint">{t(lang, 'headersHint')}</p>
-    <label class="lbl">{t(lang, 'timeoutSec')}</label>
-    <input type="number" min="0" max="30" bind:value={editService.timeout_seconds} />
+    <label class="lbl" for="lf46">{t(lang, 'timeoutSec')}</label>
+    <input id="lf46" type="number" min="0" max="30" bind:value={editService.timeout_seconds} />
     {#snippet footer(close)}
       <button onclick={close}>{t(lang, 'cancel')}</button>
       <button class="primary" onclick={saveService}>{t(lang, 'confirm')}</button>

@@ -73,11 +73,15 @@
   // fnOS gateway embed: no stored token, but the request may arrive via
   // the NAS desktop session (trusted X-Trim-* identity) — probe once and
   // skip the login screen. Direct access without a token gets Login.
-  if (!authed) {
-    probeSession()
-      .then((s) => { if (s?.via === 'gateway') authed = true; })
-      .catch(() => {});
-  }
+  // (run inside onMount: an init-scope read of `authed` would only see
+  // the initial value — the compiler warns state_referenced_locally)
+  onMount(() => {
+    if (!authed) {
+      probeSession()
+        .then((s) => { if (s?.via === 'gateway') authed = true; })
+        .catch(() => {});
+    }
+  });
 
   onMount(() => {
     globalThis.addEventListener?.('hashchange', hashChange);

@@ -266,8 +266,8 @@ button.sm { padding: 5px 10px; font-size: var(--fs-sm); border-radius: 6px; }
 .toggle input:focus-visible + .knob { outline: 2px solid var(--accent-ring); outline-offset: 1px; }
 
 /* ── forms ──────────────────────────────────────────────────────── */
-label.lbl { display: block; margin: 12px 0 4px; color: var(--text-2); font-size: var(--fs-md); font-weight: 500; }
-label.lbl .req { color: var(--bad); margin-left: 2px; }
+label.lbl, p.lbl { display: block; margin: 12px 0 4px; color: var(--text-2); font-size: var(--fs-md); font-weight: 500; }
+label.lbl .req, p.lbl .req { color: var(--bad); margin-left: 2px; }
 input, select, textarea { background: var(--bg-raised); color: var(--text); border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 7px 10px; font-size: var(--fs-md); font-family: var(--font); width: 100%; }
 input::placeholder, textarea::placeholder { color: #8b919f; }
 input:focus, select:focus, textarea:focus { border-color: var(--accent-ring); }

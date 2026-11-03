@@ -49,8 +49,12 @@
     editSnap = ruleSnapshot(editing);
   }
 
-  // notification card → "create rule from this": prefill source/type
-  if (prefill) {
+  // notification card → "create rule from this": prefill source/type.
+  // Runs once at init (the parent clears `prefill` via the callback);
+  // wrapped in a closure so the init-scope read of props/state is an
+  // explicit "initial value" — silences state_referenced_locally.
+  function applyPrefill() {
+    if (!prefill) return;
     const p = JSON.parse(JSON.stringify(prefill));
     editing = blank();
     editing.Match.source = p.Source ?? '';
@@ -58,6 +62,7 @@
     editSnap = ruleSnapshot(editing);
     onprefillconsumed?.();
   }
+  applyPrefill();
 
   // discard guard for Esc / overlay / X: anything but the open-time snapshot
   function isDirty() { return editing ? ruleSnapshot(editing) !== editSnap : false; }
@@ -186,36 +191,38 @@
 
 {#if editing}
   <Modal title={editing.ID ? `#${editing.ID} · ${editing.Name}` : t(lang, 'newRule')} onclose={() => (editing = null)} dirty={isDirty} {lang}>
-    <label class="lbl">{t(lang, 'ruleName')}<span class="req">*</span></label>
-    <input bind:value={editing.Name} placeholder="night-duty" />
+    <label class="lbl" for="lf4">{t(lang, 'ruleName')}<span class="req">*</span></label>
+    <input id="lf4" bind:value={editing.Name} placeholder="night-duty" />
 
-    <label class="lbl">{t(lang, 'matchSource')}</label>
-    <input bind:value={editing.Match.source} placeholder="mibee-nvr / * (all)" />
+    <label class="lbl" for="lf5">{t(lang, 'matchSource')}</label>
+    <input id="lf5" bind:value={editing.Match.source} placeholder="mibee-nvr / * (all)" />
 
-    <label class="lbl">{t(lang, 'matchType')}</label>
-    <input bind:value={editing.Match.type} placeholder="health.lost / * (all)" />
+    <label class="lbl" for="lf6">{t(lang, 'matchType')}</label>
+    <input id="lf6" bind:value={editing.Match.type} placeholder="health.lost / * (all)" />
 
     <div class="field-grid">
       <div>
-        <label class="lbl">{t(lang, 'matchSeverity')}</label>
-        <select bind:value={editing.Match.severity_gte}>
+        <label class="lbl" for="lf7">{t(lang, 'matchSeverity')}</label>
+        <select id="lf7" bind:value={editing.Match.severity_gte}>
           {#each SEVS as sv}
             <option value={sv}>{sv || `— (${t(lang, 'all')})`}</option>
           {/each}
         </select>
       </div>
       <div>
-        <label class="lbl">{t(lang, 'priority')}</label>
-        <input type="number" bind:value={editing.Priority} />
+        <label class="lbl" for="lf8">{t(lang, 'priority')}</label>
+        <input id="lf8" type="number" bind:value={editing.Priority} />
       </div>
     </div>
 
-    <label class="lbl">{t(lang, 'targetChannels')}</label>
+    <!-- group heading, not a control label — the checkboxes below are
+         individually labelled by their channel name -->
+    <p class="lbl" id="lbl-target-ch">{t(lang, 'targetChannels')}</p>
     {#if channels.length === 0}
       <p class="hint">{t(lang, 'noChannelsYet')}</p>
     {:else}
       <p class="hint">{t(lang, 'pickChannelHint')}</p>
-      <div class="pick">
+      <div class="pick" role="group" aria-labelledby="lbl-target-ch">
         {#each channels as ch}
           <label class="pk" class:on={editing.Channels.includes(ch)}>
             <input type="checkbox" checked={editing.Channels.includes(ch)} onchange={() => toggleChannel(editing.Channels, ch)} />
@@ -227,22 +234,22 @@
 
     <div class="field-grid" style="margin-top:12px">
       <div>
-        <label class="lbl">{t(lang, 'cooldown')}</label>
-        <input type="number" bind:value={editing.CooldownSeconds} min="0" />
+        <label class="lbl" for="lf9">{t(lang, 'cooldown')}</label>
+        <input id="lf9" type="number" bind:value={editing.CooldownSeconds} min="0" />
       </div>
       <div>
-        <label class="lbl">{t(lang, 'dedupWindow')}</label>
-        <input type="number" bind:value={editing.DedupSeconds} min="0" />
+        <label class="lbl" for="lf10">{t(lang, 'dedupWindow')}</label>
+        <input id="lf10" type="number" bind:value={editing.DedupSeconds} min="0" />
       </div>
       <div>
-        <label class="lbl">{t(lang, 'escalateAfter')}</label>
-        <input type="number" bind:value={editing.EscalateAfterSeconds} min="0" />
+        <label class="lbl" for="lf11">{t(lang, 'escalateAfter')}</label>
+        <input id="lf11" type="number" bind:value={editing.EscalateAfterSeconds} min="0" />
       </div>
     </div>
 
     {#if editing.EscalateAfterSeconds > 0}
-      <label class="lbl">{t(lang, 'escalateAfter')} → ?</label>
-      <div class="pick">
+      <p class="lbl" id="lbl-esc-ch">{t(lang, 'escalateAfter')} → ?</p>
+      <div class="pick" role="group" aria-labelledby="lbl-esc-ch">
         {#each channels as ch}
           <label class="pk" class:on={(editing.EscalateTo ?? []).includes(ch)}>
             <input type="checkbox" checked={(editing.EscalateTo ?? []).includes(ch)} onchange={() => toggleChannel(editing.EscalateTo, ch)} />
