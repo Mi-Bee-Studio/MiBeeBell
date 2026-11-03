@@ -231,7 +231,7 @@ const dict = {
     flowLast: '最近',
     flowGhost: '已删除',
     flowNoWebGL: '当前环境不支持 WebGL，已回退 2D。',
-    flowHint3D: '拖动旋转 · 滚轮缩放',
+    flowHint3D: '点击节点聚焦 · 悬停看详情 · 拖动旋转 · 滚轮缩放',
     // settings: cluster section (moved from its own page)
     clusterSection: '集群（高可用）',
     clusterSectionDesc: '多节点全活集群：规则、渠道、静默实时同步，投递权按去重键租约互斥。',
@@ -459,7 +459,7 @@ const dict = {
     flowLast: 'last',
     flowGhost: 'deleted',
     flowNoWebGL: 'WebGL unavailable here — back to 2D.',
-    flowHint3D: 'drag to orbit · wheel to zoom',
+    flowHint3D: 'click a node to focus · hover for details · drag to orbit · wheel to zoom',
     // settings: cluster section (moved from its own page)
     clusterSection: 'Cluster (HA)',
     clusterSectionDesc: 'All-active multi-node cluster: rules, channels and silences sync live; delivery is mutually exclusive via dedup-key leases.',

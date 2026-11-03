@@ -6,15 +6,17 @@
   // thin tubes (dashed lines for escalation), live pulses are spheres
   // riding the curve. Unlit materials only — no lights, no shadows —
   // which keeps a Raspberry-class browser happy and matches the 2D flat
-  // style. This file is a lazy chunk; nothing here loads until the user
-  // picks 3D.
+  // style. Interaction mirrors 2D: raycast picking makes hovering a card
+  // highlight it with a tooltip, and a click (not a drag) toggles the
+  // same focus state the parent renders dimmed. This file is a lazy
+  // chunk; nothing here loads until the user picks 3D.
   import { onMount, onDestroy } from 'svelte';
   import * as THREE from 'three';
   import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
   import { t } from '../lib/i18n.js';
   import { pulseColor } from '../lib/flowModel.js';
 
-  let { layout, keep = null, bus, lang = 'zh-CN', tierLabel = (x) => x, onfail } = $props();
+  let { layout, keep = null, bus, lang = 'zh-CN', tierLabel = (x) => x, onpick, onfail } = $props();
 
   const S = 0.05;                                  // svg units → world units
   const Z = { sources: 5.5, rules: 0, channels: -5.5 };
@@ -22,13 +24,15 @@
   const CSS = { info: '#5a9cf5', accent: '#fb923c', ok: '#3fb68b', bad: '#e5656f', muted: '#7d828f', text: '#e9e7e2', text2: '#b4b8c4', card: 'rgba(25,28,38,0.94)' };
   const tierColor = { sources: 'info', rules: 'accent', channels: 'ok' };
 
-  let host;
+  let host, tipEl;
   let renderer, scene, camera, controls;
   let graph = null;            // THREE.Group holding nodes + edges (rebuilt on layout change)
   let nodes = new Map();       // id → { group, card, wire, base:{x,y,z} }
   let edges = new Map();       // id → { curve, mesh }
   const particles = [];        // { mesh, curve, t0, dur, toId, tone }
   let ro, idleTimer, offBus, running = false, ready = false;
+  let raycaster, pointer;      // picking
+  let hoverId = null, downAt = null;
 
   // ── helpers ─────────────────────────────────────────────────────
   function world(n) {
@@ -134,15 +138,17 @@
         new THREE.PlaneGeometry(p.w, p.h),
         new THREE.MeshBasicMaterial({ map: cardTexture(n, dim), transparent: true, side: THREE.DoubleSide }),
       );
+      card.userData.id = n.id; // raycast target → focus/hover
       grp.add(card);
+      const baseWireColor = HEX[n.ghost ? 'muted' : tierColor[n.tier]];
       const wire = new THREE.LineSegments(
         new THREE.EdgesGeometry(new THREE.BoxGeometry(p.w, p.h, 0.6)),
-        new THREE.LineBasicMaterial({ color: HEX[n.ghost ? 'muted' : tierColor[n.tier]], transparent: true, opacity: dim ? 0.12 : 0.55 }),
+        new THREE.LineBasicMaterial({ color: baseWireColor, transparent: true, opacity: dim ? 0.12 : 0.55 }),
       );
       wire.position.z = -0.3;
       grp.add(wire);
       graph.add(grp);
-      nodes.set(n.id, { group: grp, card, wire, base: p, dim });
+      nodes.set(n.id, { group: grp, card, wire, base: p, dim, baseWireColor });
     }
 
     // edges
@@ -172,6 +178,65 @@
       edges.set(e.id, { curve, mesh });
     }
     scene.add(graph);
+    if (hoverId && !nodes.has(hoverId)) setHover(null); // focused/hovered node folded away
+  }
+
+  // ── picking: hover highlight + click-to-focus (drag = orbit) ──────
+  function pickAt(ev) {
+    if (!renderer || !camera) return null;
+    const r = renderer.domElement.getBoundingClientRect();
+    pointer.x = ((ev.clientX - r.left) / r.width) * 2 - 1;
+    pointer.y = -((ev.clientY - r.top) / r.height) * 2 + 1;
+    raycaster.setFromCamera(pointer, camera);
+    const hits = raycaster.intersectObjects([...nodes.values()].map((n) => n.card), false);
+    return hits.length ? hits[0].object.userData.id ?? null : null;
+  }
+
+  function setHover(id) {
+    hoverId = id;
+    if (renderer?.domElement) renderer.domElement.style.cursor = id ? 'pointer' : '';
+    if (!id || !tipEl) { if (tipEl) tipEl.classList.remove('on'); return; }
+    const n = layout.byId.get(id);
+    if (!n) return;
+    const bits = [n.agg ? `${tierLabel(n.tier)} ×${n.agg}` : n.label, `${n.count}`];
+    if (n.type) bits.push(n.type);
+    if (n.health === 'ok') bits.push(t(lang, 'healthOk'));
+    else if (n.health) bits.push(t(lang, 'healthBad'));
+    if (n.ghost) bits.push(t(lang, 'flowGhost'));
+    else if (n.enabled === false) bits.push(t(lang, 'disabled'));
+    tipEl.textContent = bits.join(' · ');
+    tipEl.classList.add('on');
+  }
+
+  function placeTip(ev) {
+    if (!tipEl || !host) return;
+    const r = host.getBoundingClientRect();
+    const x = Math.min(ev.clientX - r.left + 14, r.width - tipEl.offsetWidth - 8);
+    const y = Math.min(ev.clientY - r.top + 16, r.height - tipEl.offsetHeight - 8);
+    tipEl.style.left = `${Math.max(8, x)}px`;
+    tipEl.style.top = `${Math.max(8, y)}px`;
+  }
+
+  function onPointerDown(ev) {
+    downAt = { x: ev.clientX, y: ev.clientY };
+  }
+  function onPointerMove(ev) {
+    if (downAt && Math.hypot(ev.clientX - downAt.x, ev.clientY - downAt.y) > 6) return; // orbiting
+    const id = pickAt(ev);
+    if (id !== hoverId) setHover(id);
+    if (id) placeTip(ev);
+  }
+  function onPointerUp(ev) {
+    const wasDown = downAt;
+    downAt = null;
+    if (!wasDown || !onpick) return;
+    if (Math.hypot(ev.clientX - wasDown.x, ev.clientY - wasDown.y) > 6) return; // that was a drag
+    const id = pickAt(ev);
+    if (id) onpick(id);
+  }
+  function onPointerLeave() {
+    downAt = null;
+    setHover(null);
   }
 
   // ── pulses ──────────────────────────────────────────────────────
@@ -212,13 +277,21 @@
       p.mesh.position.copy(p.curve.getPoint(e));
       p.mesh.scale.setScalar(1 + Math.sin(e * Math.PI) * 0.35);
     }
-    for (const n of nodes.values()) {
-      if (n.flashUntil) {
-        const k = Math.max(0, (n.flashUntil - now) / 520);
-        n.group.scale.setScalar(1 + k * 0.08);
+    for (const [id, n] of nodes) {
+      const flashK = n.flashUntil ? Math.max(0, (n.flashUntil - now) / 520) : 0;
+      const hovK = id === hoverId ? 0.55 : 0;
+      const k = Math.max(flashK, hovK);
+      const baseOp = n.dim ? 0.12 : 0.55;
+      n.group.scale.setScalar(1 + k * 0.09);
+      if (flashK > 0) {
         n.wire.material.color.setHex(n.flashColor);
-        n.wire.material.opacity = (n.dim ? 0.12 : 0.55) + k * 0.45;
-        if (k === 0) { n.flashUntil = 0; n.wire.material.color.setHex(HEX[tierColor[layout.byId.get(n.id)?.tier] ?? 'accent']); }
+        n.wire.material.opacity = baseOp + flashK * 0.45;
+      } else if (hovK > 0) {
+        n.wire.material.color.setHex(0xf1f3f8);
+        n.wire.material.opacity = baseOp + 0.4;
+      } else {
+        n.wire.material.color.setHex(n.baseWireColor);
+        n.wire.material.opacity = baseOp;
       }
     }
     controls.update();
@@ -263,6 +336,14 @@
     controls.addEventListener('start', () => { controls.autoRotate = false; clearTimeout(idleTimer); });
     controls.addEventListener('end', () => { clearTimeout(idleTimer); idleTimer = setTimeout(() => { if (controls) controls.autoRotate = true; }, 9000); });
 
+    raycaster = new THREE.Raycaster();
+    pointer = new THREE.Vector2();
+    const el = renderer.domElement;
+    el.addEventListener('pointerdown', onPointerDown);
+    el.addEventListener('pointermove', onPointerMove);
+    el.addEventListener('pointerup', onPointerUp);
+    el.addEventListener('pointerleave', onPointerLeave);
+
     ready = true;
     build();
     fit();
@@ -285,6 +366,13 @@
     offBus?.();
     clearTimeout(idleTimer);
     ro?.disconnect();
+    if (renderer?.domElement) {
+      const el = renderer.domElement;
+      el.removeEventListener('pointerdown', onPointerDown);
+      el.removeEventListener('pointermove', onPointerMove);
+      el.removeEventListener('pointerup', onPointerUp);
+      el.removeEventListener('pointerleave', onPointerLeave);
+    }
     renderer?.setAnimationLoop(null);
     controls?.dispose();
     if (graph) { clearParticles(); disposeGroup(graph); }
@@ -295,5 +383,6 @@
 </script>
 
 <div class="flow-3d" bind:this={host} role="img" aria-label="3D">
+  <div class="tip3d" bind:this={tipEl}></div>
   <span class="hint3d muted">{t(lang, 'flowHint3D')}</span>
 </div>

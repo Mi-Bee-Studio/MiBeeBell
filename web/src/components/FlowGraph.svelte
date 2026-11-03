@@ -255,7 +255,7 @@
           {#await import('./FlowGraph3D.svelte')}
             <div class="flow-3d-wait muted"><span class="spin"></span> three.js…</div>
           {:then m}
-            <m.default {layout} {keep} {bus} {lang} {tierLabel} onfail={(msg) => { webglFail = msg; mode = '2d'; }} />
+            <m.default {layout} {keep} {bus} {lang} {tierLabel} onpick={(id) => toggleFocus(id)} onfail={(msg) => { webglFail = msg; mode = '2d'; }} />
           {:catch}
             <p class="form-err">three.js load failed</p>
           {/await}
