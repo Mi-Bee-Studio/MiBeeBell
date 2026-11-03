@@ -2,6 +2,7 @@
   import { api } from '../lib/api.js';
   import { t } from '../lib/i18n.js';
   import { toast } from '../lib/toast.js';
+  import { ruleSnapshot } from '../lib/editSnap.js';
   import Modal from '../components/Modal.svelte';
   import ConfirmDialog from '../components/ConfirmDialog.svelte';
   import EmptyState from '../components/EmptyState.svelte';
@@ -12,7 +13,9 @@
 
   let rules = $state([]);
   let channels = $state([]);   // available channel names for the picker
+  let loaded = $state(false);  // first-load gate → skeleton, no empty flash
   let editing = $state(null);  // rule object under edit
+  let editSnap = '';           // snapshot at open → Modal discard guard
   let confirmDel = $state(null);
   let saving = $state(false);
 
@@ -24,6 +27,7 @@
       rules = r.rules ?? [];
       channels = (c.channels ?? []).map((x) => x.Name);
     } catch (e) { toast.bad(e.message); }
+    finally { loaded = true; }
   }
 
   function blank() {
@@ -35,13 +39,14 @@
     };
   }
 
-  function startNew() { editing = blank(); }
+  function startNew() { editing = blank(); editSnap = ruleSnapshot(editing); }
 
   function edit(r) {
     editing = JSON.parse(JSON.stringify(r));
     if (!editing.Match) editing.Match = { source: '', type: '', severity_gte: '' };
     editing.Channels = editing.Channels ?? [];
     editing.EscalateTo = editing.EscalateTo ?? [];
+    editSnap = ruleSnapshot(editing);
   }
 
   // notification card → "create rule from this": prefill source/type
@@ -50,8 +55,12 @@
     editing = blank();
     editing.Match.source = p.Source ?? '';
     editing.Match.type = p.Type ?? p.SourceRef?.split('.').slice(0, 2).join('.') ?? '';
+    editSnap = ruleSnapshot(editing);
     onprefillconsumed?.();
   }
+
+  // discard guard for Esc / overlay / X: anything but the open-time snapshot
+  function isDirty() { return editing ? ruleSnapshot(editing) !== editSnap : false; }
 
   function toggleChannel(list, name) {
     const i = list.indexOf(name);
@@ -116,7 +125,13 @@
 
 <FlowGraph {lang} scope="rules" />
 
-{#if rules.length === 0}
+{#if !loaded}
+  <div class="grid2" aria-busy="true" aria-label="loading">
+    {#each Array(4) as _}
+      <div class="skel skel-card" style="height:120px"></div>
+    {/each}
+  </div>
+{:else if rules.length === 0}
   <EmptyState art="route" title={t(lang, 'emptyRuleTitle')} desc={t(lang, 'emptyRuleDesc')}>
     {#snippet action()}
       <button class="primary" onclick={startNew}>{t(lang, 'newRule')}</button>
@@ -170,7 +185,7 @@
 {/if}
 
 {#if editing}
-  <Modal title={editing.ID ? `#${editing.ID} · ${editing.Name}` : t(lang, 'newRule')} onclose={() => (editing = null)}>
+  <Modal title={editing.ID ? `#${editing.ID} · ${editing.Name}` : t(lang, 'newRule')} onclose={() => (editing = null)} dirty={isDirty} {lang}>
     <label class="lbl">{t(lang, 'ruleName')}<span class="req">*</span></label>
     <input bind:value={editing.Name} placeholder="night-duty" />
 
@@ -223,10 +238,6 @@
         <label class="lbl">{t(lang, 'escalateAfter')}</label>
         <input type="number" bind:value={editing.EscalateAfterSeconds} min="0" />
       </div>
-      <div>
-        <label class="lbl">{t(lang, 'priority')}</label>
-        <input type="number" bind:value={editing.Priority} />
-      </div>
     </div>
 
     {#if editing.EscalateAfterSeconds > 0}
@@ -249,8 +260,8 @@
       <span>{t(lang, editing.Enabled ? 'enabled' : 'disabled')}</span>
     </div>
 
-    {#snippet footer()}
-      <button onclick={() => (editing = null)}>{t(lang, 'cancel')}</button>
+    {#snippet footer(close)}
+      <button onclick={close}>{t(lang, 'cancel')}</button>
       <button class="primary" onclick={save} disabled={saving}>{saving ? t(lang, 'loading') : t(lang, 'save')}</button>
     {/snippet}
   </Modal>

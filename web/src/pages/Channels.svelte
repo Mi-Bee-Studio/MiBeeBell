@@ -3,6 +3,7 @@
   import { t } from '../lib/i18n.js';
   import { toast } from '../lib/toast.js';
   import { channelSchemas, schemaFor, fieldLabel } from '../lib/channelSchema.js';
+  import { channelSnapshot } from '../lib/editSnap.js';
   import Modal from '../components/Modal.svelte';
   import ConfirmDialog from '../components/ConfirmDialog.svelte';
   import EmptyState from '../components/EmptyState.svelte';
@@ -12,8 +13,10 @@
   let { lang = 'zh-CN' } = $props();
 
   let channels = $state([]);
+  let loaded = $state(false);  // first-load gate → skeleton, no empty flash
   let picking = $state(false);   // type-picker modal for "new"
   let editing = $state(null);    // {ID?, Name, Type, Enabled, fields, jsonMode, configText}
+  let editSnap = '';             // snapshot at open → Modal discard guard
   let confirmDel = $state(null);
   let saving = $state(false);
   let testing = $state('');      // channel name being tested
@@ -26,6 +29,7 @@
       const c = await api.listChannels();
       channels = c.channels ?? [];
     } catch (e) { toast.bad(e.message); }
+    finally { loaded = true; }
   }
 
   function healthOf(c) {
@@ -39,6 +43,7 @@
       fields: Object.fromEntries((schemaFor(type)?.fields ?? []).map((f) => [f.key, ''])),
       jsonMode: false, configText: '{}',
     };
+    editSnap = channelSnapshot(editing);
   }
 
   function edit(c) {
@@ -54,7 +59,11 @@
       configText: c.ConfigJSON || '{}',
       extraKeys: Object.keys(cfg).filter((k) => !fields.hasOwnProperty(k)),
     };
+    editSnap = channelSnapshot(editing);
   }
+
+  // discard guard for Esc / overlay / X — mode-independent content compare
+  function isDirty() { return editing ? channelSnapshot(editing) !== editSnap : false; }
 
   function syncJsonFromFields() {
     const cfg = { ...editing.fields };
@@ -93,7 +102,7 @@
     if (!editing.Name.trim()) { toast.bad(t(lang, 'requiredMissing')); return; }
     const miss = missingRequired();
     if (miss.length) { toast.bad(`${t(lang, 'requiredMissing')}: ${miss.join(', ')}`); return; }
-    if (editing.jsonMode && !safeJson()) { toast.bad('JSON parse error'); return; }
+    if (editing.jsonMode && !safeJson()) { toast.bad(t(lang, 'jsonParseErr')); return; }
     saving = true;
     try {
       const cfg = editing.jsonMode ? safeJson() : (() => {
@@ -159,7 +168,13 @@
 
 <FlowGraph {lang} scope="channels" />
 
-{#if channels.length === 0}
+{#if !loaded}
+  <div class="grid2" aria-busy="true" aria-label="loading">
+    {#each Array(4) as _}
+      <div class="skel skel-card" style="height:120px"></div>
+    {/each}
+  </div>
+{:else if channels.length === 0}
   <EmptyState art="antenna" title={t(lang, 'emptyChannelTitle')} desc={t(lang, 'emptyChannelDesc')}>
     {#snippet action()}
       <button class="primary" onclick={() => (picking = true)}>{t(lang, 'newChannel')}</button>
@@ -240,7 +255,7 @@
 {/if}
 
 {#if editing}
-  <Modal title={editing.ID ? `#${editing.ID} · ${editing.Name}` : `${t(lang, 'newChannel')} · ${typeMeta(editing.Type).label[lang === 'en-US' ? 'en' : 'zh']}`} onclose={() => (editing = null)}>
+  <Modal title={editing.ID ? `#${editing.ID} · ${editing.Name}` : `${t(lang, 'newChannel')} · ${typeMeta(editing.Type).label[lang === 'en-US' ? 'en' : 'zh']}`} onclose={() => (editing = null)} dirty={isDirty} {lang}>
     <label class="lbl">{t(lang, 'channelName')}<span class="req">*</span></label>
     <input bind:value={editing.Name} placeholder="wecom-ops" />
 
@@ -281,8 +296,8 @@
       </button>
     </div>
 
-    {#snippet footer()}
-      <button onclick={() => (editing = null)}>{t(lang, 'cancel')}</button>
+    {#snippet footer(close)}
+      <button onclick={close}>{t(lang, 'cancel')}</button>
       <button class="primary" onclick={save} disabled={saving}>{saving ? t(lang, 'loading') : t(lang, 'save')}</button>
     {/snippet}
   </Modal>

@@ -299,6 +299,14 @@ label.pk input { width: auto; accent-color: var(--accent-strong); }
 .modal .m-head .x { margin-left: auto; }
 .modal .m-body { padding: 6px 18px 16px; overflow-y: auto; }
 .modal .m-foot { display: flex; justify-content: flex-end; gap: var(--sp-2); padding: 12px 18px; border-top: 1px solid var(--border); }
+/* dirty-modal discard prompt — sits between body and footer */
+.discard-bar {
+  display: flex; align-items: center; gap: var(--sp-2);
+  padding: 10px 18px; border-top: 1px solid var(--border);
+  background: var(--warn-soft); color: var(--text-2); font-size: var(--fs-md);
+}
+.discard-bar svg.icon { color: var(--warn); flex: none; }
+.discard-bar .tx { flex: 1; min-width: 0; }
 
 /* right-side drawer (notification detail in M3) */
 .overlay.drawer-pos { place-items: stretch end; padding: 0; }
