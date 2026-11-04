@@ -17,7 +17,7 @@
 | nl-query | 自然语言查询告警历史 | 只读 API | 低 | 关 | 规划 v0.2.x |
 | vision-bridge | MiBeeNvr Vision CPAI 检测结果接入 | 摄取 enrichment | 低 | 关 | 规划 v0.2.x |
 
-## 受控管道介入（AI Gates）——安全设计（ADR-035）
+## 受控管道介入（AI Gates）——安全设计（ADR-036）
 
 打破"AI 永不 gate"的铁律需要五道防线，缺一不可：
 

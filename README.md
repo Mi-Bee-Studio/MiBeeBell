@@ -74,15 +74,21 @@ curl -X POST "http://192.168.1.10:9080/api/ingest/webhook/steward-xxxx" \
 
 ## 文档
 
-**设计已锁定（2026-10-23 owner 评审拍板，ADR 全量见决策记录）：**
+**用户侧：**
 
-- [总体架构](docs/architecture.md) · [管道设计（四道闸 + L0）](docs/pipeline.md) · [渠道适配器规范](docs/channels.md)
+- [用户手册](docs/user-guide.md)（安装/首装/界面导览/接入/FAQ，随发版附带）
+- [升级与迁移指南](docs/upgrade.md)（备份/升级/跨机迁移）
+- [故障排除手册](docs/troubleshooting.md)（按症状定位的展开版 runbook）
+
+**设计与开发侧（2026-10-23 owner 评审拍板，ADR 全量见决策记录）：**
+
+- [总体架构](docs/architecture.md) · [管道设计（闸门 + L0 算法层）](docs/pipeline.md) · [渠道适配器规范](docs/channels.md)
 - [扩展架构（渠道/算法/AI 接入模型）](docs/extensibility.md) · [质量规范（TDD + 85% 覆盖率门禁）](docs/quality.md) · [Mesh 高可用设计](docs/mesh.md)
 - [数据模型与配置](docs/data-model.md)（含 PostgreSQL 可迁移约束）· [API 契约](docs/api.md) · [v0.1 任务分解](docs/roadmap-v0.1.md)
 - [接入指南](docs/ingest-guide.md)（七类摄取入口 + Bell 信封契约 + 业界系统适配矩阵）
 - [可观测性](docs/observability.md)（OTel 接入 + AI 降级契约与熔断 runbook）
-- [决策记录 ADR](docs/decisions.md)
-- [集成指南：MiBeeNvr](docs/integrations/mibeenvr.md)（告警摄取直连 + 推荐规则包）
+- [决策记录 ADR](docs/decisions.md) · [AI 增强路线（L0/L1/L2 + 受控介入）](docs/ai-roadmap.md) · [内嵌决策模型](docs/decision-model.md)
+- [集成指南：MiBeeNvr](docs/integrations/mibeenvr.md)（告警摄取直连 + 推荐规则包）· [多团队接入约定](docs/multi-tenant.md)
 
 ## License
 
