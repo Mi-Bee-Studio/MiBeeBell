@@ -100,6 +100,7 @@ func TestGateLowConfidencePasses(t *testing.T) {
 }
 
 func TestGateFailOpenOnAnalyzerError(t *testing.T) {
+	errBefore := gateMetric("suppress", "error")
 	g := NewAIGate("suppress", config.AIGates{Enabled: true, Suppress: true, Shadow: false},
 		&fakeDecision{err: assert.AnError}, nil)
 	d, err := g.Process(context.Background(), gateEvent(), nil)
@@ -108,26 +109,33 @@ func TestGateFailOpenOnAnalyzerError(t *testing.T) {
 	assert.Equal(t, int64(1), g.Stats().Errors)
 	// rail 5: the failure lands in bell_ai_gate_total with the error label
 	// (not mislabeled "pass" — the audit decision parser matches "error:")
-	assert.Equal(t, 1.0, gateMetric("suppress", "error"))
+	assert.Equal(t, errBefore+1, gateMetric("suppress", "error"))
 }
 
 func TestGateMetricsCountEveryDecision(t *testing.T) {
-	// shadow + executed + pass paths each bump their own metric label
+	// bell_ai_gate_total is a package-global counter shared across tests —
+	// assert deltas, never absolutes.
+	before := map[string]float64{
+		"shadow":     gateMetric("suppress", "shadow"),
+		"suppressed": gateMetric("suppress", "suppressed"),
+		"passed":     gateMetric("suppress", "passed"),
+	}
+
 	hub := &recordingHub{}
 	shadow := NewAIGate("suppress", config.AIGates{Enabled: true, Suppress: true, Shadow: true, MinConfidence: 0.8},
 		&fakeDecision{choice: "false_alarm", conf: "0.95"}, hub)
 	_, _ = shadow.Process(context.Background(), gateEvent(), nil)
-	assert.Equal(t, 1.0, gateMetric("suppress", "shadow"))
+	assert.Equal(t, before["shadow"]+1, gateMetric("suppress", "shadow"))
 
 	exec := NewAIGate("suppress", config.AIGates{Enabled: true, Suppress: true, Shadow: false, MinConfidence: 0.8},
 		&fakeDecision{choice: "false_alarm", conf: "0.95"}, nil)
 	_, _ = exec.Process(context.Background(), gateEvent(), nil)
-	assert.Equal(t, 1.0, gateMetric("suppress", "suppressed"))
+	assert.Equal(t, before["suppressed"]+1, gateMetric("suppress", "suppressed"))
 
 	low := NewAIGate("suppress", config.AIGates{Enabled: true, Suppress: true, Shadow: false, MinConfidence: 0.8},
 		&fakeDecision{choice: "false_alarm", conf: "0.55"}, nil)
 	_, _ = low.Process(context.Background(), gateEvent(), nil)
-	assert.Equal(t, 1.0, gateMetric("suppress", "passed"))
+	assert.Equal(t, before["passed"]+1, gateMetric("suppress", "passed"))
 }
 
 func TestGateAggregateAndDispatch(t *testing.T) {

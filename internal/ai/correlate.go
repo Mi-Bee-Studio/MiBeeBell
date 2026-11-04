@@ -31,11 +31,11 @@ type CorrelateCluster struct {
 	// Signals is the count of correlated notifications in the cluster.
 	Signals int `json:"signals"`
 	// FirstSeen/LastSeen bound the cluster window.
-	FirstSeen time.Time     `json:"first_seen"`
-	LastSeen  time.Time     `json:"last_seen"`
-	Severity  string        `json:"severity"` // highest in cluster
-	Sources   []string      `json:"sources"`
-	Titles    []string      `json:"titles"` // capped, newest first
+	FirstSeen time.Time `json:"first_seen"`
+	LastSeen  time.Time `json:"last_seen"`
+	Severity  string    `json:"severity"` // highest in cluster
+	Sources   []string  `json:"sources"`
+	Titles    []string  `json:"titles"` // capped, newest first
 	// Cause is the LLM one-liner when providers exist, else an
 	// algorithmic summary ("N 条同源告警，持续 X 分钟").
 	Cause string `json:"cause"`
@@ -113,6 +113,12 @@ var sevRank = map[string]int{"info": 1, "warning": 2, "error": 3, "critical": 4}
 // Correlate clusters items (any order in) into probable-cause groups.
 // Pure function — the LLM annotation is a separate pass (AnnotateCauses)
 // so the algorithm stays unit-testable without any provider.
+//
+// Algorithm: sweep chronologically over a set of OPEN clusters; an item
+// joins the first open cluster it relates to (any member) when the gap
+// from that cluster's last item fits the window, else it opens a new
+// cluster. Keeping several clusters open means unrelated interleaved
+// traffic does not split an ongoing incident.
 func Correlate(items []CorrelateItem, cfg CorrelateConfig) []CorrelateCluster {
 	cfg = cfg.withDefaults()
 	if len(items) == 0 {
@@ -122,12 +128,24 @@ func Correlate(items []CorrelateItem, cfg CorrelateConfig) []CorrelateCluster {
 	copy(sorted, items)
 	sort.Slice(sorted, func(i, j int) bool { return sorted[i].CreatedAt.Before(sorted[j].CreatedAt) })
 
-	var clusters []CorrelateCluster
-	var cur []CorrelateItem
-	flush := func() {
-		if len(cur) == 0 {
-			return
+	var open [][]CorrelateItem
+	for _, it := range sorted {
+		placed := false
+		for i, cur := range open {
+			last := cur[len(cur)-1]
+			if it.CreatedAt.Sub(last.CreatedAt) <= cfg.Window && sameClusterAny(cur, it) {
+				open[i] = append(cur, it)
+				placed = true
+				break
+			}
 		}
+		if !placed {
+			open = append(open, []CorrelateItem{it})
+		}
+	}
+
+	clusters := make([]CorrelateCluster, 0, len(open))
+	for _, cur := range open {
 		c := CorrelateCluster{
 			Signals:   len(cur),
 			FirstSeen: cur[0].CreatedAt,
@@ -153,18 +171,7 @@ func Correlate(items []CorrelateItem, cfg CorrelateConfig) []CorrelateCluster {
 		}
 		c.Cause = algorithmicCause(c)
 		clusters = append(clusters, c)
-		cur = nil
 	}
-	for _, it := range sorted {
-		if len(cur) > 0 && (related(cur[len(cur)-1], it) || sameClusterAny(cur, it)) &&
-			it.CreatedAt.Sub(cur[len(cur)-1].CreatedAt) <= cfg.Window {
-			cur = append(cur, it)
-			continue
-		}
-		flush()
-		cur = []CorrelateItem{it}
-	}
-	flush()
 
 	// most significant first: signals desc, then newest
 	sort.SliceStable(clusters, func(i, j int) bool {
