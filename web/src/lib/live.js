@@ -61,7 +61,7 @@ export async function startLive({ fetchToken, createSource } = {}) {
     live.emit({ kind: 'status', connected: true });
   };
   es.onerror = () => scheduleReconnect({ fetchToken: mkToken, createSource: Ctor });
-  for (const kind of ['notification', 'delivery', 'escalation']) {
+  for (const kind of ['notification', 'delivery', 'escalation', 'ai_gate']) {
     es.addEventListener(kind, (e) => {
       let data = null;
       try { data = JSON.parse(e.data); } catch { data = {}; }

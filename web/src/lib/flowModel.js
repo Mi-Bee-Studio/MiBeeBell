@@ -38,17 +38,21 @@ export function tierOf(id) {
 // notification-center pipeline. null when AI is off (no analyzers) so
 // the graph stays three-tier. Count = tier-2 cloud calls today (the
 // only metered part of the AI layer); health: degraded/breaker → bad,
-// budget exhausted → warn, else ok.
+// budget exhausted → warn, else ok. ADR-036 pipeline gates ride along
+// (gates) so the node can show live intervention stats.
 export function aiNode(status) {
   if (!status || !Array.isArray(status.analyzers) || status.analyzers.length === 0) return null;
   const budget = Number(status.daily_budget ?? 0);
   const used = Number(status.tier2_used_today ?? 0);
   const health = (status.degraded || status.breaker_open) ? 'bad'
     : (budget > 0 && used >= budget) ? 'warn' : 'ok';
+  const gates = status.gates ?? {};
+  const gateTotal = Object.values(gates).reduce((s, g) => s + (g.suppress ?? 0) + (g.aggregate ?? 0) + (g.fast_lane ?? 0) + (g.shadowed ?? 0), 0);
   return {
     id: AI_ID, label: 'AI', kind: 'ai', tier: 'ai', count: used,
     enabled: !(status.degraded || status.breaker_open),
     health, budget, used,
+    gates, gateTotal,
     analyzers: status.analyzers.map((a) => ({
       name: a.name ?? '?', tier: Number(a.tier ?? 0),
       state: a.state ?? 'ok', fails: Number(a.consecutive_errors ?? 0),
