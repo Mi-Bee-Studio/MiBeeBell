@@ -57,6 +57,13 @@ var (
 	AIBreakerState = promauto.NewGaugeVec(prometheus.GaugeOpts{
 		Name: "bell_ai_breaker_state", Help: "AI analyzer breaker state (1 = current of closed|open|half_open).",
 	}, []string{"analyzer", "state"})
+
+	// AIGate counts ADR-036 pipeline-gate decisions by action and outcome
+	// (suppressed|aggregated|fast_lane|passed|shadow|error) — the fifth
+	// safety rail: every decision, shadows included, is observable.
+	AIGate = promauto.NewCounterVec(prometheus.CounterOpts{
+		Name: "bell_ai_gate_total", Help: "AI pipeline-gate decisions (ADR-036), by action and decision; shadow decisions included.",
+	}, []string{"action", "decision"})
 )
 
 // RegisterGaugeFunc adds a live gauge (bus backlog, pending escalations...).
