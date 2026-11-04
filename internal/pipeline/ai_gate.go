@@ -52,6 +52,8 @@ type GateStats struct {
 	Errors     int64 `json:"errors"`
 }
 
+// NewAIGate builds one intervention processor for the given action
+// (suppress | aggregate | dispatch).
 func NewAIGate(action string, cfg config.AIGates, analyzer bellapi.Analyzer, hub GateHub) *AIGate {
 	return &AIGate{
 		name:     "ai_gate_" + action,
@@ -62,14 +64,19 @@ func NewAIGate(action string, cfg config.AIGates, analyzer bellapi.Analyzer, hub
 	}
 }
 
+// Name is the registry identity.
 func (g *AIGate) Name() string { return g.name }
+
+// Stage places suppress on post_route (after silence/dedup/cooldown) and
+// the others on pre_dispatch, ahead of the enrich gate.
 func (g *AIGate) Stage() bellapi.Stage {
 	if g.action == "suppress" {
-		return bellapi.StagePostRoute // after silence/dedup/cooldown, before merge
+		return bellapi.StagePostRoute
 	}
 	return bellapi.StagePreDispatch
 }
 
+// Stats returns the live per-action counters.
 func (g *AIGate) Stats() GateStats {
 	g.mu.Lock()
 	defer g.mu.Unlock()
@@ -220,6 +227,8 @@ func (g *AIGate) actionBump(s *GateStats) {
 	}
 }
 
+// Process asks the decision analyzer and applies the five safety rails
+// (see the file header); fail-open on any analyzer error.
 func (g *AIGate) Process(ctx context.Context, ev *bellapi.Event, st bellapi.PipelineState) (bellapi.Decision, error) {
 	if !g.active() {
 		return bellapi.Decision{}, nil

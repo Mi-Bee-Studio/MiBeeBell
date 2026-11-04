@@ -3,14 +3,14 @@ package dispatch
 import (
 	"context"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/Mi-Bee-Studio/MiBeeBell/internal/channel"
 	"github.com/Mi-Bee-Studio/MiBeeBell/pkg/bellapi"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-
-	"github.com/Mi-Bee-Studio/MiBeeBell/internal/channel"
 )
 
 // captureChannel records the exact rendered message the dispatcher sends.
@@ -43,11 +43,11 @@ func init() {
 type stubRewriter struct {
 	out   bellapi.RenderedMessage
 	ok    bool
-	calls int
+	calls atomic.Int64 // written from delivery workers, read by the test
 }
 
 func (s *stubRewriter) Rewrite(_ context.Context, msg bellapi.RenderedMessage) (bellapi.RenderedMessage, bool) {
-	s.calls++
+	s.calls.Add(1)
 	out := s.out
 	// simulate the real contract: text-only replacement
 	out.SnapshotURL = msg.SnapshotURL
@@ -67,7 +67,7 @@ func TestRewriterTextReachesChannel(t *testing.T) {
 	persistNotif(t, db, n)
 	d.Notify(n, []string{"cap"}, nil)
 
-	require.Eventually(t, func() bool { return stub.calls == 1 }, 3*time.Second, 20*time.Millisecond)
+	require.Eventually(t, func() bool { return stub.calls.Load() == 1 }, 3*time.Second, 20*time.Millisecond)
 	require.Eventually(t, func() bool {
 		captured.mu.Lock()
 		defer captured.mu.Unlock()
@@ -92,7 +92,7 @@ func TestRewriterFailureSendsOriginal(t *testing.T) {
 	persistNotif(t, db, n)
 	d.Notify(n, []string{"cap"}, nil)
 
-	require.Eventually(t, func() bool { return stub.calls == 1 }, 3*time.Second, 20*time.Millisecond)
+	require.Eventually(t, func() bool { return stub.calls.Load() == 1 }, 3*time.Second, 20*time.Millisecond)
 	require.Eventually(t, func() bool {
 		captured.mu.Lock()
 		defer captured.mu.Unlock()
