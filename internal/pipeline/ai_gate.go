@@ -123,39 +123,9 @@ func (g *AIGate) minConf() float64 {
 	return 0.8 // ADR-036: gates demand more certainty than the enrich layer
 }
 
-type gateQuestion struct {
-	Instructions string
-	Criteria     map[string]string
-}
-
-func gateQuestionFor(action string) gateQuestion {
-	switch action {
-	case "suppress":
-		return gateQuestion{
-			Instructions: "这条告警是真实故障还是误报？（决定是否抑制本条通知——误判会丢失真实告警，不确定时必须选 needs_delivery）",
-			Criteria: map[string]string{
-				"false_alarm":    "明确误报：光影/树影/雨雪/噪点等环境干扰、重复探针的已知抖动、历史高频自动恢复",
-				"needs_delivery": "真实故障、持续异常、无法确认、或任何包含人员的画面——不确定时也选这个",
-			},
-		}
-	case "aggregate":
-		return gateQuestion{
-			Instructions: "这条告警与最近同源告警是否属于同一件事的重复噪音？（决定是否并入簇——误判会把不同故障混在一起）",
-			Criteria: map[string]string{
-				"same_cause": "与紧邻的同源告警明显同一原因（同一故障的持续/重试/连锁表现）",
-				"distinct":   "原因不同、或无法判断是否同源——不确定时选这个",
-			},
-		}
-	default: // dispatch
-		return gateQuestion{
-			Instructions: "这条告警需要立即送达（快车道），还是可以按普通队列处理？（影响送达时序，不改变是否送达）",
-			Criteria: map[string]string{
-				"fast_lane": "影响面大或正在恶化：关键设备离线、疑似入侵、数据丢失",
-				"normal":    "常规波动、单点恢复类、历史高频噪音——不确定时选这个",
-			},
-		}
-	}
-}
+// No per-gate typed question lives here anymore: gates reuse the tier-1
+// decision analyzer (see ask()), which asks its own triage question; the
+// gate only interprets the returned choice/confidence against its action.
 
 type gateAnswer struct {
 	Choice     string
