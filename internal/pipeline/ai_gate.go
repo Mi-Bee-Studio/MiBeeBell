@@ -277,7 +277,7 @@ func (g *AIGate) Process(ctx context.Context, ev *bellapi.Event, st bellapi.Pipe
 }
 
 func (g *AIGate) audit(ev *bellapi.Event, choice string, conf float64, reason string, shadow bool) {
-	decision := "pass"
+	decision := "passed"
 	switch {
 	case shadow:
 		decision = "shadow"
