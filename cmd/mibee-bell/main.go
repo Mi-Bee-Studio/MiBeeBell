@@ -330,6 +330,7 @@ func run(args []string) int {
 		logger.Info("ai analyzer enabled", "tier", 1, "name", d.Name,
 			"base_url", d.BaseURL, "model", d.Model, "daily_budget", cfg.AI.DailyBudget)
 	}
+	var l2Providers []*ai.OpenAICompat // same instances as analyzers, for NL query
 	for _, p := range cfg.AI.Providers {
 		key := p.APIKey
 		if strings.HasPrefix(key, secret.Prefix) {
@@ -348,10 +349,12 @@ func run(args []string) int {
 		if p.TimeoutSeconds == 0 {
 			timeout = ai.DefaultTimeout
 		}
-		analyzers = append(analyzers, ai.NewOpenAICompat(ai.ProviderConfig{
+		l2 := ai.NewOpenAICompat(ai.ProviderConfig{
 			Name: p.Name, BaseURL: p.BaseURL, APIKey: key, Model: p.Model,
 			Lang: p.Lang, Timeout: timeout,
-		}))
+		})
+		analyzers = append(analyzers, l2)
+		l2Providers = append(l2Providers, l2)
 		logger.Info("ai analyzer enabled", "tier", 2, "name", p.Name, "model", p.Model,
 			"daily_budget", cfg.AI.DailyBudget)
 	}
@@ -520,6 +523,9 @@ func run(args []string) int {
 			BaseCfg:  &cfg,
 			CfgPath:  *configPath,
 			AIStatus: runner.AIStatus,
+			AIQuery: func(ctx context.Context, q string, sources []string) (ai.QueryFilter, error) {
+				return ai.NLQueryFilter(ctx, l2Providers, q, time.Now(), sources)
+			},
 		}
 		if meshNode != nil {
 			mn := meshNode
