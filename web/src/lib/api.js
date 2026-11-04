@@ -48,7 +48,9 @@ export async function request(method, path, body, token) {
   const resp = await fetch(`api/v1${path}`, {
     method,
     headers,
-    body: body === undefined ? undefined : JSON.stringify(body),
+    // null body on a GET must stay bodyless too — JSON.stringify(null)
+    // would trip "Request with GET/HEAD method cannot have body".
+    body: body == null ? undefined : JSON.stringify(body),
   });
   if (resp.status === 401) {
     let msg = 'unauthorized';

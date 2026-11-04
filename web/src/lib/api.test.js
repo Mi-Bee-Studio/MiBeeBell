@@ -71,6 +71,18 @@ describe('login', () => {
     });
     expect((await setupStatus()).needs_setup).toBe(true);
   });
+
+  it('GET with a null body sends no request body (real fetch throws on GET+body)', async () => {
+    setToken('');
+    mockFetch(async (_url, opts) => {
+      // regression: JSON.stringify(null) === "null" used to be sent as a
+      // body on this GET — fetch throws "cannot have body" and the first-run
+      // setup form never appeared (Login fell back to the login wall).
+      expect(opts.body).toBeUndefined();
+      return { ok: true, status: 200, json: async () => ({ needs_setup: true }) };
+    });
+    expect((await setupStatus()).needs_setup).toBe(true);
+  });
 });
 
 describe('api paths', () => {
