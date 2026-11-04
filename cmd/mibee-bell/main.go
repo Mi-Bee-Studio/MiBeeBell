@@ -357,6 +357,17 @@ func run(args []string) int {
 	}
 
 	// Pipeline runner
+	// ADR-036: the pipeline gates ask the tier-1 decision backend (the same
+	// instance the enrich layer uses) — nil when AI is off, which leaves the
+	// gates armed but permanently fail-open (audited as errors).
+	var gateTierOne bellapi.Analyzer
+	for _, a := range analyzers {
+		if a.Tier() == 1 {
+			gateTierOne = a
+			break
+		}
+	}
+
 	runner := pipeline.NewRunner(pipeline.Config{
 		Store: db, Logger: logger, Lang: cfg.Render.DefaultLang, Esc: esc,
 		AI: pipeline.AIConfig{
@@ -388,6 +399,10 @@ func run(args []string) int {
 			},
 		},
 		PreRoute: preChain, PostRoute: postChain, PreDispatch: preDispatch,
+		Gates:        cfg.AI.Gates,
+		GateAnalyzer: gateTierOne,
+		GateMinConf:  cfg.AI.Gates.MinConfidence,
+		GateHub:      hub,
 		OnNotify: func(nctx context.Context, n *store.Notification, ev *bellapi.Event, rl *rule.Rule) {
 			metrics.NotificationsTotal.WithLabelValues(n.Severity).Inc()
 			hub.Publish("notification", n)
