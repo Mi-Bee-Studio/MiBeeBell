@@ -492,7 +492,12 @@ func run(args []string) int {
 	})
 
 	// Management API + auth (only when a password hash is configured)
-	if cfg.Auth.PasswordHash != "" {
+	// Management API mounts unconditionally: on a fresh install (no
+	// password hash yet) the first-run setup endpoints must be reachable,
+	// or the UI would dead-end on a login wall with no way in. Every
+	// authed route stays locked regardless — with an empty hash the auth
+	// manager verifies nothing, so only setup-status/setup answer.
+	{
 		apiCfg := api.Config{
 			DB: db, Hub: hub, Password: cfg.Auth.PasswordHash,
 			Auth:     auth.New(cfg.Auth.PasswordHash, node),

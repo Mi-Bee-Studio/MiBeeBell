@@ -267,6 +267,9 @@ func (h *Handler) setupPassword(w http.ResponseWriter, r *http.Request) {
 	}
 	h.password = hash
 	h.baseCfg.Auth.PasswordHash = hash
+	if h.auth != nil {
+		h.auth.Reset(hash) // arm the signing key before issuing tokens
+	}
 	token, err1 := h.auth.IssueToken()
 	stream, err2 := h.auth.IssueStreamToken()
 	if err1 != nil || err2 != nil {
