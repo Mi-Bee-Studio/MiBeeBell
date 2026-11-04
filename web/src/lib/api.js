@@ -99,6 +99,7 @@ export const api = {
   events: (q = '') => request('GET', `/events${q}`),
   notifications: (q = '') => request('GET', `/notifications${q}`),
   deliveries: (id) => request('GET', `/deliveries?notification_id=${encodeURIComponent(id)}`),
+  deliveryStats: (hours = 24) => request('GET', `/deliveries/stats?hours=${hours}`),
   listRules: () => request('GET', '/rules'),
   createRule: (r) => request('POST', '/rules', r),
   updateRule: (id, r) => request('PUT', `/rules/${id}`, r),

@@ -21,6 +21,7 @@
     shortLabel, createPulseBus, pulseColor, TIERS, pick, ruleId,
   } from '../lib/flowModel.js';
   import { nodeTipParts } from '../lib/flowView.js';
+  import { sceneFor, pipelineScene, switchyardScene, towerScene } from '../lib/flowScene.js';
   import Icon from './Icon.svelte';
 
   let { lang = 'zh-CN', notifications = null, scope = 'full' } = $props();
@@ -73,7 +74,7 @@
     } catch { /* flow degrades to config-only wiring */ }
   }
   $effect(() => { if (!Array.isArray(notifications)) loadNotes(); });
-  const topoTimer = setInterval(() => { loadTopo(); if (!Array.isArray(notifications)) loadNotes(); }, 120000);
+  const topoTimer = setInterval(() => { loadTopo(); loadStats(); if (!Array.isArray(notifications)) loadNotes(); }, 120000);
 
   const AUTO_FOLD = 7; // tiers larger than this fold until the user says otherwise
   const flow = $derived(scopeFlow(buildFlow({ rules, channels, notifications: notes }), scope));
@@ -107,6 +108,32 @@
   const keep = $derived(focusSet(view, focus));
   const empty = $derived(flow.sources.length + flow.rules.length + flow.channels.length === 0);
   const hasTraffic = $derived(flow.s2r.length > 0);
+
+  // ── per-page 3D scene (lib/flowScene) ───────────────────────────
+  // Each page renders a different world from the same layout: the
+  // notification center keeps the three-tier pipeline, the rules page
+  // gets the priority switchyard, the channels page the health towers.
+  // wrapped in a $derived so the compiler doesn't flag the init-time
+  // read of the `scope` prop (props are stable for a mounted instance)
+  const sceneName = $derived(sceneFor(scope));
+  // delivery outcomes feed the towers (channels page only)
+  let dstats = $state([]);
+  async function loadStats() {
+    if (scope !== 'channels') return;
+    try {
+      const r = await api.deliveryStats(24);
+      dstats = r.stats ?? [];
+    } catch { /* towers fall back to traffic-only heights */ }
+  }
+  loadStats();
+  const statsByLabel = $derived(Object.fromEntries(
+    dstats.map((s) => [s.Channel, { sent: s.Sent, failed: s.Failed, skipped: s.Skipped }]),
+  ));
+  const scene = $derived.by(() => {
+    if (sceneName === 'switchyard') return switchyardScene(layout);
+    if (sceneName === 'towers') return towerScene(layout, statsByLabel);
+    return pipelineScene(layout);
+  });
 
   $effect(() => {
     // a focused node that got folded away or removed clears the focus
@@ -338,7 +365,7 @@
           {#await import('./FlowGraph3D.svelte')}
             <div class="flow-3d-wait muted"><span class="spin"></span> three.js…</div>
           {:then m}
-            <m.default {layout} {keep} {bus} {lang} {tierLabel} {subject} onpick={(id) => toggleFocus(id)} onfail={(msg) => { webglFail = msg; mode = '2d'; }} />
+            <m.default {scene} {keep} {bus} {lang} {tierLabel} {subject} onpick={(id) => toggleFocus(id)} onfail={(msg) => { webglFail = msg; mode = '2d'; }} />
           {:catch}
             <p class="form-err">{t(lang, 'flowLoadFailed')}</p>
           {/await}

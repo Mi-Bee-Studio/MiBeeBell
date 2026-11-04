@@ -123,7 +123,7 @@
 <div class="page-head">
   <div>
     <h1><Icon name="route" size={19} /> {t(lang, 'navRules')}</h1>
-    <div class="sub">{rules.length} rule(s)</div>
+    <div class="sub">{rules.length} {t(lang, 'ruleCountUnit')}</div>
   </div>
   <button class="primary" onclick={startNew}><Icon name="plus" size={14} /> {t(lang, 'newRule')}</button>
 </div>

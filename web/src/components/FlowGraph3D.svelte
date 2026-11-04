@@ -1,12 +1,17 @@
 <script>
-  // three.js renderer for the flow panel — same layout + pulse bus as
-  // the SVG view, so switching modes never changes what the data means.
-  // Flat "glass pane" look: each tier is a translucent vertical pane at
-  // its own depth, nodes are textured cards with a wire box, edges are
-  // thin tubes (dashed lines for escalation), live pulses are spheres
-  // riding the curve. Unlit materials only — no lights, no shadows —
-  // which keeps a Raspberry-class browser happy and matches the 2D flat
-  // style. Interaction mirrors 2D: raycast picking makes hovering a card
+  // three.js renderer for the flow panel — three worlds from one model
+  // (geometry computed in lib/flowScene, pure and unit-tested):
+  //
+  //   pipeline    three translucent tiers at their own depth with the
+  //               live pulse bus riding the curves (notification center)
+  //   switchyard  rule tracks stacked top-down by priority, P-chips on
+  //               the left, dead rules dashed (rules page)
+  //   towers      channels standing on the ground, body split by
+  //               sent/failed/skipped, cap = health (channels page)
+  //
+  // Unlit materials only — no lights, no shadows — which keeps a
+  // Raspberry-class browser happy and matches the 2D flat style.
+  // Interaction mirrors 2D: raycast picking makes hovering a node
   // highlight it with a tooltip, and a click (not a drag) toggles the
   // same focus state the parent renders dimmed. This file is a lazy
   // chunk; nothing here loads until the user picks 3D.
@@ -17,46 +22,75 @@
   import { pulseColor } from '../lib/flowModel.js';
   import { nodeTipParts, isDragGesture } from '../lib/flowView.js';
 
-  let { layout, keep = null, bus, lang = 'zh-CN', tierLabel = (x) => x, subject = null, onpick, onfail } = $props();
+  let { scene, keep = null, bus, lang = 'zh-CN', tierLabel = (x) => x, subject = null, onpick, onfail } = $props();
 
-  const S = 0.05;                                  // svg units → world units
-  const Z = { sources: 5.5, rules: 0, channels: -5.5 };
   const HEX = { info: 0x5a9cf5, accent: 0xfb923c, ok: 0x3fb68b, bad: 0xe5656f, muted: 0x7d828f, border: 0x333851, grid: 0x262a38, grid2: 0x181b25 };
   const CSS = { info: '#5a9cf5', accent: '#fb923c', ok: '#3fb68b', bad: '#e5656f', muted: '#7d828f', text: '#e9e7e2', text2: '#b4b8c4', card: 'rgba(25,28,38,0.94)' };
   const tierColor = { sources: 'info', rules: 'accent', channels: 'ok' };
+  const SEG_CSS = { sent: CSS.ok, failed: CSS.bad, skipped: CSS.muted };
+  const SEG_HEX = { sent: HEX.ok, failed: HEX.bad, skipped: HEX.muted };
 
   let host, tipEl;
-  let renderer, scene, camera, controls;
-  let graph = null;            // THREE.Group holding nodes + edges (rebuilt on layout change)
-  let nodes = new Map();       // id → { group, card, wire, base:{x,y,z} }
+  let renderer, stage, camera, controls;
+  let graph = null;            // THREE.Group holding nodes + edges (rebuilt on scene change)
+  let nodes = new Map();       // id → { group, wire, dim, soft, baseWireColor }
   let edges = new Map();       // id → { curve, mesh }
+  let byId = new Map();        // id → world node (tooltip lookup)
+  let picks = [];              // raycast targets (all node meshes)
   const particles = [];        // { mesh, curve, t0, dur, toId, tone }
   let ro, idleTimer, driftTimer = 0, offBus, running = false, ready = false;
   let raycaster, pointer;      // picking
   let hoverId = null, downAt = null;
 
-  // ── helpers ─────────────────────────────────────────────────────
-  function world(n) {
-    return { x: (n.x - layout.width / 2) * S, y: -(n.y - layout.height / 2) * S, z: Z[n.tier] ?? 0, w: n.w * S, h: n.h * S };
+  // ── texture helpers ─────────────────────────────────────────────
+  function roundRect(g, x, y, w, h, r) {
+    g.beginPath();
+    g.moveTo(x + r, y); g.lineTo(x + w - r, y); g.quadraticCurveTo(x + w, y, x + w, y + r);
+    g.lineTo(x + w, y + h - r); g.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
+    g.lineTo(x + r, y + h); g.quadraticCurveTo(x, y + h, x, y + h - r);
+    g.lineTo(x, y + r); g.quadraticCurveTo(x, y, x + r, y); g.closePath();
   }
 
+  function nodeTone(n) {
+    if (n.ghost) return CSS.muted;
+    if (n.track && (n.dead || n.enabled === false)) return CSS.muted;
+    return CSS[tierColor[n.tier]] ?? CSS.text2;
+  }
+
+  // Card texture for pipeline nodes and switchyard tracks alike.
+  // Tracks add a "P<n>" priority chip on the left and go dashed when
+  // dead (enabled but never matched).
   function cardTexture(n, dim) {
-    const W = 512, H = Math.round(512 * n.h / n.w);
+    const W = 512, H = Math.max(64, Math.round(512 * n.h / n.w));
     const c = document.createElement('canvas');
     c.width = W; c.height = H;
     const g = c.getContext('2d');
-    const tone = n.ghost ? CSS.muted : CSS[tierColor[n.tier]];
-    const alpha = dim ? 0.35 : n.enabled === false || n.ghost ? 0.6 : 1;
+    const tone = nodeTone(n);
+    const alpha = dim ? 0.35 : n.dead ? 0.62 : n.enabled === false || n.ghost ? 0.6 : 1;
     g.globalAlpha = alpha;
-    const r = 18;
-    g.beginPath();
-    g.moveTo(r, 0); g.lineTo(W - r, 0); g.quadraticCurveTo(W, 0, W, r);
-    g.lineTo(W, H - r); g.quadraticCurveTo(W, H, W - r, H);
-    g.lineTo(r, H); g.quadraticCurveTo(0, H, 0, H - r);
-    g.lineTo(0, r); g.quadraticCurveTo(0, 0, r, 0); g.closePath();
+    roundRect(g, 0, 0, W, H, Math.min(18, H / 4));
     g.fillStyle = CSS.card; g.fill();
-    g.lineWidth = 4; g.strokeStyle = tone; g.stroke();
-    g.fillStyle = tone; g.fillRect(0, 10, 9, H - 20);
+    g.lineWidth = 4; g.strokeStyle = tone;
+    g.setLineDash(n.dead ? [16, 11] : []);
+    g.stroke();
+    g.setLineDash([]);
+    g.fillStyle = tone; g.fillRect(0, 8, 9, H - 16);
+
+    // priority chip (switchyard tracks)
+    let labelX = 34;
+    if (n.track) {
+      const chip = `P${n.priority ?? 100}`;
+      g.font = `700 ${Math.round(H * 0.42)}px ui-monospace, "Cascadia Code", Consolas, monospace`;
+      const cw = g.measureText(chip).width + 22;
+      g.fillStyle = tone;
+      roundRect(g, 22, H / 2 - H * 0.3, cw, H * 0.6, 8);
+      g.fill();
+      g.fillStyle = CSS.card;
+      g.textBaseline = 'middle';
+      g.fillText(chip, 33, H / 2 + 2);
+      labelX = 22 + cw + 14;
+    }
+
     if (n.agg) {
       g.setLineDash([10, 8]); g.lineWidth = 3; g.strokeStyle = tone;
       g.strokeRect(14, 12, W - 28, H - 24); g.setLineDash([]);
@@ -67,19 +101,50 @@
     g.textBaseline = 'middle';
     // keep the label clear of the right-aligned count badge: measure and
     // truncate on the actual canvas instead of a fixed char budget
-    const maxW = W - 34 - 76;
+    const maxW = W - labelX - 76;
     let label = String(label0);
     while (label.length > 1 && g.measureText(label).width > maxW) label = label.slice(0, -1);
     if (label !== String(label0)) label = `${label.slice(0, -1)}…`;
-    g.fillText(label, 34, H / 2 + 2);
+    g.fillText(label, labelX, H / 2 + 2);
     g.textAlign = 'right';
     g.fillStyle = tone;
     g.fillText(String(n.count), W - 28, H / 2 + 2);
     if (n.kind === 'channel' && !n.agg && !n.ghost) {
       const hw = g.measureText(String(n.count)).width;
-      g.beginPath(); g.arc(W - 48 - hw, H / 2, 8, 0, Math.PI * 2);
+      g.beginPath(); g.arc(W - 48 - hw, H / 2, Math.min(8, H * 0.18), 0, Math.PI * 2);
       g.fillStyle = n.health === 'ok' ? CSS.ok : n.health ? CSS.bad : CSS.muted; g.fill();
     }
+    const tex = new THREE.CanvasTexture(c);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.anisotropy = renderer?.capabilities?.getMaxAnisotropy?.() ?? 1;
+    return tex;
+  }
+
+  // Label plate floating above a tower: name + count, capped in health colour.
+  function towerLabelTexture(n, dim) {
+    const W = 512, H = 144;
+    const c = document.createElement('canvas');
+    c.width = W; c.height = H;
+    const g = c.getContext('2d');
+    const tone = CSS[n.cap] ?? CSS.muted;
+    g.globalAlpha = dim ? 0.35 : 1;
+    roundRect(g, 0, 0, W, H, 16);
+    g.fillStyle = CSS.card; g.fill();
+    g.lineWidth = 4; g.strokeStyle = tone; g.stroke();
+    g.fillStyle = tone; g.fillRect(0, 10, 9, H - 20);
+    g.fillStyle = tone;
+    g.beginPath(); g.arc(34, H / 2, 9, 0, Math.PI * 2); g.fill();
+    g.fillStyle = CSS.text;
+    g.font = '600 52px ui-monospace, "Cascadia Code", Consolas, "PingFang SC", "Microsoft YaHei", monospace';
+    g.textBaseline = 'middle';
+    const maxW = W - 70 - 110;
+    let label = String(n.label ?? '');
+    while (label.length > 1 && g.measureText(label).width > maxW) label = label.slice(0, -1);
+    if (label !== String(n.label ?? '')) label = `${label.slice(0, -1)}…`;
+    g.fillText(label, 56, H / 2 + 2);
+    g.textAlign = 'right';
+    g.fillStyle = tone;
+    g.fillText(String(n.count), W - 28, H / 2 + 2);
     const tex = new THREE.CanvasTexture(c);
     tex.colorSpace = THREE.SRGBColorSpace;
     tex.anisotropy = renderer?.capabilities?.getMaxAnisotropy?.() ?? 1;
@@ -99,71 +164,146 @@
     particles.length = 0;
   }
 
+  // ── node builders ───────────────────────────────────────────────
+  // Plain card (pipeline) / long track (switchyard): textured plane +
+  // wire box, both raycast targets.
+  function buildCard(n, dim, soft) {
+    const grp = new THREE.Group();
+    grp.position.set(n.x, n.y, n.z);
+    const card = new THREE.Mesh(
+      new THREE.PlaneGeometry(n.w, n.h),
+      new THREE.MeshBasicMaterial({ map: cardTexture(n, dim), transparent: true, opacity: soft ? 0.7 : 1, side: THREE.DoubleSide }),
+    );
+    card.userData.id = n.id;
+    grp.add(card);
+    picks.push(card);
+    if (n.track) {
+      // wider bed behind the track so the yard reads as rail lines
+      const bed = new THREE.Mesh(
+        new THREE.PlaneGeometry(n.w * 1.03, n.h * 1.75),
+        new THREE.MeshBasicMaterial({ color: HEX[n.dead || n.enabled === false ? 'muted' : tierColor[n.tier] ?? 'accent'], transparent: true, opacity: dim ? 0.04 : 0.1, side: THREE.DoubleSide, depthWrite: false }),
+      );
+      bed.position.z = -0.22;
+      grp.add(bed);
+    }
+    const baseWireColor = HEX[n.ghost || (n.track && (n.dead || n.enabled === false)) ? 'muted' : tierColor[n.tier] ?? 'muted'];
+    const wireMat = n.dead
+      ? new THREE.LineDashedMaterial({ color: baseWireColor, dashSize: 0.5, gapSize: 0.35, transparent: true, opacity: dim ? 0.12 : 0.5 })
+      : new THREE.LineBasicMaterial({ color: baseWireColor, transparent: true, opacity: dim ? 0.12 : soft ? 0.25 : 0.55 });
+    const wire = new THREE.LineSegments(
+      new THREE.EdgesGeometry(new THREE.BoxGeometry(n.w, n.h, 0.6)),
+      wireMat,
+    );
+    if (n.dead) wire.computeLineDistances();
+    wire.position.z = -0.3;
+    grp.add(wire);
+    return { group: grp, wire, baseWireColor, dim, soft };
+  }
+
+  // Ground-standing column: stacked outcome segments + health cap +
+  // floating label plate. The whole column is a pick target.
+  function buildTower(n, dim, soft) {
+    const grp = new THREE.Group();
+    grp.position.set(n.x, 0, n.z);
+    const bodyOp = dim ? 0.22 : soft ? 0.55 : 0.92;
+    let y = 0;
+    if (n.segments.length) {
+      for (const s of n.segments) {
+        const hSeg = Math.max(0.08, s.frac * n.height);
+        const m = new THREE.Mesh(
+          new THREE.BoxGeometry(n.w, Math.max(0.05, hSeg - 0.06), n.w),
+          new THREE.MeshBasicMaterial({ color: SEG_HEX[s.status] ?? HEX.muted, transparent: true, opacity: bodyOp }),
+        );
+        m.position.y = y + hSeg / 2;
+        m.userData.id = n.id;
+        grp.add(m); picks.push(m);
+        y += hSeg;
+      }
+    } else {
+      const m = new THREE.Mesh(
+        new THREE.BoxGeometry(n.w, n.height, n.w),
+        new THREE.MeshBasicMaterial({ color: HEX.muted, transparent: true, opacity: dim ? 0.18 : soft ? 0.45 : 0.5 }),
+      );
+      m.position.y = n.height / 2;
+      m.userData.id = n.id;
+      grp.add(m); picks.push(m);
+    }
+    // cap = health colour
+    const capTone = HEX[n.cap] ?? HEX.muted;
+    const cap = new THREE.Mesh(
+      new THREE.BoxGeometry(n.w + 0.7, 0.5, n.w + 0.7),
+      new THREE.MeshBasicMaterial({ color: capTone, transparent: true, opacity: dim ? 0.3 : 1 }),
+    );
+    cap.position.y = n.height + 0.25;
+    cap.userData.id = n.id;
+    grp.add(cap); picks.push(cap);
+    // label plate above the cap
+    const label = new THREE.Mesh(
+      new THREE.PlaneGeometry(6.6, 1.86),
+      new THREE.MeshBasicMaterial({ map: towerLabelTexture(n, dim), transparent: true, opacity: soft ? 0.7 : 1, side: THREE.DoubleSide }),
+    );
+    label.position.set(0, n.height + 2.2, 0);
+    label.userData.id = n.id;
+    grp.add(label); picks.push(label);
+    // wire box around the column for hover / flash feedback
+    const wire = new THREE.LineSegments(
+      new THREE.EdgesGeometry(new THREE.BoxGeometry(n.w + 0.18, n.height, n.w + 0.18)),
+      new THREE.LineBasicMaterial({ color: capTone, transparent: true, opacity: dim ? 0.12 : soft ? 0.25 : 0.55 }),
+    );
+    wire.position.y = n.height / 2;
+    grp.add(wire);
+    return { group: grp, wire, baseWireColor: capTone, dim, soft, tower: true };
+  }
+
   // ── scene build ─────────────────────────────────────────────────
   function build() {
-    if (!scene) return;
-    if (graph) { clearParticles(); scene.remove(graph); disposeGroup(graph); }
+    if (!stage || !scene) return;
+    if (graph) { clearParticles(); stage.remove(graph); disposeGroup(graph); }
     graph = new THREE.Group();
-    nodes = new Map(); edges = new Map();
-    const hw = layout.height * S;
-    const ww = layout.width * S;
-
-    // tier panes — the "layers" cue
-    for (const tier of ['sources', 'rules', 'channels']) {
-      const col = layout.nodes.find((n) => n.tier === tier);
-      if (!col) continue;
-      const p = world(col);
-      const pane = new THREE.Mesh(
-        new THREE.PlaneGeometry(p.w * 1.35, hw + 3.2),
-        new THREE.MeshBasicMaterial({ color: HEX[tierColor[tier]], transparent: true, opacity: 0.045, side: THREE.DoubleSide, depthWrite: false }),
-      );
-      pane.position.set(p.x, 0, p.z - 0.35);
-      graph.add(pane);
-      const frame = new THREE.LineSegments(new THREE.EdgesGeometry(pane.geometry), new THREE.LineBasicMaterial({ color: HEX[tierColor[tier]], transparent: true, opacity: 0.22 }));
-      frame.position.copy(pane.position);
-      graph.add(frame);
-    }
+    nodes = new Map(); edges = new Map(); picks = [];
+    byId = new Map(scene.nodes.map((n) => [n.id, n]));
 
     // floor grid
-    const gridH = new THREE.GridHelper(Math.max(ww, 40) + 24, 28, HEX.grid, HEX.grid2);
-    gridH.position.y = -hw / 2 - 2.6;
-    graph.add(gridH);
+    const grid = new THREE.GridHelper(Math.max(scene.hw, 30) + 24, 28, HEX.grid, HEX.grid2);
+    grid.position.y = scene.ground;
+    graph.add(grid);
 
-    // nodes — non-subject tiers on a scoped page render softened
-    for (const n of layout.nodes) {
-      const p = world(n);
-      const dim = !!keep && !keep.has(n.id);
-      const soft = !!subject && n.tier !== subject;
-      const grp = new THREE.Group();
-      grp.position.set(p.x, p.y, p.z);
-      const card = new THREE.Mesh(
-        new THREE.PlaneGeometry(p.w, p.h),
-        new THREE.MeshBasicMaterial({ map: cardTexture(n, dim), transparent: true, opacity: soft ? 0.7 : 1, side: THREE.DoubleSide }),
-      );
-      card.userData.id = n.id; // raycast target → focus/hover
-      grp.add(card);
-      const baseWireColor = HEX[n.ghost ? 'muted' : tierColor[n.tier]];
-      const wire = new THREE.LineSegments(
-        new THREE.EdgesGeometry(new THREE.BoxGeometry(p.w, p.h, 0.6)),
-        new THREE.LineBasicMaterial({ color: baseWireColor, transparent: true, opacity: dim ? 0.12 : soft ? 0.25 : 0.55 }),
-      );
-      wire.position.z = -0.3;
-      grp.add(wire);
-      graph.add(grp);
-      nodes.set(n.id, { group: grp, card, wire, base: p, dim, soft, baseWireColor });
+    // tier panes — the "layers" cue (pipeline world only)
+    if (scene.kind === 'pipeline') {
+      for (const tier of ['sources', 'rules', 'channels']) {
+        const col = scene.nodes.find((n) => n.tier === tier);
+        if (!col) continue;
+        const pane = new THREE.Mesh(
+          new THREE.PlaneGeometry(col.w * 1.35, scene.hw + 3.2),
+          new THREE.MeshBasicMaterial({ color: HEX[tierColor[tier]], transparent: true, opacity: 0.045, side: THREE.DoubleSide, depthWrite: false }),
+        );
+        pane.position.set(col.x, 0, col.z - 0.35);
+        graph.add(pane);
+        const frame = new THREE.LineSegments(new THREE.EdgesGeometry(pane.geometry), new THREE.LineBasicMaterial({ color: HEX[tierColor[tier]], transparent: true, opacity: 0.22 }));
+        frame.position.copy(pane.position);
+        graph.add(frame);
+      }
     }
 
-    // edges
-    for (const e of layout.edges) {
-      const a = nodes.get(e.from)?.base;
-      const b = nodes.get(e.to)?.base;
-      if (!a || !b) continue;
-      const p0 = new THREE.Vector3(a.x + a.w / 2, a.y, a.z);
-      const p1 = new THREE.Vector3(b.x - b.w / 2, b.y, b.z);
-      const dx = (p1.x - p0.x) * 0.45;
-      const curve = new THREE.CubicBezierCurve3(p0, new THREE.Vector3(p0.x + dx, p0.y, p0.z), new THREE.Vector3(p1.x - dx, p1.y, p1.z), p1);
+    // nodes — non-subject tiers on a scoped page render softened
+    for (const n of scene.nodes) {
+      const dim = !!keep && !keep.has(n.id);
+      const soft = !!subject && n.tier !== subject;
+      const rec = n.tower ? buildTower(n, dim, soft) : buildCard(n, dim, soft);
+      graph.add(rec.group);
+      nodes.set(n.id, { ...rec, base: n });
+    }
+
+    // edges (control points come from the scene geometry)
+    for (const e of scene.edges) {
+      const p0 = new THREE.Vector3(...e.p0);
+      const c1 = new THREE.Vector3(...e.c1);
+      const c2 = new THREE.Vector3(...e.c2);
+      const p3 = new THREE.Vector3(...e.p3);
+      const curve = new THREE.CubicBezierCurve3(p0, c1, c2, p3);
       const dim = !!keep && !(keep.has(e.from) && keep.has(e.to));
-      const color = HEX[e.esc ? 'accent' : tierColor[nodes.get(e.from) ? layout.byId.get(e.from).tier : 'rules']];
+      const fromTier = byId.get(e.from)?.tier ?? 'rules';
+      const color = HEX[e.esc ? 'accent' : tierColor[fromTier] ?? 'info'];
       let mesh;
       if (e.esc) {
         const geo = new THREE.BufferGeometry().setFromPoints(curve.getPoints(48));
@@ -179,7 +319,7 @@
       graph.add(mesh);
       edges.set(e.id, { curve, mesh });
     }
-    scene.add(graph);
+    stage.add(graph);
     if (hoverId && !nodes.has(hoverId)) setHover(null); // focused/hovered node folded away
   }
 
@@ -190,7 +330,7 @@
     pointer.x = ((ev.clientX - r.left) / r.width) * 2 - 1;
     pointer.y = -((ev.clientY - r.top) / r.height) * 2 + 1;
     raycaster.setFromCamera(pointer, camera);
-    const hits = raycaster.intersectObjects([...nodes.values()].map((n) => n.card), false);
+    const hits = raycaster.intersectObjects(picks, false);
     return hits.length ? hits[0].object.userData.id ?? null : null;
   }
 
@@ -198,7 +338,7 @@
     hoverId = id;
     if (renderer?.domElement) renderer.domElement.style.cursor = id ? 'pointer' : '';
     if (!id || !tipEl) { if (tipEl) tipEl.classList.remove('on'); return; }
-    const p = nodeTipParts(layout.byId.get(id), tierLabel);
+    const p = nodeTipParts(byId.get(id), tierLabel);
     if (!p) return;
     // same bit order as the 2D <title> (lib/flowView.nodeTipParts)
     const bits = [p.label, `${p.count}`];
@@ -316,7 +456,7 @@
       }
     }
     controls.update();
-    renderer.render(scene, camera);
+    renderer.render(stage, camera);
   }
 
   function fit() {
@@ -326,6 +466,15 @@
     renderer.setSize(w, h, false);
     camera.aspect = w / h;
     camera.updateProjectionMatrix();
+  }
+
+  // Per-world starting camera: the pipeline looks down its diagonal,
+  // the switchyard squares up to the track stack, the towers get a
+  // low angle that makes height comparison natural.
+  function camFor(s) {
+    if (s.kind === 'switchyard') return { pos: [0, Math.max(3, s.hw * 0.28), Math.max(38, s.hw * 3.6)], target: [0, 0, 0] };
+    if (s.kind === 'towers') return { pos: [0, 7, Math.max(32, s.hw * 0.8)], target: [0, 3.5, 0] };
+    return { pos: [s.ww * 0.28, s.hw * 0.45 + 5, 46], target: [0, 0, 0] };
   }
 
   onMount(() => {
@@ -342,15 +491,15 @@
     renderer.domElement.style.height = '100%';
     host.appendChild(renderer.domElement);
 
-    scene = new THREE.Scene();
+    stage = new THREE.Scene();
     camera = new THREE.PerspectiveCamera(38, 16 / 9, 0.1, 500);
-    const hw = layout.height * S;
-    camera.position.set(layout.width * S * 0.28, hw * 0.45 + 5, 46);
+    const cam = camFor(scene);
+    camera.position.set(...cam.pos);
     // one reduced-motion check drives every autonomous movement: camera
     // auto-orbit and the ambient drift particles (spawned below).
     const reduceMotion = !!globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
     controls = new OrbitControls(camera, renderer.domElement);
-    controls.target.set(0, 0, 0);
+    controls.target.set(...cam.target);
     controls.enableDamping = true;
     controls.dampingFactor = 0.08;
     controls.autoRotate = !reduceMotion;
@@ -385,10 +534,10 @@
     }
   });
 
-  // rebuild when the layout or the focus set changes (both change the
+  // rebuild when the scene or the focus set changes (both change the
   // textures / opacities, cheap at these node counts)
   $effect(() => {
-    layout; keep;
+    scene; keep;
     if (ready) build();
   });
 
@@ -410,11 +559,11 @@
     if (graph) { clearParticles(); disposeGroup(graph); }
     renderer?.dispose();
     renderer?.domElement?.remove();
-    renderer = scene = camera = controls = graph = null;
+    renderer = stage = camera = controls = graph = null;
   });
 </script>
 
 <div class="flow-3d" bind:this={host} role="img" aria-label={t(lang, 'flowAria3D')}>
   <div class="tip3d" bind:this={tipEl}></div>
-  <span class="hint3d muted">{t(lang, 'flowHint3D')}</span>
+  <span class="hint3d muted">{t(lang, scene.kind === 'switchyard' ? 'flowHint3DSwitch' : scene.kind === 'towers' ? 'flowHint3DTowers' : 'flowHint3D')}</span>
 </div>

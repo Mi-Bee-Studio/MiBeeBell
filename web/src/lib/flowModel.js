@@ -82,11 +82,12 @@ export function buildFlow({ rules = [], channels = [], notifications = [] } = {}
       escalates: (pick(r, 'EscalateTo') ?? []).length > 0,
       channels: pick(r, 'Channels') ?? [],
       escalateTo: pick(r, 'EscalateTo') ?? [],
+      priority: Number(pick(r, 'Priority') ?? 100), // scene ordering (switchyard)
     });
   }
   for (const [rid, count] of ruleCount) {
     if (!seenRules.has(rid)) {
-      ruleNodes.push({ id: ruleId(rid), label: `#${rid}`, kind: 'rule', count, enabled: false, ghost: true, channels: [], escalateTo: [] });
+      ruleNodes.push({ id: ruleId(rid), label: `#${rid}`, kind: 'rule', count, enabled: false, ghost: true, channels: [], escalateTo: [], priority: 100 });
     }
   }
 

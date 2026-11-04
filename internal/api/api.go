@@ -75,6 +75,7 @@ func (h *Handler) Register(mux *http.ServeMux) {
 	mux.HandleFunc("/api/v1/notifications", h.authed(h.listNotifications))
 	mux.HandleFunc("/api/v1/notifications/", h.authed(h.notificationsByID))
 	mux.HandleFunc("/api/v1/deliveries", h.authed(h.listDeliveries))
+	mux.HandleFunc("/api/v1/deliveries/stats", h.authed(h.deliveryStats))
 	mux.HandleFunc("/api/v1/rules", h.authed(h.rules))
 	mux.HandleFunc("/api/v1/rules/", h.authed(h.rulesByID))
 	mux.HandleFunc("/api/v1/channels", h.authed(h.channels))
@@ -261,6 +262,30 @@ func (h *Handler) listDeliveries(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"deliveries": rows})
+}
+
+// deliveryStats serves GET /api/v1/deliveries/stats?hours=N — per-channel
+// sent/failed/skipped counters for the channel health towers (default
+// window 24h, clamped to the 30d delivery retention).
+func (h *Handler) deliveryStats(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		writeErr(w, http.StatusMethodNotAllowed, "method", "GET only")
+		return
+	}
+	hours, err := strconv.Atoi(r.URL.Query().Get("hours"))
+	if err != nil || hours <= 0 {
+		hours = 24
+	}
+	if hours > 24 * 30 {
+		hours = 24 * 30
+	}
+	since := time.Now().Add(-time.Duration(hours) * time.Hour).UnixMilli()
+	rows, err := h.db.ListDeliveryStats(r.Context(), since)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "db", err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"stats": rows})
 }
 
 // ── rules CRUD ─────────────────────────────────────────────────────────

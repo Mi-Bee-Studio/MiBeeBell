@@ -73,6 +73,17 @@ describe('api paths', () => {
     const r = await api.deliveries('e1');
     expect(r.deliveries).toHaveLength(1);
   });
+
+  it('deliveryStats GETs /deliveries/stats with the hours window', async () => {
+    setToken('TK');
+    mockFetch(async (url, opts) => {
+      expect(url).toBe('api/v1/deliveries/stats?hours=24');
+      expect(opts.headers.Authorization).toBe('Bearer TK');
+      return { ok: true, status: 200, json: async () => ({ stats: [] }) };
+    });
+    const r = await api.deliveryStats(24);
+    expect(r.stats).toEqual([]);
+  });
 });
 
 describe('session-loss bus (401 → login)', () => {

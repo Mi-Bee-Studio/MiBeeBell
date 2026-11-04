@@ -5,7 +5,7 @@ import {
 } from './flowModel.js';
 
 const RULES = [
-  { ID: 1, Name: 'nvr-all', Match: { source: 'mibee-nvr' }, Channels: ['scout'], EscalateTo: ['sms'], Enabled: true },
+  { ID: 1, Name: 'nvr-all', Match: { source: 'mibee-nvr' }, Channels: ['scout'], EscalateTo: ['sms'], Enabled: true, Priority: 10 },
   { ID: 2, Name: 'quiet', Match: {}, Channels: [], EscalateTo: [], Enabled: false },
 ];
 const CHANNELS = [
@@ -35,6 +35,13 @@ describe('buildFlow', () => {
 
   it('keeps zero-count rules from the list', () => {
     expect(f.rules.find((r) => r.id === 'rule:2')?.count).toBe(0);
+  });
+
+  it('carries priority (default 100) for scene ordering', () => {
+    expect(f.rules.find((r) => r.id === 'rule:1')?.priority).toBe(10);
+    expect(f.rules.find((r) => r.id === 'rule:2')?.priority).toBe(100);
+    const ghost = f.rules.find((r) => r.id === 'rule:7');
+    expect(ghost?.priority).toBe(100, 'ghost rules fall back to the default priority');
   });
 
   it('builds s2r edges weighted by notifications', () => {
