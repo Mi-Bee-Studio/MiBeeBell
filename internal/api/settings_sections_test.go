@@ -154,3 +154,36 @@ func TestSettingsAIBreakerFields(t *testing.T) {
 		`{"ai":{"daily_budget":50,"breaker_failure_threshold":99},"enrich":[]}`)
 	assert.Equal(t, http.StatusBadRequest, w2.Code)
 }
+
+func TestSettingsAIGatesAndRewriteRoundTrip(t *testing.T) {
+	mux, token, cfgPath := newSettingsAPI(t)
+	// PUT with gates + rewrite sections
+	w, _ := sectionReq(t, mux, token, http.MethodPut, "/api/v1/settings/ai",
+		`{"ai":{"daily_budget":50,
+		  "decision":{"enabled":true,"embedded":true},
+		  "gates":{"enabled":true,"shadow":true,"suppress":true,"aggregate":false,"dispatch":false,"min_confidence":0.85},
+		  "rewrite":{"enabled":true,"instructions":"简洁中文，先结论后动作"},
+		  "providers":[]},
+		 "enrich":[]}`)
+	require.Equal(t, http.StatusOK, w.Code)
+
+	// persisted to yaml
+	raw, err := os.ReadFile(cfgPath)
+	require.NoError(t, err)
+	assert.Contains(t, string(raw), "suppress: true")
+	assert.Contains(t, string(raw), "min_confidence: 0.85")
+	assert.Contains(t, string(raw), "简洁中文，先结论后动作")
+
+	// GET returns the same shape (snake_case wire format)
+	w2, body := sectionReq(t, mux, token, http.MethodGet, "/api/v1/settings/ai", "")
+	require.Equal(t, http.StatusOK, w2.Code)
+	ai := body["ai"].(map[string]any)
+	gates := ai["gates"].(map[string]any)
+	assert.Equal(t, true, gates["enabled"])
+	assert.Equal(t, true, gates["shadow"])
+	assert.Equal(t, true, gates["suppress"])
+	assert.Equal(t, 0.85, gates["min_confidence"])
+	rw := ai["rewrite"].(map[string]any)
+	assert.Equal(t, true, rw["enabled"])
+	assert.Contains(t, rw["instructions"], "简洁中文")
+}

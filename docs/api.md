@@ -85,6 +85,40 @@ ADR-032 的"可发现"面：每个已挂载 analyzer 的实时健康 + tier-2 �
 `state` ∈ `ok` | `degraded`（有失败但未开熔断）| `half_open`（试探中）| `breaker_open`。**挂载未调用的分析器也从启动起列出**（零统计 `ok` 行）——健康卡不会等首个事件才出现。
 通知对象（`GET /api/v1/notifications` 条目）新增 `AIStatus`（降级标注，空 = 健康）与 `TraceID`（OTel 管道 trace，见 [observability.md](observability.md)）。
 
+ADR-036 管道 gate 开启时，响应另含 `gates` 节——每个介入点（suppress/aggregate/dispatch）的开关/观察态与实时计数：
+
+```json
+"gates": {
+  "suppress": { "enabled": true, "shadow": true, "suppress": 3, "aggregate": 0,
+                "fast_lane": 0, "passed": 41, "shadowed": 44, "errors": 0 }
+}
+```
+
+同名指标 `bell_ai_gate_total{action,decision}`（suppressed|aggregated|fast_lane|passed|shadow|error，shadow 决策也计入）与 `bell_ai_rewrite_total{result}`（文案重写 ok|error）导出于 `/metrics`。
+
+### 2.2.2 自然语言查询（POST `/api/v1/ai/query`，ai-roadmap nl-query）
+
+`{"q":"昨天的严重告警"}` → tier-2 LLM 把问题翻译成结构化过滤器并对最近 400 条执行（**模型只看问题与来源词表，永不接触告警内容**）：
+
+```json
+{ "filter": { "since_hours": 24, "severity": "critical", "source": "mibee-nvr" },
+  "total": 3, "notifications": [ …最多 50 条… ] }
+```
+
+过滤器逐项钳制（时间窗 ≤720h、severity 白名单、关键词 ≤80 字）。无 L2 provider `503 no_l2`；翻译失败 `502 ai_failed`。UI 入口：通知中心工具栏「AI」。
+
+### 2.2.3 根因关联（GET `/api/v1/ai/correlate?hours=24`，ai-roadmap correlate）
+
+近期通知按时间邻近 + 来源/引用关系聚成「事件簇」，每簇返回计数/最高严重度/来源/标题摘要/时间窗与一句话原因（配置 L2 时 AI 注解，否则算法摘要）。只读分析，不改动数据。UI 入口：通知中心工具栏「根因」图标。
+
+### 2.2.4 AI 文案重写（`ai.rewrite`，默认关，ai-roadmap rewrite）
+
+设置 → AI →「AI 文案重写」开启后，投递前由 LLM 重写标题/正文为简洁可执行版本：**只改文案**，严重度/快照/ID 不动；原始通知永久保留在历史；AI 失败自动回退模板原文（`bell_ai_rewrite_total{result=error}` 可观测）。风格指令可配置（留空用内置默认：保持原语言、不编造事实）。
+
+### 2.2.5 Vision 桥接预设（ai-roadmap vision-bridge）
+
+设置 → AI → HTTP 打标服务 →「从预设新建 → MiBeeNvr AI 检测打标」：按 [vision.md](integrations/vision.md) 的打标契约预填（URL/凭证由实例填写，预设不携带任何主机地址）。任何实现该契约的 HTTP 服务都能把检测结果标签注入通知。
+
 ### 2.2.1 通用 webhook 摄取的安全行为
 
 - 每令牌**限速**：令牌桶突发 120、持续 5/s（≈300/分钟）——超限 `429 {"error":{"code":"rate_limited"}}` + `Retry-After: 1`；合法重扫风暴远低于此

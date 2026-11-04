@@ -19,6 +19,7 @@ import (
 	"sync"
 
 	"github.com/Mi-Bee-Studio/MiBeeBell/internal/config"
+	"github.com/Mi-Bee-Studio/MiBeeBell/internal/metrics"
 	"github.com/Mi-Bee-Studio/MiBeeBell/pkg/bellapi"
 )
 
@@ -276,10 +277,7 @@ func (g *AIGate) Process(ctx context.Context, ev *bellapi.Event, st bellapi.Pipe
 }
 
 func (g *AIGate) audit(ev *bellapi.Event, choice string, conf float64, reason string, shadow bool) {
-	if g.hub == nil {
-		return
-	}
-	decision := "pass"
+	decision := "passed"
 	switch {
 	case shadow:
 		decision = "shadow"
@@ -289,8 +287,14 @@ func (g *AIGate) audit(ev *bellapi.Event, choice string, conf float64, reason st
 		decision = "aggregated"
 	case strings.Contains(reason, "[fast_lane]"):
 		decision = "fast_lane"
-	case strings.HasPrefix(reason, "ai_gate: error"):
+	case strings.HasPrefix(reason, "error:"), strings.HasPrefix(reason, "ai_gate: error"):
 		decision = "error"
+	}
+	// rail 5: every decision — shadows included — lands in the metric, hub
+	// or no hub (metrics are not conditional on SSE being wired).
+	metrics.AIGate.WithLabelValues(g.action, decision).Inc()
+	if g.hub == nil {
+		return
 	}
 	g.hub.Publish("ai_gate", map[string]any{
 		"action": g.action, "decision": decision, "choice": choice,

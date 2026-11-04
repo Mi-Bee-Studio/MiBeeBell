@@ -135,3 +135,53 @@ func parseEnrichment(content string) (bellapi.Enrichment, error) {
 // Timeout declares this provider's call ceiling (settings timeout_seconds)
 // so the enrich gate does not clip it at the 2s iron-rule default.
 func (o *OpenAICompat) Timeout() time.Duration { return o.cfg.Timeout }
+
+// Chat is a raw one-shot completion shared by non-pipeline callers
+// (natural-language query translation). Analyze keeps its own prompt
+// assembly; this is the generic system+user → content path.
+func (o *OpenAICompat) Chat(ctx context.Context, system, user string, maxTokens int) (string, error) {
+	body, err := json.Marshal(map[string]any{
+		"model": o.cfg.Model,
+		"messages": []map[string]string{
+			{"role": "system", "content": system},
+			{"role": "user", "content": user},
+		},
+		"temperature": 0,
+		"max_tokens":  maxTokens,
+	})
+	if err != nil {
+		return "", fmt.Errorf("%s: marshal request: %w", o.Name(), err)
+	}
+	url := strings.TrimRight(o.cfg.BaseURL, "/") + "/chat/completions"
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(body))
+	if err != nil {
+		return "", fmt.Errorf("%s: build request: %w", o.Name(), err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	if o.cfg.APIKey != "" {
+		req.Header.Set("Authorization", "Bearer "+o.cfg.APIKey)
+	}
+	resp, err := o.client.Do(req)
+	if err != nil {
+		return "", fmt.Errorf("%s: call %s: %w", o.Name(), url, err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusOK {
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
+		return "", fmt.Errorf("%s: status %d from %s", o.Name(), resp.StatusCode, url)
+	}
+	var completion struct {
+		Choices []struct {
+			Message struct {
+				Content string `json:"content"`
+			} `json:"message"`
+		} `json:"choices"`
+	}
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 4<<20)).Decode(&completion); err != nil {
+		return "", fmt.Errorf("%s: decode response: %w", o.Name(), err)
+	}
+	if len(completion.Choices) == 0 {
+		return "", fmt.Errorf("%s: empty choices", o.Name())
+	}
+	return completion.Choices[0].Message.Content, nil
+}

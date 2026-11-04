@@ -5,10 +5,23 @@ import (
 	"testing"
 
 	"github.com/Mi-Bee-Studio/MiBeeBell/internal/config"
+	"github.com/Mi-Bee-Studio/MiBeeBell/internal/metrics"
 	"github.com/Mi-Bee-Studio/MiBeeBell/pkg/bellapi"
+	dto "github.com/prometheus/client_model/go"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+// gateMetric reads one bell_ai_gate_total series (testutil would drag an
+// extra transitive dep into go.sum; the dto reader is already required by
+// client_golang).
+func gateMetric(action, decision string) float64 {
+	var m dto.Metric
+	if err := metrics.AIGate.WithLabelValues(action, decision).Write(&m); err != nil {
+		return -1
+	}
+	return m.GetCounter().GetValue()
+}
 
 // fakeDecision is a scripted tier-1 analyzer: it returns canned tags.
 type fakeDecision struct {
@@ -87,12 +100,42 @@ func TestGateLowConfidencePasses(t *testing.T) {
 }
 
 func TestGateFailOpenOnAnalyzerError(t *testing.T) {
+	errBefore := gateMetric("suppress", "error")
 	g := NewAIGate("suppress", config.AIGates{Enabled: true, Suppress: true, Shadow: false},
 		&fakeDecision{err: assert.AnError}, nil)
 	d, err := g.Process(context.Background(), gateEvent(), nil)
 	require.NoError(t, err, "an analyzer error must never surface as a gate failure")
 	assert.False(t, d.Drop, "fail-open: AI outage cannot eat alerts")
 	assert.Equal(t, int64(1), g.Stats().Errors)
+	// rail 5: the failure lands in bell_ai_gate_total with the error label
+	// (not mislabeled "pass" — the audit decision parser matches "error:")
+	assert.Equal(t, errBefore+1, gateMetric("suppress", "error"))
+}
+
+func TestGateMetricsCountEveryDecision(t *testing.T) {
+	// bell_ai_gate_total is a package-global counter shared across tests —
+	// assert deltas, never absolutes.
+	before := map[string]float64{
+		"shadow":     gateMetric("suppress", "shadow"),
+		"suppressed": gateMetric("suppress", "suppressed"),
+		"passed":     gateMetric("suppress", "passed"),
+	}
+
+	hub := &recordingHub{}
+	shadow := NewAIGate("suppress", config.AIGates{Enabled: true, Suppress: true, Shadow: true, MinConfidence: 0.8},
+		&fakeDecision{choice: "false_alarm", conf: "0.95"}, hub)
+	_, _ = shadow.Process(context.Background(), gateEvent(), nil)
+	assert.Equal(t, before["shadow"]+1, gateMetric("suppress", "shadow"))
+
+	exec := NewAIGate("suppress", config.AIGates{Enabled: true, Suppress: true, Shadow: false, MinConfidence: 0.8},
+		&fakeDecision{choice: "false_alarm", conf: "0.95"}, nil)
+	_, _ = exec.Process(context.Background(), gateEvent(), nil)
+	assert.Equal(t, before["suppressed"]+1, gateMetric("suppress", "suppressed"))
+
+	low := NewAIGate("suppress", config.AIGates{Enabled: true, Suppress: true, Shadow: false, MinConfidence: 0.8},
+		&fakeDecision{choice: "false_alarm", conf: "0.55"}, nil)
+	_, _ = low.Process(context.Background(), gateEvent(), nil)
+	assert.Equal(t, before["passed"]+1, gateMetric("suppress", "passed"))
 }
 
 func TestGateAggregateAndDispatch(t *testing.T) {

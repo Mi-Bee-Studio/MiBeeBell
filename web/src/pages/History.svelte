@@ -9,6 +9,7 @@
   import SeverityBadge from '../components/SeverityBadge.svelte';
   import EmptyState from '../components/EmptyState.svelte';
   import ConfirmDialog from '../components/ConfirmDialog.svelte';
+  import Modal from '../components/Modal.svelte';
   import Icon from '../components/Icon.svelte';
   import FlowGraph from '../components/FlowGraph.svelte';
 
@@ -23,6 +24,62 @@
   let sevFilter = $state('');      // '' = all
   let unreadOnly = $state(false);
   let search = $state('');
+  // AI natural-language query (ai-roadmap nl-query): the LLM translates
+  // the question into a structured filter which we apply to the existing
+  // controls — results and the parsed filter stay fully transparent.
+  let aiAsk = $state(false);       // modal open
+  let aiQ = $state('');            // question
+  let aiBusy = $state(false);
+  let aiResult = $state(null);     // { filter, total }
+
+  async function runAIQuery() {
+    if (!aiQ.trim() || aiBusy) return;
+    aiBusy = true;
+    try {
+      aiResult = await api.aiQuery(aiQ.trim());
+    } catch (e) {
+      toast.bad(e.message);
+    } finally {
+      aiBusy = false;
+    }
+  }
+
+  function applyAIResult() {
+    const f = aiResult?.filter ?? {};
+    sevFilter = f.severity || '';
+    unreadOnly = !!f.unread;
+    search = [f.keyword, f.source].filter(Boolean).join(' ');
+    sinceMs = f.since_hours ? Date.now() - f.since_hours * 3600_000 : 0;
+    aiAsk = false;
+  }
+
+  // Root-cause correlation (ai-roadmap correlate): recent notifications
+  // clustered by time proximity + source relations; LLM adds a one-line
+  // probable cause per cluster when a tier-2 provider is configured.
+  let corrOpen = $state(false);
+  let corrBusy = $state(false);
+  let corrClusters = $state(null);
+  let corrHours = $state(24);
+
+  async function openCorrelate() {
+    corrOpen = true;
+    if (corrClusters !== null || corrBusy) return;
+    corrBusy = true;
+    try {
+      const r = await api.aiCorrelate(corrHours);
+      corrClusters = r.clusters ?? [];
+    } catch (e) {
+      toast.bad(e.message);
+      corrClusters = [];
+    } finally {
+      corrBusy = false;
+    }
+  }
+
+  async function rerunCorrelate() {
+    corrClusters = null;
+    await openCorrelate();
+  }
   let expanded = $state(null);     // notification id
   let deliveries = $state([]);
   let freshIds = $state([]);
@@ -48,9 +105,12 @@
     }
   }
 
-  // filtered list: severity seg + unread toggle + substring search
+  // filtered list: severity seg + unread toggle + substring search + the
+  // NL-query time window (sinceMs, set by the AI ask box)
   // (pure logic lives in lib/notifFilter.js and is unit-tested)
-  let filtered = $derived(filterNotifications(notifications, { sev: sevFilter, unreadOnly, search }));
+  let sinceMs = $state(0);
+  let filtered = $derived(filterNotifications(notifications, { sev: sevFilter, unreadOnly, search })
+    .filter((n) => !sinceMs || parseTs(pascal(n, 'CreatedAt')) >= sinceMs));
 
   // header cards: today / today-critical / unread — one pass in
   // lib/notifFilter.js (day-boundary logic was hand-written twice here)
@@ -214,6 +274,17 @@
     <Icon name="search" size={15} class="sico" />
     <input placeholder={t(lang, 'searchPlaceholder')} bind:value={search} />
   </div>
+  {#if sinceMs}
+    <button class="chip" onclick={() => (sinceMs = 0)} title={t(lang, 'clear')}>
+      <Icon name="clock" size={11} /> ≤{Math.round((Date.now() - sinceMs) / 3600_000)}h ×
+    </button>
+  {/if}
+  <button class="ghost sm" onclick={() => { aiAsk = true; }} title={t(lang, 'aiQueryTitle')}>
+    <Icon name="bot" size={13} /> AI
+  </button>
+  <button class="ghost sm" onclick={openCorrelate} title={t(lang, 'aiCorrelateTitle')}>
+    <Icon name="cluster" size={13} />
+  </button>
 </div>
 
 {#if error}<p class="form-err">{error}</p>{/if}
@@ -337,4 +408,70 @@
     onconfirm={confirmSilence}
     oncancel={() => (pendingSilence = null)}
   />
+{/if}
+
+{#if aiAsk}
+  <Modal title={t(lang, 'aiQueryTitle')} onclose={() => (aiAsk = false)}>
+    <p class="hint">{t(lang, 'aiQueryDesc')}</p>
+    <input bind:value={aiQ} placeholder={t(lang, 'aiQueryPlaceholder')} />
+    <div class="err">{aiBusy ? t(lang, 'loading') : ''}</div>
+    {#if aiResult}
+      <div style="margin-top:10px">
+        <p class="hint">{t(lang, 'aiQueryParsed')}:</p>
+        <div style="display:flex;gap:6px;flex-wrap:wrap">
+          {#if aiResult.filter.since_hours}<span class="chip"><Icon name="clock" size={11} /> {aiResult.filter.since_hours}h</span>{/if}
+          {#if aiResult.filter.severity}<span class="chip">{aiResult.filter.severity}</span>{/if}
+          {#if aiResult.filter.source}<span class="chip">{aiResult.filter.source}</span>{/if}
+          {#if aiResult.filter.keyword}<span class="chip">“{aiResult.filter.keyword}”</span>{/if}
+          {#if aiResult.filter.unread}<span class="chip">{t(lang, 'filterUnread')}</span>{/if}
+          <span class="chip accent">{t(lang, 'aiQueryTotal')}: {aiResult.total}</span>
+        </div>
+        <button class="primary" style="margin-top:12px" onclick={applyAIResult}>
+          <Icon name="search" size={13} /> {t(lang, 'aiQueryApply')}
+        </button>
+      </div>
+    {/if}
+    <button style="margin-top:10px" disabled={aiBusy || !aiQ.trim()} onclick={runAIQuery}>
+      <Icon name="bot" size={13} /> {t(lang, 'aiQueryRun')}
+    </button>
+  </Modal>
+{/if}
+
+{#if corrOpen}
+  <Modal title={t(lang, 'aiCorrelateTitle')} onclose={() => (corrOpen = false)}>
+    <p class="hint">{t(lang, 'aiCorrelateDesc')}</p>
+    <div class="row" style="gap:8px;align-items:center;margin:6px 0 10px">
+      <label class="lbl" for="corr-h" style="margin:0">{t(lang, 'aiCorrelateWindow')}</label>
+      <select id="corr-h" bind:value={corrHours} onchange={rerunCorrelate} style="max-width:120px">
+        <option value={1}>1h</option>
+        <option value={6}>6h</option>
+        <option value={24}>24h</option>
+        <option value={168}>7d</option>
+      </select>
+    </div>
+    {#if corrBusy}
+      <p class="hint">{t(lang, 'loading')}</p>
+    {:else if corrClusters?.length === 0}
+      <p class="hint">{t(lang, 'aiCorrelateEmpty')}</p>
+    {:else}
+      <div style="display:flex;flex-direction:column;gap:10px;max-height:420px;overflow:auto">
+        {#each corrClusters as c, i (i)}
+          <div class="item-card" style="padding:10px 12px">
+            <div style="font-size:12.5px">{c.cause}</div>
+            <div class="row" style="gap:6px;margin-top:6px;flex-wrap:wrap">
+              <span class="chip">{c.signals} 条</span>
+              <span class="chip">{c.severity}</span>
+              {#each c.sources as s}<span class="chip">{s}</span>{/each}
+              <span class="muted" style="font-size:11px">{new Date(c.first_seen).toTimeString().slice(0, 5)}–{new Date(c.last_seen).toTimeString().slice(0, 5)}</span>
+            </div>
+            {#if c.titles?.length}
+              <div class="muted mono" style="font-size:11px;margin-top:4px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title={c.titles.join(' · ')}>
+                {c.titles.join(' · ')}
+              </div>
+            {/if}
+          </div>
+        {/each}
+      </div>
+    {/if}
+  </Modal>
 {/if}

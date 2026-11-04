@@ -9,13 +9,13 @@
 | 层 | 能力 | 介入点 | 风险等级 | 默认 | 状态 |
 |---|---|---|---|---|---|
 | 注解（ADR-009/031/032） | 摘要 / 严重度降级提示 / 语义标签 / 聚类提示 | PreDispatch enrich | 低（不拦截） | 关 | ✅ v0.1 已落地 |
-| **gate-suppress** | AI 判定误报 → 抑制通知（记录但不发） | PostRoute | **高**（丢通知风险） | **关** | 🆕 本轮 |
-| **gate-aggregate** | AI 判定同源事件 → 合并为一条 | PreDispatch | **高**（信息合并风险） | **关** | 🆕 本轮 |
-| **gate-dispatch** | AI 分诊决定分发优先级（critical 快通道/普通排队） | PreDispatch | 中（延迟风险） | **关** | 🆕 本轮 |
-| rewrite | 通知正文按渠道/接收人风格化重写 | Render | 低（原文保留在审计） | 关 | 规划 v0.2.x |
-| correlate | 多事件根因关联（事件树/影响面） | 离线分析 + 查询 | 低 | 关 | 规划 v0.2.x |
-| nl-query | 自然语言查询告警历史 | 只读 API | 低 | 关 | 规划 v0.2.x |
-| vision-bridge | MiBeeNvr Vision CPAI 检测结果接入 | 摄取 enrichment | 低 | 关 | 规划 v0.2.x |
+| **gate-suppress** | AI 判定误报 → 抑制通知（记录但不发） | PostRoute | **高**（丢通知风险） | **关** | ✅ 已落地（ADR-036 + bell_ai_gate_total 指标） |
+| **gate-aggregate** | AI 判定同源事件 → 合并为一条 | PreDispatch | **高**（信息合并风险） | **关** | ✅ 已落地（同上） |
+| **gate-dispatch** | AI 分诊决定分发优先级（critical 快通道/普通排队） | PreDispatch | 中（延迟风险） | **关** | ✅ 已落地（同上） |
+| rewrite | 通知正文按渠道/接收人风格化重写 | Render 后投递前 | 低（原文保留在历史） | 关 | ✅ 已落地（`ai.rewrite`，失败回退模板原文） |
+| correlate | 多事件根因关联（事件簇+一句话原因） | 只读查询 | 低 | — | ✅ 已落地（GET /ai/correlate，算法簇+可选 LLM 注解） |
+| nl-query | 自然语言查询告警历史 | 只读 API | 低 | — | ✅ 已落地（POST /ai/query，LLM 只翻译过滤器不接触数据） |
+| vision-bridge | MiBeeNvr AI 检测结果打标接入 | http_enrich 预设 | 低 | 关 | ✅ Bell 侧就绪（预设+契约文档 integrations/vision.md；NVR 侧端点由集成方按契约实现） |
 
 ## 受控管道介入（AI Gates）——安全设计（ADR-036）
 
@@ -53,8 +53,9 @@ MinConfidence 0.8；tier-2 云端仅在 tier-1 置信度不足且预算允许时
 
 ## 分期
 
-- **v0.2.0（本轮）**：gate 框架（suppress/aggregate/dispatch 三介入点 + shadow + 审计 + 可视化 + 设置 UI）。
-- **v0.2.x**：rewrite（正文风格化，原文保留审计）、correlate（根因关联事件树）、nl-query（自然语言查询）、
-  vision-bridge（CPAI 检测结果经 enrichment 接入）。
+- ~~v0.2.0：gate 框架（suppress/aggregate/dispatch 三介入点 + shadow + 审计 + 可视化 + 设置 UI）~~ ✅
+- ~~v0.2.x：rewrite / correlate / nl-query / vision-bridge~~ ✅ 全部落地
+- 后续候选（未排期）：按标签条件路由的规则表达式、correlate 事件树跨源扩展（网络设备联动）、
+  nl-query 多轮追问、rewrite 按渠道差异化风格。
 - 验收口径：全关时行为与 v0.1.2 完全一致（回归钉死）；任一 gate 开启后 shadow 统计可见；
-  fail-open 注入演练（杀掉分析器服务，通知照发）。
+  fail-open 注入演练（杀掉分析器服务，通知照发）——均已实测过（R4S shadow E2E + DNS 故障降级）。

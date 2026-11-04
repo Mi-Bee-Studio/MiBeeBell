@@ -56,6 +56,11 @@ type aiGatesDTO struct {
 	MinConfidence float64 `json:"min_confidence"`
 }
 
+type aiRewriteDTO struct {
+	Enabled      bool   `json:"enabled"`
+	Instructions string `json:"instructions"`
+}
+
 type aiDTO struct {
 	DailyBudget     int `json:"daily_budget"`
 	CacheTTLSeconds int `json:"cache_ttl_seconds"`
@@ -63,7 +68,8 @@ type aiDTO struct {
 	BreakerFailureThreshold int             `json:"breaker_failure_threshold"`
 	BreakerCooldownSeconds  int             `json:"breaker_cooldown_seconds"`
 	Decision                aiDecisionDTO   `json:"decision"`
-	Gates                   aiGatesDTO      `json:"gates"` // ADR-036 high-risk pipeline intervention
+	Gates                   aiGatesDTO      `json:"gates"`   // ADR-036 high-risk pipeline intervention
+	Rewrite                 aiRewriteDTO    `json:"rewrite"` // annotate-tier text rewrite
 	Providers               []aiProviderDTO `json:"providers"`
 }
 
@@ -109,6 +115,10 @@ func (h *Handler) settingsAIGet(w http.ResponseWriter) {
 				Enabled: c.AI.Gates.Enabled, Shadow: c.AI.Gates.Shadow,
 				Suppress: c.AI.Gates.Suppress, Aggregate: c.AI.Gates.Aggregate,
 				Dispatch: c.AI.Gates.Dispatch, MinConfidence: c.AI.Gates.MinConfidence,
+			},
+			Rewrite: aiRewriteDTO{
+				Enabled:      c.AI.Rewrite.Enabled,
+				Instructions: c.AI.Rewrite.Instructions,
 			},
 		},
 	}
@@ -161,6 +171,10 @@ func (h *Handler) settingsAIPut(w http.ResponseWriter, r *http.Request) {
 			Enabled: body.AI.Gates.Enabled, Shadow: body.AI.Gates.Shadow,
 			Suppress: body.AI.Gates.Suppress, Aggregate: body.AI.Gates.Aggregate,
 			Dispatch: body.AI.Gates.Dispatch, MinConfidence: body.AI.Gates.MinConfidence,
+		},
+		Rewrite: config.AIRewrite{
+			Enabled:      body.AI.Rewrite.Enabled,
+			Instructions: body.AI.Rewrite.Instructions,
 		},
 	}
 	// keep-if-masked: credential fields echoed back as *** retain the
