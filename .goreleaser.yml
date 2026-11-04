@@ -25,6 +25,12 @@ builds:
     binary: "mibee-bell-windows-{{ .Arch }}"
 archives:
   - formats: [binary]
+    # bare-binary asset name: mibee-bell-amd64 / -arm64 / -armv6 /
+    # mibee-bell-windows-amd64(.exe added by goreleaser on windows)
+    name_template: >-
+      {{- .ProjectName }}-
+      {{- if eq .Os "windows" }}windows-{{ .Arch }}
+      {{- else }}{{ .Arch }}{{ with .Arm }}v{{ . }}{{ end }}{{ end -}}
 checksum:
   name_template: checksums.txt
 release:
