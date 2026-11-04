@@ -338,7 +338,24 @@
     hoverId = id;
     if (renderer?.domElement) renderer.domElement.style.cursor = id ? 'pointer' : '';
     if (!id || !tipEl) { if (tipEl) tipEl.classList.remove('on'); return; }
-    const p = nodeTipParts(byId.get(id), tierLabel);
+    const n = byId.get(id);
+    if (!n) return;
+    // ADR-036 AI node: mirrors the 2D <title> (budget / analyzers / gates)
+    if (n.kind === 'ai') {
+      const bits = [n.label, n.budget > 0 ? `${t(lang, 'flowAIBudget')} ${n.used}/${n.budget}` : `${n.used}`];
+      if (n.health === 'bad') bits.push(t(lang, 'flowAIDegraded'));
+      const an = (n.analyzers ?? []).map((a) => `t${a.tier} ${a.name}·${a.state}`).join(' ');
+      if (an) bits.push(an);
+      const g = n.gates ?? {};
+      const gateBits = Object.entries(g)
+        .filter(([, s]) => s.enabled || s.shadowed > 0 || s.suppress + s.aggregate + s.fast_lane > 0)
+        .map(([action, s]) => `${action}${s.shadow ? '·shadow' : s.enabled ? '·ON' : ''} ${s.suppress + s.aggregate + s.fast_lane}/${s.shadowed}`);
+      if (gateBits.length) bits.push(t(lang, 'aiGatesTitle') + ': ' + gateBits.join(' '));
+      tipEl.textContent = bits.join(' · ');
+      tipEl.classList.add('on');
+      return;
+    }
+    const p = nodeTipParts(n, tierLabel);
     if (!p) return;
     // same bit order as the 2D <title> (lib/flowView.nodeTipParts)
     const bits = [p.label, `${p.count}`];

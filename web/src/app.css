@@ -591,3 +591,11 @@ pre.snippet { background: var(--bg-raised); border: 1px solid var(--border); pad
   .fedge-flow { animation: none; opacity: 0; }
   .spin { animation: spin 1.4s linear infinite !important; }
 }
+
+/* ADR-036 AI pipeline gates — high-risk settings block */
+.ai-gates-risk {
+  margin-top: 10px; padding: 9px 12px; border-radius: var(--radius-sm);
+  background: var(--bad-soft); border: 1px solid var(--bad); color: var(--bad);
+  font-size: 12.5px; display: flex; align-items: center; gap: 7px;
+}
+.ai-gate-row { display: flex; align-items: flex-start; gap: 14px; padding: 10px 12px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--bg-raised); }

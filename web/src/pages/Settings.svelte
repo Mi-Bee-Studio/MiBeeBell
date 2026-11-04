@@ -49,6 +49,7 @@
       ai = { daily_budget: 100, cache_ttl_seconds: 600, breaker_failure_threshold: 3, breaker_cooldown_seconds: 60, decision: {}, ...s.ai };
       if (!ai.decision) ai.decision = {};
       if (!ai.providers) ai.providers = [];
+      if (!ai.gates) ai.gates = { enabled: false, shadow: true, suppress: false, aggregate: false, dispatch: false, min_confidence: 0.8 };
       enrich = s.enrich ?? [];
     } catch (e) { toast.bad(e.message); }
     finally { loaded = true; } // even on error: stop the skeleton (toast explains)
@@ -416,6 +417,57 @@
       <input id="lf20" type="number" min="0" max="3600" bind:value={ai.breaker_cooldown_seconds} placeholder="60" />
     </div>
   </div>
+</div>
+
+<!-- ADR-036 AI pipeline gates — HIGH RISK, all off by default -->
+<div class="card" style="margin-bottom:14px;border-color:var(--bad)">
+  <div class="row" style="justify-content:space-between">
+    <div>
+      <strong style="color:var(--bad)"><Icon name="alert" size={15} /> {t(lang, 'aiGatesTitle')}</strong>
+      <p class="hint" style="margin:4px 0 0">{t(lang, 'aiGatesDesc')}</p>
+    </div>
+    <label class="toggle" title={t(lang, 'aiGatesEnabled')}>
+      <input type="checkbox" checked={!!ai.gates.enabled} onchange={(e) => (ai.gates.enabled = e.currentTarget.checked)} />
+      <span class="knob"></span>
+    </label>
+  </div>
+  <div class="ai-gates-risk" role="alert">
+    <Icon name="alert" size={13} /> {t(lang, 'aiGatesRisk')}
+  </div>
+  {#if ai.gates.enabled}
+    <div style="margin-top:10px">
+      <label class="lbl" for="gate-shadow" style="color:var(--text)">{t(lang, 'aiGatesShadow')}</label>
+      <p class="hint" style="margin:2px 0 6px">{t(lang, 'aiGatesShadowDesc')}</p>
+      <input id="gate-shadow" type="checkbox" checked={!!ai.gates.shadow} onchange={(e) => (ai.gates.shadow = e.currentTarget.checked)} />
+    </div>
+    <div style="margin-top:14px;display:flex;flex-direction:column;gap:12px">
+      <div class="ai-gate-row">
+        <div style="flex:1">
+          <strong>{t(lang, 'aiGateSuppress')}</strong>
+          <p class="hint" style="margin:2px 0 0;color:var(--bad)">{t(lang, 'aiGateSuppressRisk')}</p>
+        </div>
+        <label class="toggle"><input type="checkbox" checked={!!ai.gates.suppress} onchange={(e) => (ai.gates.suppress = e.currentTarget.checked)} /><span class="knob"></span></label>
+      </div>
+      <div class="ai-gate-row">
+        <div style="flex:1">
+          <strong>{t(lang, 'aiGateAggregate')}</strong>
+          <p class="hint" style="margin:2px 0 0;color:var(--bad)">{t(lang, 'aiGateAggregateRisk')}</p>
+        </div>
+        <label class="toggle"><input type="checkbox" checked={!!ai.gates.aggregate} onchange={(e) => (ai.gates.aggregate = e.currentTarget.checked)} /><span class="knob"></span></label>
+      </div>
+      <div class="ai-gate-row">
+        <div style="flex:1">
+          <strong>{t(lang, 'aiGateDispatch')}</strong>
+          <p class="hint" style="margin:2px 0 0;color:var(--warn)">{t(lang, 'aiGateDispatchRisk')}</p>
+        </div>
+        <label class="toggle"><input type="checkbox" checked={!!ai.gates.dispatch} onchange={(e) => (ai.gates.dispatch = e.currentTarget.checked)} /><span class="knob"></span></label>
+      </div>
+      <div>
+        <label class="lbl" for="gate-conf">{t(lang, 'aiGatesMinConf')}</label>
+        <input id="gate-conf" type="number" step="0.05" min="0.5" max="1" bind:value={ai.gates.min_confidence} placeholder="0.8" style="max-width:160px" />
+      </div>
+    </div>
+  {/if}
 </div>
 {:else if tab === 'ingest'}
 
