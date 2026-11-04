@@ -9,6 +9,7 @@
   import SeverityBadge from '../components/SeverityBadge.svelte';
   import EmptyState from '../components/EmptyState.svelte';
   import ConfirmDialog from '../components/ConfirmDialog.svelte';
+  import Modal from '../components/Modal.svelte';
   import Icon from '../components/Icon.svelte';
   import FlowGraph from '../components/FlowGraph.svelte';
 
@@ -23,6 +24,34 @@
   let sevFilter = $state('');      // '' = all
   let unreadOnly = $state(false);
   let search = $state('');
+  // AI natural-language query (ai-roadmap nl-query): the LLM translates
+  // the question into a structured filter which we apply to the existing
+  // controls — results and the parsed filter stay fully transparent.
+  let aiAsk = $state(false);       // modal open
+  let aiQ = $state('');            // question
+  let aiBusy = $state(false);
+  let aiResult = $state(null);     // { filter, total }
+
+  async function runAIQuery() {
+    if (!aiQ.trim() || aiBusy) return;
+    aiBusy = true;
+    try {
+      aiResult = await api.aiQuery(aiQ.trim());
+    } catch (e) {
+      toast.bad(e.message);
+    } finally {
+      aiBusy = false;
+    }
+  }
+
+  function applyAIResult() {
+    const f = aiResult?.filter ?? {};
+    sevFilter = f.severity || '';
+    unreadOnly = !!f.unread;
+    search = [f.keyword, f.source].filter(Boolean).join(' ');
+    sinceMs = f.since_hours ? Date.now() - f.since_hours * 3600_000 : 0;
+    aiAsk = false;
+  }
   let expanded = $state(null);     // notification id
   let deliveries = $state([]);
   let freshIds = $state([]);
@@ -48,9 +77,12 @@
     }
   }
 
-  // filtered list: severity seg + unread toggle + substring search
+  // filtered list: severity seg + unread toggle + substring search + the
+  // NL-query time window (sinceMs, set by the AI ask box)
   // (pure logic lives in lib/notifFilter.js and is unit-tested)
-  let filtered = $derived(filterNotifications(notifications, { sev: sevFilter, unreadOnly, search }));
+  let sinceMs = $state(0);
+  let filtered = $derived(filterNotifications(notifications, { sev: sevFilter, unreadOnly, search })
+    .filter((n) => !sinceMs || parseTs(pascal(n, 'CreatedAt')) >= sinceMs));
 
   // header cards: today / today-critical / unread — one pass in
   // lib/notifFilter.js (day-boundary logic was hand-written twice here)
@@ -214,6 +246,14 @@
     <Icon name="search" size={15} class="sico" />
     <input placeholder={t(lang, 'searchPlaceholder')} bind:value={search} />
   </div>
+  {#if sinceMs}
+    <button class="chip" onclick={() => (sinceMs = 0)} title={t(lang, 'clear')}>
+      <Icon name="clock" size={11} /> ≤{Math.round((Date.now() - sinceMs) / 3600_000)}h ×
+    </button>
+  {/if}
+  <button class="ghost sm" onclick={() => { aiAsk = true; }} title={t(lang, 'aiQueryTitle')}>
+    <Icon name="bot" size={13} /> AI
+  </button>
 </div>
 
 {#if error}<p class="form-err">{error}</p>{/if}
@@ -337,4 +377,31 @@
     onconfirm={confirmSilence}
     oncancel={() => (pendingSilence = null)}
   />
+{/if}
+
+{#if aiAsk}
+  <Modal title={t(lang, 'aiQueryTitle')} onclose={() => (aiAsk = false)}>
+    <p class="hint">{t(lang, 'aiQueryDesc')}</p>
+    <input bind:value={aiQ} placeholder={t(lang, 'aiQueryPlaceholder')} />
+    <div class="err">{aiBusy ? t(lang, 'loading') : ''}</div>
+    {#if aiResult}
+      <div style="margin-top:10px">
+        <p class="hint">{t(lang, 'aiQueryParsed')}:</p>
+        <div style="display:flex;gap:6px;flex-wrap:wrap">
+          {#if aiResult.filter.since_hours}<span class="chip"><Icon name="clock" size={11} /> {aiResult.filter.since_hours}h</span>{/if}
+          {#if aiResult.filter.severity}<span class="chip">{aiResult.filter.severity}</span>{/if}
+          {#if aiResult.filter.source}<span class="chip">{aiResult.filter.source}</span>{/if}
+          {#if aiResult.filter.keyword}<span class="chip">“{aiResult.filter.keyword}”</span>{/if}
+          {#if aiResult.filter.unread}<span class="chip">{t(lang, 'filterUnread')}</span>{/if}
+          <span class="chip accent">{t(lang, 'aiQueryTotal')}: {aiResult.total}</span>
+        </div>
+        <button class="primary" style="margin-top:12px" onclick={applyAIResult}>
+          <Icon name="search" size={13} /> {t(lang, 'aiQueryApply')}
+        </button>
+      </div>
+    {/if}
+    <button style="margin-top:10px" disabled={aiBusy || !aiQ.trim()} onclick={runAIQuery}>
+      <Icon name="bot" size={13} /> {t(lang, 'aiQueryRun')}
+    </button>
+  </Modal>
 {/if}

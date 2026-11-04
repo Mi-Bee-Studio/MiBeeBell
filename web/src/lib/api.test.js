@@ -71,6 +71,19 @@ describe('login', () => {
     });
     expect((await setupStatus()).needs_setup).toBe(true);
   });
+
+  it('aiQuery posts the question to /ai/query', async () => {
+    setToken('TK');
+    mockFetch(async (url, opts) => {
+      expect(url).toBe('api/v1/ai/query');
+      expect(opts.method).toBe('POST');
+      expect(JSON.parse(opts.body).q).toBe('昨天的严重告警');
+      return { ok: true, status: 200, json: async () => ({ filter: { severity: 'critical', since_hours: 24 }, total: 3, notifications: [] }) };
+    });
+    const r = await api.aiQuery('昨天的严重告警');
+    expect(r.filter.severity).toBe('critical');
+    expect(r.total).toBe(3);
+  });
 });
 
 describe('api paths', () => {
