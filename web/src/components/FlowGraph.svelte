@@ -401,7 +401,7 @@
           {/await}
         {:else}
           <div class="flow-svg-wrap">
-            <svg class="flow-svg" viewBox="0 0 {layout.width} {layout.height}" role="img" aria-label={t(lang, 'flowTitle')}>
+            <svg class="flow-svg" viewBox="0 {layout.vbY ?? 0} {layout.width} {layout.vbH ?? layout.height}" role="img" aria-label={t(lang, 'flowTitle')}>
               <g class="edges">
                 {#each layout.edges as e (e.id)}
                   <path

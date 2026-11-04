@@ -60,7 +60,9 @@ export function aiNode(status) {
 // sources and rules columns) and draws a dashed link down to the rules
 // column anchor. Purely additive: returns a new layout, everything else
 // untouched — the AI layer annotates dispatch, it never gates traffic,
-// so it must not sit on any real edge path.
+// so it must not sit on any real edge path. The node sits at negative y,
+// so the layout carries vbY/vbH: the 2D viewBox must shift up to keep
+// it in frame (3D has no clipping and reads the node directly).
 export function withAINode(layout, node) {
   if (!node || !layout?.nodes?.length) return layout;
   const col0 = layout.nodes.find((n) => n.tier === 'sources');
@@ -74,10 +76,13 @@ export function withAINode(layout, node) {
   const ai = { ...node, x, y, w, h };
   const anchorY = y + h + (rulesCenter(layout) - (y + h)) / 2;
   const dx = (col1.x - col1.w / 2 - x) * 0.5;
+  const vbY = Math.min(0, y - 8);
   return {
     ...layout,
     nodes: [...layout.nodes, ai],
     byId: new Map(layout.byId).set(AI_ID, ai),
+    vbY,
+    vbH: layout.height - vbY,
     aiLinkPts: { x1: x + w / 2 - 8, y1: y + h / 2, x2: col1.x - col1.w / 2, y2: anchorY },
     aiLink: `M${x + w / 2 - 8} ${y + h / 2}C${x + w / 2 + dx} ${y + h / 2},${col1.x - col1.w / 2 - dx} ${anchorY},${col1.x - col1.w / 2} ${anchorY}`,
   };

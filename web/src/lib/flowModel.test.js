@@ -217,6 +217,9 @@ describe('aiNode / withAINode', () => {
     expect(node.y + node.h / 2).toBeLessThanOrEqual(top);
     expect(out.aiLink).toMatch(/^M/);
     expect(out.aiLinkPts.x2).toBeGreaterThan(out.aiLinkPts.x1);
+    // the AI card sits above y=0 → the layout carries the viewBox shift
+    expect(out.vbY).toBeLessThanOrEqual(0);
+    expect(out.vbH).toBe(layout.height - out.vbY);
     // untouched passthroughs
     expect(out.edges).toEqual(layout.edges);
     expect(withAINode(layout, null)).toBe(layout);
