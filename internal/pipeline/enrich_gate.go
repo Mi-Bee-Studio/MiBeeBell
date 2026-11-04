@@ -103,6 +103,18 @@ type AnalyzerStatus struct {
 	BreakerOpens     int64      `json:"breaker_opens"`
 }
 
+// GateStatus is one ADR-036 pipeline gate's live counters + arm state.
+type GateStatus struct {
+	Enabled   bool  `json:"enabled"`
+	Shadow    bool  `json:"shadow"`
+	Suppress  int64 `json:"suppress"`
+	Aggregate int64 `json:"aggregate"`
+	FastLane  int64 `json:"fast_lane"`
+	Passed    int64 `json:"passed"`
+	Shadowed  int64 `json:"shadowed"`
+	Errors    int64 `json:"errors"`
+}
+
 // AIStatusSnapshot is the live AI-layer health (the "可发现" surface).
 type AIStatusSnapshot struct {
 	Degraded    bool             `json:"degraded"`     // any analyzer failing (incl. breaker open)
@@ -110,6 +122,8 @@ type AIStatusSnapshot struct {
 	DailyBudget int              `json:"daily_budget"` // tier-2 budget for today (0 = tier-2 off)
 	Tier2Used   int              `json:"tier2_used_today"`
 	Analyzers   []AnalyzerStatus `json:"analyzers"`
+	// ADR-036 pipeline gates (all off = empty/omitted)
+	Gates map[string]GateStatus `json:"gates,omitempty"`
 }
 
 type cacheEntry struct {
