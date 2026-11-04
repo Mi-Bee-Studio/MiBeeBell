@@ -40,9 +40,9 @@ type Handler struct {
 	aiStatusFn      func() pipeline.AIStatusSnapshot // /api/v1/ai/status source (may be nil)
 	aiQueryFn       func(ctx context.Context, q string, sources []string) (ai.QueryFilter, error)
 	aiCorrelateFn   func(ctx context.Context, clusters []ai.CorrelateCluster)
-	ingestTokensReg *webhook.Registry                // hot ingest-token registry (may be nil)
-	baseCfg         *config.Config                   // settings API source of truth
-	cfgPath         string                           // yaml path the settings API persists to
+	ingestTokensReg *webhook.Registry // hot ingest-token registry (may be nil)
+	baseCfg         *config.Config    // settings API source of truth
+	cfgPath         string            // yaml path the settings API persists to
 }
 
 // Config assembles the handler.
@@ -57,9 +57,9 @@ type Config struct {
 	AIStatus        func() pipeline.AIStatusSnapshot // /api/v1/ai/status source
 	AIQuery         func(ctx context.Context, q string, sources []string) (ai.QueryFilter, error)
 	AICorrelate     func(ctx context.Context, clusters []ai.CorrelateCluster)
-	IngestTokens    *webhook.Registry                // hot ingest-token registry
-	BaseCfg         *config.Config                   // settings API source of truth
-	CfgPath         string                           // yaml path for settings persistence
+	IngestTokens    *webhook.Registry // hot ingest-token registry
+	BaseCfg         *config.Config    // settings API source of truth
+	CfgPath         string            // yaml path for settings persistence
 }
 
 // New builds the handler.

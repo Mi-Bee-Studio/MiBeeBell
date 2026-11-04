@@ -41,8 +41,8 @@ func init() {
 
 // stubRewriter implements the Rewriter interface with canned behavior.
 type stubRewriter struct {
-	out  bellapi.RenderedMessage
-	ok   bool
+	out   bellapi.RenderedMessage
+	ok    bool
 	calls int
 }
 
