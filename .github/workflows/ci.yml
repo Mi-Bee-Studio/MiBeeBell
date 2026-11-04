@@ -3,6 +3,7 @@ name: ci
 on:
   push:
     branches: [main]
+    tags: ["v*"]
   pull_request:
 
 # 同一分支的新推送取消旧跑（对齐 MiBeeNvr）
