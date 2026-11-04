@@ -1,4 +1,4 @@
-# HTTP / SSE API 契约（v0.1 设计稿，供评审）
+# HTTP / SSE API 契约（v0.1）
 
 > 约定：除摄取端点与管理登录外，全部 `/api/v1/*` 需 `Authorization: Bearer <JWT>`。
 > 错误响应统一 `{"error":{"code":"...","message":"..."}}`；时间戳 unix ms；分页 `?limit=`（`before=` 游标未实现，列表按时间倒序取最近 N 条）。
@@ -24,6 +24,7 @@
 | GET | `/api/v1/events` | `?since=&until=&source=&type=&severity=&dedup_key=&limit=` |
 | GET | `/api/v1/notifications` | `?since=&severity=&limit=`；含聚合送达状态摘要 |
 | GET | `/api/v1/deliveries?notification_id=` | 投递审计明细 |
+| GET | `/api/v1/deliveries/stats?hours=N` | 渠道维度投递计数 `{"stats":[{"Channel","Sent","Failed","Skipped"}]}`（默认 24h，上限 30d；数据流图健康塔数据源） |
 | GET/POST/PUT/DELETE | `/api/v1/rules[/{id}]` | 规则 CRUD（match/channels/cooldown/escalate） |
 | GET/POST/PUT/DELETE | `/api/v1/channels[/{id}]` | 渠道 CRUD；返回时凭证脱敏 `***` |
 | POST | `/api/v1/channels/{name}/test` | 发测试通知（渲染 "MiBeeBell 测试" + 当前时间） |
@@ -114,7 +115,19 @@ ADR-032 的"可发现"面：每个已挂载 analyzer 的实时健康 + tier-2 �
 
 render：`default_lang`（zh-CN|en-US）+ `timezone`。retention：`events`/`notifications`/`deliveries`（"30d" 风格，"0"=永久，空=默认 30d/90d/30d）。保存后**重启生效**。
 
-### 2.7 修改管理密码（POST `/api/v1/auth/password`，热生效）
+### 2.7 管理密码：首装设置与修改
+
+**首次设置**（fresh install，`auth.password_hash` 为空时）：
+
+- `GET /api/v1/auth/setup-status`（免鉴权）→ `{"needs_setup":true}`——登录页据此显示首装设密表单而非登录墙
+- `POST /api/v1/auth/setup`（免鉴权，**仅无哈希时接受**）`{"password":"...（≥8位）"}` → bcrypt 落盘 config.yaml 并即时返回 `{"token","stream_token"}`（与 login 同契约，设完直接进）；已配置的实例返回 403 `already_configured`，须走登录+改密
+- 未配置哈希时 `login` 返回 403 `setup_required`（语义化，不再是模糊的 bad_credentials）
+
+**日常修改**（POST `/api/v1/auth/password`，热生效）：
+
+`{"current_password":"...","new_password":"...（≥8位）"}` → 校验当前密码 → 新 bcrypt 落盘 → **JWT 签名钥热轮换，全部既有会话即刻失效**（响应 `relogin_required:true`），需用新密码重新登录。
+
+> CLI 备选：`mibee-bell hash-password` 读 stdin（或 `-password`）打印 bcrypt 哈希，手工填 `auth.password_hash`——适合无 Web 可达的初始化场景。
 
 `{"current_password":"...","new_password":"...（≥8位）"}` → 校验当前密码 → 新 bcrypt 落盘 → **JWT 签名钥热轮换，全部既有会话即刻失效**（响应 `relogin_required:true`），需用新密码重新登录。
 
