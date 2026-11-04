@@ -24,9 +24,9 @@
 
   let { scene, keep = null, bus, lang = 'zh-CN', tierLabel = (x) => x, subject = null, onpick, onfail } = $props();
 
-  const HEX = { info: 0x5a9cf5, accent: 0xfb923c, ok: 0x3fb68b, bad: 0xe5656f, muted: 0x7d828f, border: 0x333851, grid: 0x262a38, grid2: 0x181b25 };
-  const CSS = { info: '#5a9cf5', accent: '#fb923c', ok: '#3fb68b', bad: '#e5656f', muted: '#7d828f', text: '#e9e7e2', text2: '#b4b8c4', card: 'rgba(25,28,38,0.94)' };
-  const tierColor = { sources: 'info', rules: 'accent', channels: 'ok' };
+  const HEX = { info: 0x5a9cf5, accent: 0xfb923c, ok: 0x3fb68b, bad: 0xe5656f, muted: 0x7d828f, ai: 0xa78bfa, border: 0x333851, grid: 0x262a38, grid2: 0x181b25 };
+  const CSS = { info: '#5a9cf5', accent: '#fb923c', ok: '#3fb68b', bad: '#e5656f', muted: '#7d828f', ai: '#a78bfa', text: '#e9e7e2', text2: '#b4b8c4', card: 'rgba(25,28,38,0.94)' };
+  const tierColor = { sources: 'info', rules: 'accent', channels: 'ok', ai: 'ai' };
   const SEG_CSS = { sent: CSS.ok, failed: CSS.bad, skipped: CSS.muted };
   const SEG_HEX = { sent: HEX.ok, failed: HEX.bad, skipped: HEX.muted };
 

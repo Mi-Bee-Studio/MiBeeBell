@@ -35,6 +35,8 @@
   --bad-soft: rgba(229, 101, 111, 0.14);
   --info: #5a9cf5;
   --info-soft: rgba(90, 156, 245, 0.14);
+  --ai: #a78bfa;                  /* AI triage layer (flow graph node/link) */
+  --ai-soft: rgba(167, 139, 250, 0.14);
   --err: #ff9c6e;                 /* severity "error" (between warn & bad) */
   --err-soft: rgba(255, 156, 110, 0.13);
 
@@ -453,6 +455,13 @@ pre.snippet { background: var(--bg-raised); border: 1px solid var(--border); pad
 .fedge-flow.esc { stroke: var(--accent); }
 .fedge-flow.dim { opacity: 0; }
 @keyframes flowdash { from { stroke-dashoffset: 29; } to { stroke-dashoffset: 0; } }
+/* AI triage node + its annotation link (notification center pipeline) */
+.fedge.ai-link { stroke: var(--ai); stroke-dasharray: 3 5; opacity: 0.45; }
+.fedge.ai-link.dim { opacity: 0.06; }
+.fnode.ai .box { stroke: var(--ai); stroke-dasharray: 4 3; }
+.fnode.ai .bar { fill: var(--ai); }
+.fnode.ai .cnt { fill: var(--ai); }
+.fnode.ai .hdot.warn { fill: var(--warn); }
 
 .fnode { cursor: pointer; outline: none; transition: opacity 0.2s; }
 /* scoped embeds: the page's subject tier stays full strength, the other

@@ -15,7 +15,7 @@
 // (same 0.05 the pipeline scene always used).
 
 const S = 0.05;
-const PIPE_Z = { sources: 5.5, rules: 0, channels: -5.5 };
+const PIPE_Z = { sources: 5.5, rules: 0, channels: -5.5, ai: 2.75 };
 
 export function sceneFor(scope) {
   if (scope === 'rules') return 'switchyard';
@@ -74,6 +74,15 @@ export function pipelineScene(layout) {
     { x: a.x + a.w / 2, y: a.y, z: a.z },
     { x: b.x - b.w / 2, y: b.y, z: b.z },
   ));
+  // the AI triage node's dashed annotation link (SVG-space points from
+  // withAINode) joins the edge list as a dashed (esc) curve so the 3D
+  // renderer draws it with the same material as escalation paths.
+  if (layout.aiLinkPts) {
+    const p = (x, y, z) => ({ x: (x - layout.width / 2) * S, y: -(y - layout.height / 2) * S, z });
+    const a = p(layout.aiLinkPts.x1, layout.aiLinkPts.y1, PIPE_Z.ai);
+    const b = p(layout.aiLinkPts.x2, layout.aiLinkPts.y2, 0);
+    edges.push({ id: 'ai:pipeline→__rules', esc: true, ai: true, ...hEdge(a, b) });
+  }
   return { kind: 'pipeline', nodes, edges, ground: -hw / 2 - 2.6, hw, ww: (layout.width ?? 1000) * S };
 }
 

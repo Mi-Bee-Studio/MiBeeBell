@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 import {
   buildFlow, scopeFlow, collapseTiers, pulsesFor, indexNotification, remapId,
   layoutFlow, focusSet, edgeWidth, tierOf, pick, createPulseBus, pulseColor,
+  AI_ID, aiNode, withAINode,
 } from './flowModel.js';
 
 const RULES = [
@@ -185,6 +186,46 @@ describe('pulsesFor', () => {
     const idx = new Map([['n9', { source: 's', ruleID: 4 }]]);
     expect(pulsesFor({ kind: 'escalation', data: { notification_id: 'n9' } }, idx))
       .toEqual([{ kind: 'esc', node: 'rule:4', noteId: 'n9' }]);
+  });
+});
+
+describe('aiNode / withAINode', () => {
+  it('null when AI is off (no snapshot / no analyzers)', () => {
+    expect(aiNode(null)).toBeNull();
+    expect(aiNode({})).toBeNull();
+    expect(aiNode({ analyzers: [] })).toBeNull();
+  });
+
+  it('maps health: degraded → bad, budget exhausted → warn, else ok', () => {
+    const ok = aiNode({ daily_budget: 100, tier2_used_today: 3, analyzers: [{ name: 'a', tier: 2, state: 'ok' }] });
+    expect(ok.health).toBe('ok');
+    expect(ok.count).toBe(3);
+    expect(aiNode({ analyzers: [{ name: 'a', tier: 1, state: 'breaker_open' }], degraded: true }).health).toBe('bad');
+    expect(aiNode({ daily_budget: 100, tier2_used_today: 100, analyzers: [{ name: 'a', tier: 2, state: 'ok' }] }).health).toBe('warn');
+  });
+
+  it('withAINode floats the node above the stack, keeps everything else', () => {
+    const f = buildFlow({ rules: RULES, channels: CHANNELS, notifications: NOTIFS });
+    const layout = layoutFlow(collapseTiers(f, {}), { width: 1000 });
+    const ai = aiNode({ daily_budget: 100, tier2_used_today: 7, analyzers: [{ name: 'embedded', tier: 1, state: 'ok' }] });
+    const out = withAINode(layout, ai);
+    expect(out.nodes).toHaveLength(layout.nodes.length + 1);
+    const node = out.nodes.find((n) => n.id === AI_ID);
+    expect(node.label).toBe('AI');
+    expect(node.count).toBe(7);
+    const top = Math.min(...layout.nodes.map((n) => n.y - n.h / 2));
+    expect(node.y + node.h / 2).toBeLessThanOrEqual(top);
+    expect(out.aiLink).toMatch(/^M/);
+    expect(out.aiLinkPts.x2).toBeGreaterThan(out.aiLinkPts.x1);
+    // untouched passthroughs
+    expect(out.edges).toEqual(layout.edges);
+    expect(withAINode(layout, null)).toBe(layout);
+    expect(out.nodes.find((n) => n.id === 'rule:1')).toEqual(layout.nodes.find((n) => n.id === 'rule:1'));
+  });
+
+  it('tierOf knows the AI id and remapId leaves it standalone', () => {
+    expect(tierOf(AI_ID)).toBe('ai');
+    expect(remapId(AI_ID, { sources: true, rules: true, channels: true })).toBe(AI_ID);
   });
 });
 

@@ -21,6 +21,7 @@ export function pick(o, k) {
 
 export const TIERS = ['sources', 'rules', 'channels'];
 export const AGG = { sources: 'agg:sources', rules: 'agg:rules', channels: 'agg:channels' };
+export const AI_ID = 'ai:pipeline';
 
 export const srcId = (name) => `src:${name || '?'}`;
 export const ruleId = (id) => `rule:${id}`;
@@ -29,7 +30,63 @@ export const chId = (name) => `ch:${name}`;
 export function tierOf(id) {
   if (id.startsWith('src:') || id === AGG.sources) return 'sources';
   if (id.startsWith('rule:') || id === AGG.rules) return 'rules';
+  if (id === AI_ID) return 'ai';
   return 'channels';
+}
+
+// aiNode turns a GET /ai/status snapshot into the AI triage node of the
+// notification-center pipeline. null when AI is off (no analyzers) so
+// the graph stays three-tier. Count = tier-2 cloud calls today (the
+// only metered part of the AI layer); health: degraded/breaker → bad,
+// budget exhausted → warn, else ok.
+export function aiNode(status) {
+  if (!status || !Array.isArray(status.analyzers) || status.analyzers.length === 0) return null;
+  const budget = Number(status.daily_budget ?? 0);
+  const used = Number(status.tier2_used_today ?? 0);
+  const health = (status.degraded || status.breaker_open) ? 'bad'
+    : (budget > 0 && used >= budget) ? 'warn' : 'ok';
+  return {
+    id: AI_ID, label: 'AI', kind: 'ai', tier: 'ai', count: used,
+    enabled: !(status.degraded || status.breaker_open),
+    health, budget, used,
+    analyzers: status.analyzers.map((a) => ({
+      name: a.name ?? '?', tier: Number(a.tier ?? 0),
+      state: a.state ?? 'ok', fails: Number(a.consecutive_errors ?? 0),
+    })),
+  };
+}
+
+// withAINode floats the AI triage node above the pipeline (between the
+// sources and rules columns) and draws a dashed link down to the rules
+// column anchor. Purely additive: returns a new layout, everything else
+// untouched — the AI layer annotates dispatch, it never gates traffic,
+// so it must not sit on any real edge path.
+export function withAINode(layout, node) {
+  if (!node || !layout?.nodes?.length) return layout;
+  const col0 = layout.nodes.find((n) => n.tier === 'sources');
+  const col1 = layout.nodes.find((n) => n.tier === 'rules');
+  if (!col0 || !col1) return layout;
+  const w = Math.round(col1.w * 0.72);
+  const h = Math.round(col1.h * 0.8);
+  const x = (col0.x + col1.x) / 2;
+  const top = Math.min(...layout.nodes.map((n) => n.y - n.h / 2));
+  const y = top - h;
+  const ai = { ...node, x, y, w, h };
+  const anchorY = y + h + (rulesCenter(layout) - (y + h)) / 2;
+  const dx = (col1.x - col1.w / 2 - x) * 0.5;
+  return {
+    ...layout,
+    nodes: [...layout.nodes, ai],
+    byId: new Map(layout.byId).set(AI_ID, ai),
+    aiLinkPts: { x1: x + w / 2 - 8, y1: y + h / 2, x2: col1.x - col1.w / 2, y2: anchorY },
+    aiLink: `M${x + w / 2 - 8} ${y + h / 2}C${x + w / 2 + dx} ${y + h / 2},${col1.x - col1.w / 2 - dx} ${anchorY},${col1.x - col1.w / 2} ${anchorY}`,
+  };
+}
+
+function rulesCenter(layout) {
+  const ys = layout.nodes.filter((n) => n.tier === 'rules').map((n) => n.y);
+  if (!ys.length) return layout.height / 2;
+  return (Math.min(...ys) + Math.max(...ys)) / 2;
 }
 
 // buildFlow aggregates the three tiers and the two edge sets.
@@ -202,6 +259,7 @@ export function pulsesFor(ev, index) {
 export function remapId(id, collapsed = {}) {
   if (!id) return id;
   const tier = tierOf(id);
+  if (tier === 'ai') return id; // the AI node is standalone, never folded
   return collapsed[tier] ? AGG[tier] : id;
 }
 

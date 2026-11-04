@@ -18,7 +18,7 @@
   import { live } from '../lib/live.js';
   import {
     buildFlow, scopeFlow, collapseTiers, layoutFlow, pulsesFor, remapId, focusSet,
-    shortLabel, createPulseBus, pulseColor, TIERS, pick, ruleId,
+    shortLabel, createPulseBus, pulseColor, TIERS, pick, ruleId, AI_ID, aiNode, withAINode,
   } from '../lib/flowModel.js';
   import { nodeTipParts } from '../lib/flowView.js';
   import { sceneFor, pipelineScene, switchyardScene, towerScene } from '../lib/flowScene.js';
@@ -74,7 +74,16 @@
     } catch { /* flow degrades to config-only wiring */ }
   }
   $effect(() => { if (!Array.isArray(notifications)) loadNotes(); });
-  const topoTimer = setInterval(() => { loadTopo(); loadStats(); if (!Array.isArray(notifications)) loadNotes(); }, 120000);
+
+  // AI triage layer (notification center only): health + tier-2 budget
+  // from /ai/status, polled with the topology. Null → no AI node at all.
+  let ai = $state(null);
+  async function loadAI() {
+    if (scope !== 'full') return;
+    try { ai = await api.aiStatus(); } catch { ai = null; }
+  }
+  loadAI();
+  const topoTimer = setInterval(() => { loadTopo(); loadStats(); loadAI(); if (!Array.isArray(notifications)) loadNotes(); }, 120000);
 
   const AUTO_FOLD = 7; // tiers larger than this fold until the user says otherwise
   const flow = $derived(scopeFlow(buildFlow({ rules, channels, notifications: notes }), scope));
@@ -102,9 +111,13 @@
   });
   const view = $derived(collapseTiers(flowLive, collapsed));
   const narrow = $derived(cw < 640);
-  const layout = $derived(layoutFlow(view, narrow
-    ? { width: 640, nodeW: 150, nodeH: 36, gap: 10, pad: 18, minHeight: 150 }
-    : { width: 1000, nodeW: 196, nodeH: 40, gap: 14, pad: 26, minHeight: 190 }));
+  const aiInfo = $derived(aiNode(ai));
+  const layout = $derived.by(() => {
+    const base = layoutFlow(view, narrow
+      ? { width: 640, nodeW: 150, nodeH: 36, gap: 10, pad: 18, minHeight: 150 }
+      : { width: 1000, nodeW: 196, nodeH: 40, gap: 14, pad: 26, minHeight: 190 });
+    return aiInfo ? withAINode(base, { ...aiInfo, label: t(lang, 'flowAI') }) : base;
+  });
   const keep = $derived(focusSet(view, focus));
   const empty = $derived(flow.sources.length + flow.rules.length + flow.channels.length === 0);
   const hasTraffic = $derived(flow.s2r.length > 0);
@@ -154,6 +167,13 @@
   // always describe a node the same way (ghost vs disabled order used
   // to drift between the two renderers).
   function nodeTitle(n) {
+    if (n.kind === 'ai') {
+      const bits = [n.label, n.budget > 0 ? `${t(lang, 'flowAIBudget')} ${n.used}/${n.budget}` : `${n.used}`];
+      if (n.health === 'bad') bits.push(t(lang, 'flowAIDegraded'));
+      const an = (n.analyzers ?? []).map((a) => `t${a.tier} ${a.name}·${a.state}`).join(' ');
+      if (an) bits.push(an);
+      return bits.join(' · ');
+    }
     const p = nodeTipParts(n, tierLabel);
     if (!p) return '';
     const bits = [p.label, `${p.count}`];
@@ -164,6 +184,7 @@
     return bits.join(' · ');
   }
   function health(n) {
+    if (n.kind === 'ai') return n.health; // ok | warn | bad
     if (n.kind !== 'channel' || n.agg || n.ghost) return '';
     return n.health === 'ok' ? 'ok' : n.health ? 'bad' : 'unknown';
   }
@@ -283,6 +304,15 @@
     for (const p of pulses) {
       if (p.kind === 's2r') { bump(p.from); bump(p.to); }
       else if (p.kind === 'r2c') bump(p.to);
+      // AI annotation surfacing: a notification built while an analyzer
+      // was degraded, or a self-alert from the AI layer itself, lights
+      // the AI node (2D; 3D shows the static health colour).
+      if (ev.kind === 'notification' && mode === '2d' && open) {
+        const st = String(pick(ev.data, 'AIStatus') ?? '');
+        const degraded = st || (String(pick(ev.data, 'Source') ?? '') === 'mibee-bell'
+          && String(pick(ev.data, 'Type') ?? '').startsWith('ai.'));
+        if (degraded) flashNode(AI_ID, 'bad');
+      }
       bus.emit({
         ...p,
         raw: { from: p.from, to: p.to, node: p.node },
@@ -365,7 +395,7 @@
           {#await import('./FlowGraph3D.svelte')}
             <div class="flow-3d-wait muted"><span class="spin"></span> three.js…</div>
           {:then m}
-            <m.default {scene} {keep} {bus} {lang} {tierLabel} {subject} onpick={(id) => toggleFocus(id)} onfail={(msg) => { webglFail = msg; mode = '2d'; }} />
+            <m.default {scene} {keep} {bus} {lang} {tierLabel} {subject} onpick={(id) => id !== AI_ID && toggleFocus(id)} onfail={(msg) => { webglFail = msg; mode = '2d'; }} />
           {:catch}
             <p class="form-err">{t(lang, 'flowLoadFailed')}</p>
           {/await}
@@ -392,6 +422,9 @@
                     d={e.d}
                   />
                 {/each}
+                {#if layout.aiLink}
+                  <path class="fedge ai-link" class:dim={keep && !keep.has(AI_ID)} d={layout.aiLink} />
+                {/if}
               </g>
               <g class="particles" bind:this={particleLayer}></g>
               <g class="nodes">
@@ -404,11 +437,11 @@
                     class:dim={keep && !keep.has(n.id)}
                     class:focus={focus === n.id}
                     transform="translate({n.x - n.w / 2},{n.y - n.h / 2})"
-                    role="button"
-                    tabindex="0"
+                    role={n.kind === 'ai' ? 'img' : 'button'}
+                    tabindex={n.kind === 'ai' ? -1 : 0}
                     aria-pressed={focus === n.id}
-                    onclick={() => toggleFocus(n.id)}
-                    onkeydown={(e) => (e.key === 'Enter' || e.key === ' ') && (e.preventDefault(), toggleFocus(n.id))}
+                    onclick={() => n.kind !== 'ai' && toggleFocus(n.id)}
+                    onkeydown={(e) => (e.key === 'Enter' || e.key === ' ') && n.kind !== 'ai' && (e.preventDefault(), toggleFocus(n.id))}
                     use:registerNode={n.id}
                   >
                     <title>{nodeTitle(n)}</title>
