@@ -17,7 +17,7 @@
 | nl-query | 自然语言查询告警历史 | 只读 API | 低 | — | ✅ 已落地（POST /ai/query，LLM 只翻译过滤器不接触数据） |
 | vision-bridge | MiBeeNvr AI 检测结果打标接入 | http_enrich 预设 | 低 | 关 | ✅ Bell 侧就绪（预设+契约文档 integrations/vision.md；NVR 侧端点由集成方按契约实现） |
 
-## 受控管道介入（AI Gates）——安全设计（ADR-035）
+## 受控管道介入（AI Gates）——安全设计（ADR-036）
 
 打破"AI 永不 gate"的铁律需要五道防线，缺一不可：
 

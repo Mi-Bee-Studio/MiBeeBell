@@ -125,8 +125,6 @@ func New(cfg Config) *Dispatcher {
 	}
 }
 
-// Reload (re)builds channel instances from enabled DB rows; starts one
-// worker goroutine per channel. Existing workers drain on stop.
 // SetRewriter wires the optional AI text rewrite after construction (the
 // rewriter depends on AI providers, which are assembled later in main's
 // startup order). Called once during startup, before any delivery.
@@ -136,6 +134,8 @@ func (d *Dispatcher) SetRewriter(rw Rewriter) {
 	d.rewriter = rw
 }
 
+// Reload (re)builds channel instances from enabled DB rows; starts one
+// worker goroutine per channel. Existing workers drain on stop.
 func (d *Dispatcher) Reload(ctx context.Context) error {
 	rows, err := d.store.ListEnabledChannels(ctx)
 	if err != nil {
