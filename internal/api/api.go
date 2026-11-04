@@ -276,7 +276,7 @@ func (h *Handler) deliveryStats(w http.ResponseWriter, r *http.Request) {
 	if err != nil || hours <= 0 {
 		hours = 24
 	}
-	if hours > 24 * 30 {
+	if hours > 24*30 {
 		hours = 24 * 30
 	}
 	since := time.Now().Add(-time.Duration(hours) * time.Hour).UnixMilli()
