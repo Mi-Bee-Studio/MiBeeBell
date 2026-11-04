@@ -111,12 +111,22 @@ type AI struct {
 	// aggregated / dispatched with priority. shadow=true records decisions
 	// without executing them (observe first, then enable for real).
 	Gates AIGates `yaml:"gates"`
+	// Rewrite (ai-roadmap v0.2.x, annotate tier): a tier-2 LLM rewrites
+	// the rendered title/body for concision. Off by default; the original
+	// notification always stays persisted.
+	Rewrite AIRewrite `yaml:"rewrite"`
 	// ADR-032 per-analyzer failure breaker: N consecutive failures
 	// (error/timeout/panic) fast-fail that analyzer for the cooldown
 	// window, then one half-open probe. 0/0 = defaults (3 / 60s);
 	// threshold -1 disables the breaker.
 	BreakerFailureThreshold int `yaml:"breaker_failure_threshold"`
 	BreakerCooldownSeconds  int `yaml:"breaker_cooldown_seconds"`
+}
+
+// AIRewrite configures the annotate-tier text rewrite (off by default).
+type AIRewrite struct {
+	Enabled      bool   `yaml:"enabled"`
+	Instructions string `yaml:"instructions"` // style instructions; empty = built-in default
 }
 
 // AIGates is the ADR-036 controlled pipeline intervention. Every switch

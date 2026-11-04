@@ -52,6 +52,34 @@
     sinceMs = f.since_hours ? Date.now() - f.since_hours * 3600_000 : 0;
     aiAsk = false;
   }
+
+  // Root-cause correlation (ai-roadmap correlate): recent notifications
+  // clustered by time proximity + source relations; LLM adds a one-line
+  // probable cause per cluster when a tier-2 provider is configured.
+  let corrOpen = $state(false);
+  let corrBusy = $state(false);
+  let corrClusters = $state(null);
+  let corrHours = $state(24);
+
+  async function openCorrelate() {
+    corrOpen = true;
+    if (corrClusters !== null || corrBusy) return;
+    corrBusy = true;
+    try {
+      const r = await api.aiCorrelate(corrHours);
+      corrClusters = r.clusters ?? [];
+    } catch (e) {
+      toast.bad(e.message);
+      corrClusters = [];
+    } finally {
+      corrBusy = false;
+    }
+  }
+
+  async function rerunCorrelate() {
+    corrClusters = null;
+    await openCorrelate();
+  }
   let expanded = $state(null);     // notification id
   let deliveries = $state([]);
   let freshIds = $state([]);
@@ -254,6 +282,9 @@
   <button class="ghost sm" onclick={() => { aiAsk = true; }} title={t(lang, 'aiQueryTitle')}>
     <Icon name="bot" size={13} /> AI
   </button>
+  <button class="ghost sm" onclick={openCorrelate} title={t(lang, 'aiCorrelateTitle')}>
+    <Icon name="cluster" size={13} />
+  </button>
 </div>
 
 {#if error}<p class="form-err">{error}</p>{/if}
@@ -403,5 +434,44 @@
     <button style="margin-top:10px" disabled={aiBusy || !aiQ.trim()} onclick={runAIQuery}>
       <Icon name="bot" size={13} /> {t(lang, 'aiQueryRun')}
     </button>
+  </Modal>
+{/if}
+
+{#if corrOpen}
+  <Modal title={t(lang, 'aiCorrelateTitle')} onclose={() => (corrOpen = false)}>
+    <p class="hint">{t(lang, 'aiCorrelateDesc')}</p>
+    <div class="row" style="gap:8px;align-items:center;margin:6px 0 10px">
+      <label class="lbl" for="corr-h" style="margin:0">{t(lang, 'aiCorrelateWindow')}</label>
+      <select id="corr-h" bind:value={corrHours} onchange={rerunCorrelate} style="max-width:120px">
+        <option value={1}>1h</option>
+        <option value={6}>6h</option>
+        <option value={24}>24h</option>
+        <option value={168}>7d</option>
+      </select>
+    </div>
+    {#if corrBusy}
+      <p class="hint">{t(lang, 'loading')}</p>
+    {:else if corrClusters?.length === 0}
+      <p class="hint">{t(lang, 'aiCorrelateEmpty')}</p>
+    {:else}
+      <div style="display:flex;flex-direction:column;gap:10px;max-height:420px;overflow:auto">
+        {#each corrClusters as c, i (i)}
+          <div class="item-card" style="padding:10px 12px">
+            <div style="font-size:12.5px">{c.cause}</div>
+            <div class="row" style="gap:6px;margin-top:6px;flex-wrap:wrap">
+              <span class="chip">{c.signals} 条</span>
+              <span class="chip">{c.severity}</span>
+              {#each c.sources as s}<span class="chip">{s}</span>{/each}
+              <span class="muted" style="font-size:11px">{new Date(c.first_seen).toTimeString().slice(0, 5)}–{new Date(c.last_seen).toTimeString().slice(0, 5)}</span>
+            </div>
+            {#if c.titles?.length}
+              <div class="muted mono" style="font-size:11px;margin-top:4px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title={c.titles.join(' · ')}>
+                {c.titles.join(' · ')}
+              </div>
+            {/if}
+          </div>
+        {/each}
+      </div>
+    {/if}
   </Modal>
 {/if}

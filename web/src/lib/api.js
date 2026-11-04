@@ -114,6 +114,7 @@ export const api = {
   deliveryStats: (hours = 24) => request('GET', `/deliveries/stats?hours=${hours}`),
   aiStatus: () => request('GET', '/ai/status'),
   aiQuery: (q) => request('POST', '/ai/query', { q }),
+  aiCorrelate: (hours = 24) => request('GET', `/ai/correlate?hours=${hours}`),
   listRules: () => request('GET', '/rules'),
   createRule: (r) => request('POST', '/rules', r),
   updateRule: (id, r) => request('PUT', `/rules/${id}`, r),

@@ -64,6 +64,12 @@ var (
 	AIGate = promauto.NewCounterVec(prometheus.CounterOpts{
 		Name: "bell_ai_gate_total", Help: "AI pipeline-gate decisions (ADR-036), by action and decision; shadow decisions included.",
 	}, []string{"action", "decision"})
+
+	// AIRewrite counts notification-text rewrites (ok) and degradation
+	// (error — the original template text was sent instead).
+	AIRewrite = promauto.NewCounterVec(prometheus.CounterOpts{
+		Name: "bell_ai_rewrite_total", Help: "AI notification-text rewrites, by result (ok|error).",
+	}, []string{"result"})
 )
 
 // RegisterGaugeFunc adds a live gauge (bus backlog, pending escalations...).

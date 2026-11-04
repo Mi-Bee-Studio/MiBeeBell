@@ -84,6 +84,16 @@ describe('login', () => {
     expect(r.filter.severity).toBe('critical');
     expect(r.total).toBe(3);
   });
+
+  it('aiCorrelate hits GET /ai/correlate with hours', async () => {
+    setToken('TK');
+    mockFetch(async (url) => {
+      expect(url).toBe('api/v1/ai/correlate?hours=24');
+      return { ok: true, status: 200, json: async () => ({ clusters: [{ signals: 3, cause: 'x' }], hours: 24 }) };
+    });
+    const r = await api.aiCorrelate(24);
+    expect(r.clusters).toHaveLength(1);
+  });
 });
 
 describe('api paths', () => {

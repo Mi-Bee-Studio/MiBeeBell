@@ -29,11 +29,21 @@ const (
 	defaultQueueSz = 256
 )
 
+// Rewriter optionally rewrites a rendered notification's text before it
+// goes to a channel (AI style rewrite, ai-roadmap v0.2.x). It may only
+// touch Title/Body — everything else (severity, snapshot, ids) carries
+// over untouched, and ok=false means "send the original": a rewrite
+// failure must never delay or drop a delivery.
+type Rewriter interface {
+	Rewrite(ctx context.Context, msg bellapi.RenderedMessage) (out bellapi.RenderedMessage, ok bool)
+}
+
 // Dispatcher fans notifications out to configured channels.
 type Dispatcher struct {
 	store    *store.DB
 	logger   *slog.Logger
 	renderer *render.Renderer
+	rewriter Rewriter // optional AI text rewrite (nil = off)
 
 	// OnEvent broadcasts to the SSE hub (may be nil in tests).
 	OnEvent func(kind string, payload any)
@@ -76,6 +86,7 @@ type Config struct {
 	Store     *store.DB
 	Logger    *slog.Logger
 	Renderer  *render.Renderer
+	Rewriter  Rewriter // optional AI text rewrite (nil = off)
 	OnEvent   func(kind string, payload any)
 	ClaimGate func(dedupKey string) bool // mesh: may this node deliver?
 	OnClaim   func(dedupKey string)      // mesh: publish the claim lease
@@ -106,7 +117,7 @@ func New(cfg Config) *Dispatcher {
 		qs = defaultQueueSz
 	}
 	return &Dispatcher{
-		store: cfg.Store, logger: logger, renderer: cfg.Renderer, OnEvent: cfg.OnEvent,
+		store: cfg.Store, logger: logger, renderer: cfg.Renderer, rewriter: cfg.Rewriter, OnEvent: cfg.OnEvent,
 		ClaimGate: cfg.ClaimGate, OnClaim: cfg.OnClaim,
 		channels: map[string]bellapi.Channel{}, health: map[string]int{},
 		nextAllow: map[string]time.Time{}, queues: map[string]chan job{},
@@ -116,6 +127,15 @@ func New(cfg Config) *Dispatcher {
 
 // Reload (re)builds channel instances from enabled DB rows; starts one
 // worker goroutine per channel. Existing workers drain on stop.
+// SetRewriter wires the optional AI text rewrite after construction (the
+// rewriter depends on AI providers, which are assembled later in main's
+// startup order). Called once during startup, before any delivery.
+func (d *Dispatcher) SetRewriter(rw Rewriter) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.rewriter = rw
+}
+
 func (d *Dispatcher) Reload(ctx context.Context) error {
 	rows, err := d.store.ListEnabledChannels(ctx)
 	if err != nil {
@@ -262,6 +282,26 @@ func (d *Dispatcher) deliver(name string, j job) {
 		EventID:     j.notification.EventID,
 		Escalated:   j.notification.Escalated,
 	}, true)
+
+	// optional AI style rewrite: text only, best-effort. The original
+	// notification is already persisted — the rewrite layer can never
+	// lose it; a rewrite failure sends the template text unchanged.
+	d.mu.Lock()
+	rewriter := d.rewriter
+	d.mu.Unlock()
+	if rewriter != nil {
+		rctx, rcancel := context.WithTimeout(dctx, 15*time.Second)
+		if rw, ok := rewriter.Rewrite(rctx, msg); ok {
+			rw.SnapshotURL = msg.SnapshotURL
+			rw.Severity = msg.Severity
+			rw.Markdown = msg.Markdown
+			rw.Lang = msg.Lang
+			rw.EventID = msg.EventID
+			rw.DedupKey = msg.DedupKey
+			msg = rw
+		}
+		rcancel()
+	}
 
 	// token-bucket pacing: minimum interval = window/burst
 	burst, window := ch.RateLimit()
