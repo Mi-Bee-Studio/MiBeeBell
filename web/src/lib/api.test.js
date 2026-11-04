@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { api, getToken, setToken, clearToken, severityClass, login, onAuthLost, endSession } from './api.js';
+import { api, getToken, setToken, clearToken, severityClass, login, setupPassword, setupStatus, onAuthLost, endSession } from './api.js';
 
 const store = new Map();
 globalThis.localStorage = {
@@ -51,6 +51,25 @@ describe('login', () => {
     mockFetch(async () => ({ ok: false, status: 401, json: async () => ({}) }));
     await expect(api.listRules()).rejects.toThrow('unauthorized');
     expect(getToken()).toBe('');
+  });
+
+  it('setupPassword posts to auth/setup and stores the token', async () => {
+    mockFetch(async (url) => {
+      expect(url).toBe('api/v1/auth/setup');
+      return { ok: true, status: 200, json: async () => ({ token: 'T9', stream_token: 'S9' }) };
+    });
+    const data = await setupPassword('first-run-pw');
+    expect(data.token).toBe('T9');
+    expect(getToken()).toBe('T9');
+  });
+
+  it('setupStatus reports needs_setup without auth', async () => {
+    setToken('');
+    mockFetch(async (url) => {
+      expect(url).toBe('api/v1/auth/setup-status');
+      return { ok: true, status: 200, json: async () => ({ needs_setup: true }) };
+    });
+    expect((await setupStatus()).needs_setup).toBe(true);
   });
 });
 

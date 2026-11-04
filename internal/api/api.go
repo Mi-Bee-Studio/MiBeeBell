@@ -68,6 +68,8 @@ func New(cfg Config) *Handler {
 // Register mounts everything under mux.
 func (h *Handler) Register(mux *http.ServeMux) {
 	mux.HandleFunc("/api/v1/auth/login", h.login)
+	mux.HandleFunc("/api/v1/auth/setup-status", h.setupStatus)
+	mux.HandleFunc("/api/v1/auth/setup", h.setupPassword)
 	mux.HandleFunc("/api/v1/auth/session", h.authed(h.session))
 	mux.HandleFunc("/api/v1/auth/stream-token", h.authed(h.streamToken))
 	mux.HandleFunc("/api/v1/events", h.authed(h.listEvents))
@@ -178,6 +180,10 @@ func (h *Handler) login(w http.ResponseWriter, r *http.Request) {
 	if !decodeBody(w, r, &req) {
 		return
 	}
+	if h.password == "" {
+		writeErr(w, http.StatusForbidden, "setup_required", "no admin password configured; set one via POST /api/v1/auth/setup")
+		return
+	}
 	if bcrypt.CompareHashAndPassword([]byte(h.password), []byte(req.Password)) != nil {
 		h.loginLimiter.recordFailure(key)
 		writeErr(w, http.StatusUnauthorized, "bad_credentials", "wrong password")
@@ -200,6 +206,74 @@ func (h *Handler) streamToken(w http.ResponseWriter, _ *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]string{"stream_token": stream})
+}
+
+// setupStatus serves GET /api/v1/auth/setup-status — public: the login
+// page needs it before it can authenticate at all. needs_setup=true
+// means no admin password exists yet (fresh install), so the UI offers
+// the first-run password form instead of a login wall.
+func (h *Handler) setupStatus(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		writeErr(w, http.StatusMethodNotAllowed, "method", "GET only")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"needs_setup": h.password == ""})
+}
+
+// setupPassword serves POST /api/v1/auth/setup — first-run admin
+// password creation. Only accepted while no password hash exists (a
+// configured install must go through the authenticated password
+// change); persists the bcrypt hash to config.yaml and arms auth
+// without dropping the caller to a separate login round-trip — the
+// response carries fresh tokens, mirroring login.
+func (h *Handler) setupPassword(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeErr(w, http.StatusMethodNotAllowed, "method", "POST only")
+		return
+	}
+	if h.password != "" {
+		writeErr(w, http.StatusForbidden, "already_configured", "admin password already set; use login and POST /api/v1/auth/password to change it")
+		return
+	}
+	if h.baseCfg == nil || h.cfgPath == "" {
+		writeErr(w, http.StatusInternalServerError, "no_config", "config source not wired")
+		return
+	}
+	key := clientKey(r)
+	if h.loginLimiter.locked(key) {
+		writeErr(w, http.StatusTooManyRequests, "locked", "too many failed attempts; try again later")
+		return
+	}
+	var req struct {
+		Password string `json:"password"`
+	}
+	if !decodeBody(w, r, &req) {
+		return
+	}
+	if len(req.Password) < 8 {
+		writeErr(w, http.StatusBadRequest, "too_short", "password must be at least 8 characters")
+		return
+	}
+	hash, err := config.HashPassword(req.Password)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "hash", err.Error())
+		return
+	}
+	if err := config.WriteSections(h.cfgPath, map[string]any{
+		"auth": config.Auth{PasswordHash: hash},
+	}); err != nil {
+		writeErr(w, http.StatusInternalServerError, "persist", err.Error())
+		return
+	}
+	h.password = hash
+	h.baseCfg.Auth.PasswordHash = hash
+	token, err1 := h.auth.IssueToken()
+	stream, err2 := h.auth.IssueStreamToken()
+	if err1 != nil || err2 != nil {
+		writeErr(w, http.StatusInternalServerError, "issue", "token generation failed")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"token": token, "stream_token": stream})
 }
 
 // ── read endpoints ─────────────────────────────────────────────────────

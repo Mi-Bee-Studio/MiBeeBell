@@ -94,6 +94,18 @@ export async function login(password) {
   return data;
 }
 
+// First-run admin password creation (fresh install has no hash yet):
+// same token contract as login, so the caller lands straight in.
+export async function setupPassword(password) {
+  const data = await request('POST', '/auth/setup', { password }, '');
+  setToken(data.token);
+  return data;
+}
+
+export async function setupStatus() {
+  return request('GET', '/auth/setup-status', null, '');
+}
+
 export const api = {
   mesh: () => request('GET', '/mesh'),
   events: (q = '') => request('GET', `/events${q}`),
