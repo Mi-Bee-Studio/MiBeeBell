@@ -82,6 +82,7 @@ describe('login', () => {
       return { ok: true, status: 200, json: async () => ({ needs_setup: true }) };
     });
     expect((await setupStatus()).needs_setup).toBe(true);
+  });
 
   it('aiQuery posts the question to /ai/query', async () => {
     setToken('TK');
