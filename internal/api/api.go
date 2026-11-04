@@ -39,6 +39,7 @@ type Handler struct {
 	meshStatusFn    func() any                       // /api/v1/mesh source (may be nil)
 	aiStatusFn      func() pipeline.AIStatusSnapshot // /api/v1/ai/status source (may be nil)
 	aiQueryFn       func(ctx context.Context, q string, sources []string) (ai.QueryFilter, error)
+	aiCorrelateFn   func(ctx context.Context, clusters []ai.CorrelateCluster)
 	ingestTokensReg *webhook.Registry                // hot ingest-token registry (may be nil)
 	baseCfg         *config.Config                   // settings API source of truth
 	cfgPath         string                           // yaml path the settings API persists to
@@ -55,6 +56,7 @@ type Config struct {
 	MeshStatus      func() any                       // /api/v1/mesh source
 	AIStatus        func() pipeline.AIStatusSnapshot // /api/v1/ai/status source
 	AIQuery         func(ctx context.Context, q string, sources []string) (ai.QueryFilter, error)
+	AICorrelate     func(ctx context.Context, clusters []ai.CorrelateCluster)
 	IngestTokens    *webhook.Registry                // hot ingest-token registry
 	BaseCfg         *config.Config                   // settings API source of truth
 	CfgPath         string                           // yaml path for settings persistence
@@ -64,7 +66,7 @@ type Config struct {
 func New(cfg Config) *Handler {
 	return &Handler{db: cfg.DB, auth: cfg.Auth, hub: cfg.Hub, password: cfg.Password,
 		onReload: cfg.OnReload, onSilenceChange: cfg.OnSilenceChange, meshStatusFn: cfg.MeshStatus,
-		aiStatusFn: cfg.AIStatus, aiQueryFn: cfg.AIQuery, ingestTokensReg: cfg.IngestTokens,
+		aiStatusFn: cfg.AIStatus, aiQueryFn: cfg.AIQuery, aiCorrelateFn: cfg.AICorrelate, ingestTokensReg: cfg.IngestTokens,
 		baseCfg: cfg.BaseCfg, cfgPath: cfg.CfgPath, loginLimiter: newLoginLimiter()}
 }
 
@@ -96,6 +98,7 @@ func (h *Handler) Register(mux *http.ServeMux) {
 	mux.HandleFunc("/api/v1/auth/password", h.authed(h.changePassword))
 	mux.HandleFunc("/api/v1/ai/status", h.authed(h.aiStatus))
 	mux.HandleFunc("/api/v1/ai/query", h.authed(h.aiQuery))
+	mux.HandleFunc("/api/v1/ai/correlate", h.authed(h.aiCorrelate))
 	mux.HandleFunc("/api/v1/ingest-tokens", h.authed(h.ingestTokens))
 	mux.HandleFunc("/api/v1/ingest-tokens/", h.authed(h.ingestTokens))
 	mux.HandleFunc("/api/v1/mesh", h.authed(h.meshStatus))

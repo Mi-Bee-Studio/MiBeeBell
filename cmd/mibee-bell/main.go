@@ -359,6 +359,16 @@ func run(args []string) int {
 			"daily_budget", cfg.AI.DailyBudget)
 	}
 
+	// Annotate-tier text rewrite (ai-roadmap v0.2.x): off by default; the
+	// original notification stays persisted either way.
+	if rw := ai.NewRewriter(ai.RewriteConfig{
+		Enabled:      cfg.AI.Rewrite.Enabled,
+		Instructions: cfg.AI.Rewrite.Instructions,
+	}, l2Providers); rw != nil {
+		disp.SetRewriter(rw)
+		logger.Info("ai rewrite enabled", "providers", len(l2Providers))
+	}
+
 	// Pipeline runner
 	// ADR-036: the pipeline gates ask the tier-1 decision backend (the same
 	// instance the enrich layer uses) — nil when AI is off, which leaves the
@@ -525,6 +535,9 @@ func run(args []string) int {
 			AIStatus: runner.AIStatus,
 			AIQuery: func(ctx context.Context, q string, sources []string) (ai.QueryFilter, error) {
 				return ai.NLQueryFilter(ctx, l2Providers, q, time.Now(), sources)
+			},
+			AICorrelate: func(ctx context.Context, clusters []ai.CorrelateCluster) {
+				ai.AnnotateCauses(ctx, l2Providers, clusters, cfg.Render.DefaultLang)
 			},
 		}
 		if meshNode != nil {

@@ -8,6 +8,7 @@
   import ConfirmDialog from '../components/ConfirmDialog.svelte';
   import EmptyState from '../components/EmptyState.svelte';
   import Icon from '../components/Icon.svelte';
+  import { enrichPresets } from '../lib/enrichPresets.js';
   import ClusterCard from '../components/ClusterCard.svelte';
 
   let { lang = 'zh-CN' } = $props();
@@ -50,6 +51,7 @@
       if (!ai.decision) ai.decision = {};
       if (!ai.providers) ai.providers = [];
       if (!ai.gates) ai.gates = { enabled: false, shadow: true, suppress: false, aggregate: false, dispatch: false, min_confidence: 0.8 };
+      if (!ai.rewrite) ai.rewrite = { enabled: false, instructions: '' };
       enrich = s.enrich ?? [];
     } catch (e) { toast.bad(e.message); }
     finally { loaded = true; } // even on error: stop the skeleton (toast explains)
@@ -65,6 +67,17 @@
 
   function startService() {
     editService = { name: '', url: '', headersText: '', timeout_seconds: 10, stage: '' };
+    modalSnap = sortedStringify(editService);
+  }
+  // Prefill from a known-bridge preset (ai-roadmap vision-bridge): the
+  // operator fills the instance URL/credentials — presets carry no hosts.
+  function startServicePreset(presetId) {
+    const p = enrichPresets.find((x) => x.id === presetId);
+    if (!p) return;
+    editService = {
+      name: p.name, url: p.urlHint, headersText: p.headersHint ?? '',
+      timeout_seconds: p.timeoutSeconds, stage: p.stage,
+    };
     modalSnap = sortedStringify(editService);
   }
   function editS(s) {
@@ -419,6 +432,27 @@
   </div>
 </div>
 
+<!-- annotate-tier text rewrite (ai-roadmap v0.2.x) — low risk, off by default -->
+<div class="card" style="margin-bottom:14px">
+  <div class="row" style="justify-content:space-between">
+    <div>
+      <strong><Icon name="edit" size={15} /> {t(lang, 'aiRewriteTitle')}</strong>
+      <p class="hint" style="margin:4px 0 0">{t(lang, 'aiRewriteDesc')}</p>
+    </div>
+    <label class="toggle" title={t(lang, 'aiRewriteTitle')}>
+      <input type="checkbox" checked={!!ai.rewrite?.enabled} onchange={(e) => (ai.rewrite = { ...(ai.rewrite ?? {}), enabled: e.currentTarget.checked })} />
+      <span class="knob"></span>
+    </label>
+  </div>
+  {#if ai.rewrite?.enabled}
+    <div style="margin-top:10px">
+      <label class="lbl" for="rw-instr">{t(lang, 'aiRewriteInstructions')}</label>
+      <p class="hint" style="margin:2px 0 6px">{t(lang, 'aiRewriteInstructionsHint')}</p>
+      <textarea id="rw-instr" rows="3" bind:value={ai.rewrite.instructions} placeholder={t(lang, 'aiRewritePlaceholder')}></textarea>
+    </div>
+  {/if}
+</div>
+
 <!-- ADR-036 AI pipeline gates — HIGH RISK, all off by default -->
 <div class="card" style="margin-bottom:14px;border-color:var(--bad)">
   <div class="row" style="justify-content:space-between">
@@ -629,7 +663,15 @@
       <strong><Icon name="plug" size={15} /> {t(lang, 'enrichServices')}</strong>
       <p class="hint" style="margin:4px 0 0">{t(lang, 'enrichDesc')}</p>
     </div>
-    <button onclick={startService}><Icon name="plus" size={14} /> {t(lang, 'newService')}</button>
+    <div class="row" style="gap:8px">
+      <select aria-label={t(lang, 'fromPreset')} onchange={(e) => { if (e.currentTarget.value) { startServicePreset(e.currentTarget.value); e.currentTarget.value = ''; } }} style="max-width:190px">
+        <option value="">{t(lang, 'fromPreset')}</option>
+        {#each enrichPresets as p (p.id)}
+          <option value={p.id}>{t(lang, 'preset_' + p.id)}</option>
+        {/each}
+      </select>
+      <button onclick={startService}><Icon name="plus" size={14} /> {t(lang, 'newService')}</button>
+    </div>
   </div>
   {#if (enrich ?? []).length === 0}
     <p class="muted" style="margin:12px 0 0">—</p>
