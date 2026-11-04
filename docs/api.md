@@ -8,11 +8,14 @@
 | 方法 | 路径 | 说明 |
 |---|---|---|
 | POST | `/api/ingest/webhook/{token}` | 通用事件：`{"type","severity","title","body","source_ref","tags":{},"resolved":false,"dedup_key":"","snapshot_url":""}`；token 在 `ingest.webhook_tokens` 注册，`source` 取 token 绑定值。`dedup_key` 覆盖默认去重键（`source/type/source_ref`）——配对型告警（故障↔恢复）两侧必须同 key；`snapshot_url` 原样进通知（含 `?api_key=` 类查询串，渠道/Scout 直接可拉）。两者均为 v0.1 已实现字段（2026-10 核码补录） |
-| POST | `/api/ingest/alertmanager` | Alertmanager webhook JSON 原生格式（Prometheus/Grafana 免改造）；**无独立鉴权**（仅 `ingest.alertmanager` 开关，应部署于内网或反代之后）；`firing→error|warning`（按 label severity 映射），`resolved` 配对 `groupKey` |
-| POST | `/{key}/{title}/{body}`<br>POST `/{key}`（JSON body） | Bark 兼容路由：`key` **不做渠道解析**——进 `tags.bark_key`，按常规规则路由（未命中规则仅落库）；参数兼容 Bark（sound/group/copy/autoCopy 等原样透传进 tags，未知参数忽略不报错）——**白嫖存量 Bark 生态**（NAS/Docker 脚本零改造迁入） |
-| GET | `/healthz` | 存活 + 版本（骨架已实现） |
+| POST | `/api/ingest/alertmanager` | Alertmanager webhook JSON 原生格式（Prometheus/Grafana 免改造）；**无独立鉴权**（仅 `ingest.alertmanager` 开关，应部署于内网或反代之后）；`firing→error\|warning`（按 label severity 映射），`resolved` 配对 `groupKey` |
+| POST | `/api/ingest/pagerduty` | PagerDuty Events API v2 兼容（`ingest.pagerduty` 开关） |
+| POST | `/api/ingest/grafana` | Grafana 告警原生格式（`ingest.grafana` 开关） |
+| POST | `/api/ingest/simple` | 简单 JSON 形态（ntfy/Gotify 类客户端，`ingest.simple` 开关） |
+| POST | `/{key}/{title}/{body}`<br>POST `/{key}`（JSON body） | Bark 兼容路由：`key` **不做渠道解析**——进 `tags.bark_key`，按常规规则路由（未命中规则仅落库）；参数兼容 Bark（sound/group/copy/autoCopy 等原样透传进 tags，未知参数忽略不报错）——**白嫖存量 Bark 生态**（NAS/Docker 脚本零改造迁入）；`ingest.bark_compat` 开关 |
+| GET | `/healthz` | 存活 + 版本 |
 
-> `server.base_url` 当前为保留键（未参与快照/深链拼接），配置无副作用。 |
+> `server.base_url` 当前为保留键（未参与快照/深链拼接），配置无副作用。
 
 响应语义：摄取成功 = 事件已入总线（`202 {"event_id":"..."}`），**不代表已通知**（通知结果看 notifications/deliveries）——摄取与分发异步，接口永不因渠道故障而 5xx。
 
@@ -162,8 +165,8 @@ render：`default_lang`（zh-CN|en-US）+ `timezone`。retention：`events`/`not
 `{"current_password":"...","new_password":"...（≥8位）"}` → 校验当前密码 → 新 bcrypt 落盘 → **JWT 签名钥热轮换，全部既有会话即刻失效**（响应 `relogin_required:true`），需用新密码重新登录。
 
 > CLI 备选：`mibee-bell hash-password` 读 stdin（或 `-password`）打印 bcrypt 哈希，手工填 `auth.password_hash`——适合无 Web 可达的初始化场景。
-
-`{"current_password":"...","new_password":"...（≥8位）"}` → 校验当前密码 → 新 bcrypt 落盘 → **JWT 签名钥热轮换，全部既有会话即刻失效**（响应 `relogin_required:true`），需用新密码重新登录。
+>
+> 登录限速：同一客户端连续 5 次失败锁定 15 分钟（锁定期间正确密码同样拒绝）——`password grant` 类客户端失败**勿自动重试**。
 
 ## 3. SSE 流
 
@@ -176,7 +179,36 @@ GET /api/stream?token=<stream_token>&since=<unix-ms>
   - `notification` —— 新通知（含 title/body/severity/snapshot_url，Scout 前台消费同一流）
   - `delivery` —— 送达状态变更（渠道 ok/degraded）
   - `silence` / `escalation` —— 窗口生效/升级触发（UI 实时徽标）
+  - `ai_gate` —— ADR-036 AI 管道介入审计（shadow 或执行中的每次抑制/聚合/分发判断，数据流图 AI 节点实时消费）
 - 断线重连：客户端带 `Last-Event-ID` **请求头**（服务端按通知 id 续传）；服务端保留内存环形缓冲最近 512 条。`since=` 查询参数未实现。
+
+## 3.1 通知对象（完整样例）
+
+`GET /api/v1/notifications` 条目与 SSE `notification` 事件同构（同一结构序列化）：
+
+```json
+{
+  "ID": "d7e00e14-4e09-430e-a928-fd04c51a2788",
+  "EventID": "7fa7f6ed-bee6-4a18-912e-d07b615ef6ae",
+  "RuleID": 1,
+  "Severity": "warning",
+  "Title": "服务器 CPU 温度过高",
+  "Body": "CPU 82°C 超过阈值 75°C，持续 5 分钟",
+  "Lang": "zh-CN",
+  "Escalated": false,
+  "CreatedAt": "2026-11-04T19:45:48.602+08:00",
+  "SnapshotURL": "http://192.0.2.10/snap/cam-01.jpg?api_key=...",
+  "Source": "server-monitor",
+  "SourceRef": "nvr-host",
+  "ReadAt": null,
+  "AIStatus": "",
+  "TraceID": "4bf92f3577b34da6a3ce929d0e0e4736"
+}
+```
+
+- `ReadAt`：`null`=未读（`POST /api/v1/notifications/{id}/read` 标记后落时间戳，蜂探未读列表即按此过滤）；
+- `AIStatus`：AI 降级标注，**空串 = 健康**（非空说明该通知发出时 AI 层处于熔断/降级，摘要缺失）；
+- `TraceID`：OTel 管道 trace（未开启 telemetry 时为空），与日志 trace_id 对应，用于端到端排障。
 
 ## 4. Scout 通知中心 API（M8 已实现）
 

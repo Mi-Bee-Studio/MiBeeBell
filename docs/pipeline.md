@@ -63,18 +63,43 @@ per `(rule × source_ref)` 的 anti-flap 窗口：窗口内重复事件**只更�
 
 ### 处理顺序总览
 
-```
-事件 → [silence] → [持续N点] → [dedup + simagg] → [cooldown] → [EWMA打标] → [共因归并] → [依赖抑制]
-     → 规则路由复核 → 渲染 → dispatch（escalation 计时挂起）
+实际执行的 Processor 链分三段（`internal/pipeline/runner.go`，ADR-028：config 只能追加，不能移除内置闸门）：
+
+```mermaid
+flowchart LR
+    EV[事件] --> EWMA["ewma_tagger\n(EWMA 打标, pre-route)"]
+    EWMA --> ROUTE{{规则路由\n命中一条, 优先级小者先}}
+    ROUTE -- "未命中: 只入库不通知" --> DONE0[/events 表/]
+    ROUTE -- resolved --> RES[/恢复配对处理/]
+    ROUTE --> SIL[silence]
+    SIL --> L0["持续N点过滤\n(warning 及以下, 默认 N=3)"]
+    L0 --> DEDUP[dedup 去重]
+    DEDUP --> COOL[cooldown 冷却]
+    COOL --> AIG["ai_gate_suppress\n(ADR-036, 默认关)"]
+    AIG --> SIM["simagg 相似聚合"]
+    SIM --> CC["common_cause 共因归并"]
+    CC --> DEP["dependency_suppress 依赖抑制"]
+    DEP --> ENR["enrich\n(AI 摘要/打标, 失败直通)"]
+    ENR --> AG["ai_gate_aggregate\n(ADR-036, 默认关)"]
+    AG --> DISP["dispatch 分发\n(令牌桶限速 + escalation 挂起)"]
+    AG --> AIGD["ai_gate_dispatch\n(ADR-036, 默认关)"]
+    AIGD --> DISP
+    DISP --> CH[[渠道]]
 ```
 
-（EWMA 打标在共因归并前：先判断"这是异常频率"，再决定归并呈现方式。）
+要点（与早期设计稿的差异已按实现校准）：
+
+- **持续 N 点过滤（L0）在规则路由之后**（post-route，取规则的 `persist_filter`），而非链首；`error/critical` 恒直通，warning 及以下同去重键 10 分钟窗口内凑满 N 点才放行；
+- **silence 在路由后重查一次**（pre-route 无 silence；静默窗口匹配带规则的 match 语法）；
+- **AI 管道介入三闸（ADR-036）**：`suppress` 在 post-route 尾部、`aggregate`/`dispatch` 在 pre-dispatch——**默认全部关闭**，开启前必须先跑观察模式（shadow：只记数与审计事件，不实际生效）；关闭时这三个节点零开销直通；
+- EWMA 打标实际在链首（pre-route，进入路由前完成异常频率标记），供后续闸门与 UI 使用。
 
 ## 4. 降级与自愈
 
 - 管道任何 stage panic → recover → 事件按"无管道模式"直发默认渠道组 + 审计事件 `pipeline_degraded`。
-- L1/L2（v0.3 AI 增强包）经 `pkg/bellapi.Analyzer` 中间入口挂在 `enrich` Processor 里（v0.1 预留 no-op 实现）：AI 失败/超时 2s/日预算熔断 → 直接走 L0 模板，**事件照发**（调研 §6.1 三铁律）。
+- L1/L2 经 `pkg/bellapi.Analyzer` 中间入口挂在 `enrich` Processor 里：AI 失败/超时/日预算熔断 → 直接走 L0 模板，**事件照发**（三铁律：只增强、不拦截、AI 建议永不抬升 severity）。
 - AI 只降不升 severity；自然语言生成规则需人工确认（不做静默生效）。
+- AI 管道介入闸（ADR-036）独立于 enrich 熔断：每个 action（suppress/aggregate/dispatch）有自己的开关、shadow 模式与统计，闸内分析器失败按 fail-open 处理（放行事件），闸的健康与计数实时暴露在 `GET /api/v1/ai/status` 的 `gates` 节与数据流图节点上。
 
 ## 5. 测试策略（v0.1 验收的一部分）
 

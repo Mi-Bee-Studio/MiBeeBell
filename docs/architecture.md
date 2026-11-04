@@ -77,12 +77,12 @@ MiBeeBell/
 │   ├── config/              # YAML 加载/校验/默认值 + encrypt-config 凭证加密子命令
 │   ├── model/               # Event / Notification / Delivery / Rule / Channel / Silence（纯数据）
 │   ├── eventbus/            # 有界总线（满丢最旧，NVR eventbus 同款语义）
-│   ├── mesh/                # (v0.2) memberlist 组网 + claim 协议 + 死亡开关（ADR-029）
-│   ├── ingest/              # 每源一个子包：mqtt/ webhook/ alertmanager/ bark/
+│   ├── mesh/                # memberlist 组网 + claim 协议 + 死亡开关（ADR-029，已上线：多节点全活集群）
+│   ├── ingest/              # 每源一个子包：mqtt/ webhook/ alertmanager/ bark/ + 兼容路由（grafana/pagerduty/simple）
 │   ├── rule/                # 规则匹配（source×type×severity×tags → 渠道组），纯函数
-│   ├── pipeline/            # Processor 链 + 内置四闸与 L0（ewma, simagg, commoncause, dependency）——核心，纯函数可表驱动测试
+│   ├── pipeline/            # Processor 链 + 内置闸门与 L0（ewma, simagg, commoncause, dependency, ai_gate_*）——核心，纯函数可表驱动测试
 │   ├── dispatch/            # 分发器：重试退避、令牌桶限速、投递审计、渠道健康探测
-│   ├── channel/             # 渠道插件：wecom/ dingtalk/ feishu/ smtp/ telegram/ slack/ discord/ webhook/ scout/ + registry.go
+│   ├── channel/             # 渠道插件（17 类）：wecom_robot/ dingtalk_robot/ feishu_robot/ smtp/ telegram/ slack_webhook/ discord_webhook/ webhook/ scout/ bark/ ntfy/ pushover/ wecom_app/ twilio/ pagerduty/ opsgenie/ line + registry.go
 │   ├── ai/                  # Analyzer 挂点 + openai_compat provider（L2 配置即用）+ decision.go（L1 远端 laya）+ ai/embedded（L1 内嵌蒸馏学生，编译进二进制）
 │   ├── store/               # database/sql 仓储（modernc sqlite 实现；postgres 预留）+ 迁移执行器
 │   ├── render/              # i18n 模板（go:embed templates/，zh-CN/en-US，severity 映射）
@@ -115,15 +115,26 @@ MiBeeBell/
 
 ## 6. 配置与运行态的边界（关键设计，见 decisions.md OPEN-1）
 
+```mermaid
+flowchart TB
+    subgraph YAML["config.yaml（引导 + 首启种子）"]
+        Y1["server / auth / storage / ingest 连接<br/>（MQTT broker、监听端口）"]
+        Y2["rules / channels 段<br/>（仅 DB 为空的首启导入一次）"]
+    end
+    subgraph DB["SQLite（唯一运行态来源，ADR-014）"]
+        D1["rules 表<br/>路由规则（UI 可编辑）"]
+        D2["channels 表<br/>渠道配置（凭证 enc: 加密落库，UI 可编辑）"]
+        D3["events / notifications / deliveries / silences / escalations"]
+    end
+    Y1 --> BOOT["启动装配"]
+    Y2 -- "seed 一次" --> D1
+    Y2 -- "seed 一次" --> D2
+    D1 --> RUN[运行时读取]
+    D2 --> RUN
+    UI["Web 设置页修改"] -- "写回" --> D1 & D2
+    UI -- "settings 段写回 yaml" --> Y1
+    EXP["GET /api/v1/rules|channels"] -- "JSON 快照（凭证脱敏）导出" --> Y3["归档/审阅"]
 ```
-config.yaml          → 引导配置：server/auth/storage/ingest 连接（MQTT broker、端口）
-SQLite rules 表      → 路由规则（UI 可编辑）
-SQLite channels 表   → 渠道配置（凭证 enc: 加密落库，UI 可编辑）
-config.yaml 中 rules/channels 段 → 首次启动 seed（DB 为空时导入一次），此后 DB 为准
-mibee-bell export    → 反向导出 YAML（备份/迁移）
-```
-
-（已定 ADR-014：方案 A——DB 为唯一运行态来源，YAML 仅首启 seed + 引导配置。）
 
 ## 7. 安全模型
 

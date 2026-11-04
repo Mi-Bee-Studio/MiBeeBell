@@ -45,11 +45,12 @@ run:
 
 CI 流水线（GitHub Actions，顺序即门禁）：
 
-```
-push/PR → job1 lint:   golangci-lint run（失败即拒）
-        → job2 test:   go vet ./... → go test + coverage 门禁（§2）
-        → job3 build:  linux/{arm64,armv7,amd64} + windows/amd64 交叉编译冒烟（CGO_ENABLED=0）
-tag v*   → job4 release: goreleaser（draft）
+```mermaid
+flowchart LR
+    PUSH[push / PR] --> LINT[job1 lint\ngolangci-lint run]
+    LINT -- 失败即拒 --> VET[job2 test\ngo vet → go test\n+ 覆盖率门禁 §2]
+    VET --> BUILD[job3 build\nlinux amd64/arm64/armv7 + windows amd64\n交叉编译冒烟 CGO_ENABLED=0]
+    TAG[tag v*] --> REL[job4 release\ngoreleaser draft]
 ```
 
 分支保护（转公开前配置）：PR 必须 CI 全绿 + squash merge（mibee-docs 同款治理）。

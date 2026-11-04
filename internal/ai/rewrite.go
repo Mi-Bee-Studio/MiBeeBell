@@ -26,7 +26,7 @@ type Rewriter struct {
 	instructions string
 }
 
-// NewRewriteConfig mirrors config.AI.Rewrite (yaml), kept here as the ai
+// RewriteConfig mirrors config.AI.Rewrite (yaml), kept here as the ai
 // package's view so config stays a plain data struct.
 type RewriteConfig struct {
 	Enabled      bool

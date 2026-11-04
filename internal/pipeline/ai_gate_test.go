@@ -12,12 +12,13 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// gateMetric reads one bell_ai_gate_total series (testutil would drag an
-// extra transitive dep into go.sum; the dto reader is already required by
-// client_golang).
-func gateMetric(action, decision string) float64 {
+// gateMetric reads one bell_ai_gate_total series for the suppress action
+// (the only action these metric assertions exercise; testutil would drag
+// an extra transitive dep into go.sum — the dto reader is already
+// required by client_golang).
+func gateMetric(decision string) float64 {
 	var m dto.Metric
-	if err := metrics.AIGate.WithLabelValues(action, decision).Write(&m); err != nil {
+	if err := metrics.AIGate.WithLabelValues("suppress", decision).Write(&m); err != nil {
 		return -1
 	}
 	return m.GetCounter().GetValue()
@@ -100,7 +101,7 @@ func TestGateLowConfidencePasses(t *testing.T) {
 }
 
 func TestGateFailOpenOnAnalyzerError(t *testing.T) {
-	errBefore := gateMetric("suppress", "error")
+	errBefore := gateMetric("error")
 	g := NewAIGate("suppress", config.AIGates{Enabled: true, Suppress: true, Shadow: false},
 		&fakeDecision{err: assert.AnError}, nil)
 	d, err := g.Process(context.Background(), gateEvent(), nil)
@@ -109,33 +110,33 @@ func TestGateFailOpenOnAnalyzerError(t *testing.T) {
 	assert.Equal(t, int64(1), g.Stats().Errors)
 	// rail 5: the failure lands in bell_ai_gate_total with the error label
 	// (not mislabeled "pass" — the audit decision parser matches "error:")
-	assert.Equal(t, errBefore+1, gateMetric("suppress", "error"))
+	assert.Equal(t, errBefore+1, gateMetric("error"))
 }
 
 func TestGateMetricsCountEveryDecision(t *testing.T) {
 	// bell_ai_gate_total is a package-global counter shared across tests —
 	// assert deltas, never absolutes.
 	before := map[string]float64{
-		"shadow":     gateMetric("suppress", "shadow"),
-		"suppressed": gateMetric("suppress", "suppressed"),
-		"passed":     gateMetric("suppress", "passed"),
+		"shadow":     gateMetric("shadow"),
+		"suppressed": gateMetric("suppressed"),
+		"passed":     gateMetric("passed"),
 	}
 
 	hub := &recordingHub{}
 	shadow := NewAIGate("suppress", config.AIGates{Enabled: true, Suppress: true, Shadow: true, MinConfidence: 0.8},
 		&fakeDecision{choice: "false_alarm", conf: "0.95"}, hub)
 	_, _ = shadow.Process(context.Background(), gateEvent(), nil)
-	assert.Equal(t, before["shadow"]+1, gateMetric("suppress", "shadow"))
+	assert.Equal(t, before["shadow"]+1, gateMetric("shadow"))
 
 	exec := NewAIGate("suppress", config.AIGates{Enabled: true, Suppress: true, Shadow: false, MinConfidence: 0.8},
 		&fakeDecision{choice: "false_alarm", conf: "0.95"}, nil)
 	_, _ = exec.Process(context.Background(), gateEvent(), nil)
-	assert.Equal(t, before["suppressed"]+1, gateMetric("suppress", "suppressed"))
+	assert.Equal(t, before["suppressed"]+1, gateMetric("suppressed"))
 
 	low := NewAIGate("suppress", config.AIGates{Enabled: true, Suppress: true, Shadow: false, MinConfidence: 0.8},
 		&fakeDecision{choice: "false_alarm", conf: "0.55"}, nil)
 	_, _ = low.Process(context.Background(), gateEvent(), nil)
-	assert.Equal(t, before["passed"]+1, gateMetric("suppress", "passed"))
+	assert.Equal(t, before["passed"]+1, gateMetric("passed"))
 }
 
 func TestGateAggregateAndDispatch(t *testing.T) {
