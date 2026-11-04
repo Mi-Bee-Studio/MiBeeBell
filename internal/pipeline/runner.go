@@ -169,10 +169,14 @@ func (r *Runner) State() *State { return r.state }
 // AIStatus exposes the enrich gate's health snapshot for
 // GET /api/v1/ai/status (nil-safe: empty snapshot when AI is not mounted).
 func (r *Runner) AIStatus() AIStatusSnapshot {
+	snap := AIStatusSnapshot{}
 	if eg, ok := r.procs["enrich"].(*enrichGate); ok {
-		return eg.Status()
+		snap = eg.Status()
 	}
-	return AIStatusSnapshot{}
+	if gates := r.GatesStatus(); len(gates) > 0 {
+		snap.Gates = gates // ADR-036 live intervention stats
+	}
+	return snap
 }
 
 // GatesStatus exposes the ADR-036 AI pipeline-gate live counters (shadow
