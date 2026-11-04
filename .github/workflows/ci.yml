@@ -83,11 +83,12 @@ jobs:
           GOARM: ${{ matrix.goarm }}
         run: go build -o /tmp/mibee-bell-test ./cmd/mibee-bell
 
-  # 发版通道已封死（owner 令 2026-10-26：未经 owner 明确要求绝对不能发版，
-  # tag 自动发版也必须先经 owner——恢复发版时删除下面 if 里的 `false &&`，
-  # 且只能由 owner 亲自操作）。
+  # 发版通道（owner 令 2026-11-04 解封）：打 v* tag 即自动发布本仓库——
+  # goreleaser 五平台裸二进制 + checksums + 飞牛双架构 fpk（arm64/x86）。
+  # 用户指定的对外发布仓库（mickeyzzc/releases）不在此自动化内：owner
+  # 明确指定时另行手动发布（fpk 等资产可直接复用本 release 的附件）。
   release:
-    if: false && startsWith(github.ref, 'refs/tags/v')
+    if: startsWith(github.ref, 'refs/tags/v')
     needs: [lint, test, build]
     runs-on: ubuntu-latest
     permissions:
@@ -103,3 +104,25 @@ jobs:
           args: release --clean
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build fnOS fpk (arm64 + x86)
+        run: |
+          # official fnpack (linux-amd64) — same tool the fnOS box runs
+          curl -fsSL -o "$RUNNER_TEMP/fnpack" \
+            https://static2.fnnas.com/fnpack/fnpack-1.2.3-linux-amd64
+          chmod +x "$RUNNER_TEMP/fnpack"
+          VER="${GITHUB_REF_NAME#v}"
+          for ARCH in arm64 amd64; do
+            FNOS_ARCH=$ARCH bash deploy/fnos/build.sh "$VER"
+            ( cd "deploy/fnos/out/mibee-bell-${ARCH}" && "$RUNNER_TEMP/fnpack" build -d . )
+            mv "deploy/fnos/out/mibee-bell-${ARCH}/mibee-bell.fpk" \
+               "deploy/fnos/out/mibee-bell-fnos-${VER}-${ARCH}.fpk"
+          done
+          ls -la deploy/fnos/out/*.fpk
+
+      - name: Attach fpk packages to the Release
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          VER="${GITHUB_REF_NAME#v}"
+          gh release upload "v${VER}" deploy/fnos/out/*.fpk --clobber
