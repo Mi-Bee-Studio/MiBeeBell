@@ -1,19 +1,30 @@
 #!/usr/bin/env bash
 # Assemble the fnOS native fpk project for MiBeeBell. Run from repo root:
-#   bash deploy/fnos/build.sh [version]
-# Produces deploy/fnos/out/mibee-bell/ ready for `fnpack build`
-# (run fnpack where it is installed — on the fnOS box itself).
+#   FNOS_ARCH=arm64 bash deploy/fnos/build.sh [version]   (default arm64)
+#   FNOS_ARCH=amd64 bash deploy/fnos/build.sh [version]   (x86 fnOS boxes)
+# Produces deploy/fnos/out/mibee-bell-<arch>/ ready for `fnpack build`
+# (run fnpack where it is installed — on the fnOS box itself, or the
+# official linux-amd64 binary in CI).
 set -euo pipefail
 
 VERSION="${1:-0.1.0}"
+# Target architecture: "arm64" (fnOS platform=arm — aarch64 NAS, the R4S
+# class) or "amd64" (fnOS platform=x86). fnpack accepts platform values
+# x86 / arm / loongarch / risc-v / all.
+ARCH="${FNOS_ARCH:-arm64}"
+case "${ARCH}" in
+  arm64) FN_PLATFORM="arm" ;;
+  amd64) FN_PLATFORM="x86" ;;
+  *) echo "unsupported FNOS_ARCH (want arm64|amd64)" >&2; exit 2 ;;
+esac
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 HERE="${ROOT}/deploy/fnos"
-OUT="${HERE}/out/mibee-bell"
+OUT="${HERE}/out/mibee-bell-${ARCH}"
 
 cd "${ROOT}"
 
-echo "==> cross-compiling linux/arm64 static binary"
-CGO_ENABLED=0 GOOS=linux GOARCH=arm64 \
+echo "==> cross-compiling linux/${ARCH} static binary (fnOS platform=${FN_PLATFORM})"
+CGO_ENABLED=0 GOOS=linux GOARCH=${ARCH} \
   go build -trimpath -ldflags "-s -w -X main.version=${VERSION}" \
   -o "${OUT}/app/bin/mibee-bell" ./cmd/mibee-bell/
 
@@ -21,6 +32,7 @@ echo "==> assembling fnpack project"
 mkdir -p "${OUT}/app/bin" "${OUT}/app/ui/images" "${OUT}/config" "${OUT}/cmd"
 cp "${HERE}/manifest" "${OUT}/manifest"
 sed -i "s/^version               = .*/version               = ${VERSION}/" "${OUT}/manifest"
+sed -i "s/^platform               = .*/platform               = ${FN_PLATFORM}/" "${OUT}/manifest"
 cp "${HERE}/cmd/main" "${OUT}/cmd/main"
 chmod +x "${OUT}/cmd/main"
 for hook in install_init install_callback uninstall_init uninstall_callback \
@@ -41,4 +53,4 @@ cp "${HERE}/app/ui/images/bello_64.png" "${OUT}/app/ui/images/bell_64.png"
 cp "${HERE}/app/ui/images/bello_256.png" "${OUT}/app/ui/images/bell_256.png"
 
 echo "==> project assembled at ${OUT}"
-echo "    next (on the fnOS box): fnpack build -d <this-dir> && sudo appcenter-cli install-fpk <fpk>"
+echo "    next (where fnpack exists): fnpack build -d ${OUT}"

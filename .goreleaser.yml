@@ -1,22 +1,31 @@
 # Release builds (five targets, CGO-free). Triggered ONLY by an owner tag —
 # agents never tag (see AGENTS.md).
+#
+# Bare binaries as release assets (MiBeeNvr release convention — no archives):
+#   mibee-bell-amd64 / mibee-bell-arm64 / mibee-bell-armv6 /
+#   mibee-bell-windows-amd64.exe (+ checksums.txt; fpk packages are built
+#   and attached by the ci.yml release job — fnpack is x86-only upstream).
 version: 2
 project_name: mibee-bell
 builds:
-  - id: mibee-bell
+  - id: linux
     main: ./cmd/mibee-bell
     env: [CGO_ENABLED=0]
-    goos: [linux, windows]
+    goos: [linux]
     goarch: [arm64, arm, amd64]
     goarm: ["6"]
     ldflags: ["-s -w -X main.version={{.Version}}"]
+    binary: "mibee-bell-{{ .Arch }}{{ with .Arm }}v{{ . }}{{ end }}"
+  - id: windows
+    main: ./cmd/mibee-bell
+    env: [CGO_ENABLED=0]
+    goos: [windows]
+    goarch: [amd64]
+    ldflags: ["-s -w -X main.version={{.Version}}"]
+    binary: "mibee-bell-windows-{{ .Arch }}"
 archives:
-  - formats: [tar.gz]
-    name_template: "{{ .ProjectName }}_{{ .Os }}_{{ .Arch }}{{ if .Arm }}v{{ .Arm }}{{ end }}"
-    format_overrides:
-      - goos: windows
-        formats: [zip]
+  - formats: [binary]
 checksum:
   name_template: checksums.txt
 release:
-  draft: true
+  draft: false
