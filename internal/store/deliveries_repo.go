@@ -3,6 +3,8 @@ package store
 import (
 	"context"
 	"fmt"
+	"sort"
+	"strings"
 	"time"
 
 	"github.com/Mi-Bee-Studio/MiBeeBell/internal/rule"
@@ -60,6 +62,59 @@ func (d *DB) ListDeliveries(ctx context.Context, notificationID string, limit in
 		out = append(out, dl)
 	}
 	return out, rows.Err()
+}
+
+// DeliveryStat is one channel's delivery outcome counters inside a
+// window (the channel health towers in the web UI).
+type DeliveryStat struct {
+	Channel string
+	Sent    int64
+	Failed  int64
+	Skipped int64 // skipped:* statuses (cooldown / dedup / silence)
+}
+
+// ListDeliveryStats aggregates delivery outcomes per channel for rows
+// created at or after sinceMS (unix milliseconds). Plain ANSI
+// (GROUP BY + COUNT, ADR-026); skipped:* folds into Skipped.
+func (d *DB) ListDeliveryStats(ctx context.Context, sinceMS int64) ([]DeliveryStat, error) {
+	rows, err := d.QueryContext(ctx, d.Rebind(
+		`SELECT channel_name, status, COUNT(*)
+		 FROM deliveries WHERE created_at >= ?
+		 GROUP BY channel_name, status`), sinceMS)
+	if err != nil {
+		return nil, fmt.Errorf("list delivery stats: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	byChannel := map[string]*DeliveryStat{}
+	for rows.Next() {
+		var ch, status string
+		var n int64
+		if err := rows.Scan(&ch, &status, &n); err != nil {
+			return nil, fmt.Errorf("scan delivery stat: %w", err)
+		}
+		st := byChannel[ch]
+		if st == nil {
+			st = &DeliveryStat{Channel: ch}
+			byChannel[ch] = st
+		}
+		switch {
+		case status == "sent":
+			st.Sent += n
+		case status == "failed":
+			st.Failed += n
+		case strings.HasPrefix(status, "skipped"):
+			st.Skipped += n
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("list delivery stats: %w", err)
+	}
+	out := make([]DeliveryStat, 0, len(byChannel))
+	for _, st := range byChannel {
+		out = append(out, *st)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Channel < out[j].Channel })
+	return out, nil
 }
 
 // GetNotification fetches one notification (escalation firing path).
