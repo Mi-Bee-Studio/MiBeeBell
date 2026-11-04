@@ -1,10 +1,14 @@
 <script>
-  import { api } from '../lib/api.js';
+  import { api, endSession } from '../lib/api.js';
   import { t } from '../lib/i18n.js';
   import { toast } from '../lib/toast.js';
+  import { parseHeaders, formatHeaders } from '../lib/headers.js';
+  import { sortedStringify } from '../lib/editSnap.js';
   import Modal from '../components/Modal.svelte';
   import ConfirmDialog from '../components/ConfirmDialog.svelte';
   import EmptyState from '../components/EmptyState.svelte';
+  import Icon from '../components/Icon.svelte';
+  import ClusterCard from '../components/ClusterCard.svelte';
 
   let { lang = 'zh-CN' } = $props();
 
@@ -25,6 +29,8 @@
   let editProvider = $state(null);   // aiProviderDTO under edit
   let editService = $state(null);    // enrichDTO under edit (+ headersText)
   let confirmDel = $state(null);     // {kind:'provider'|'service', name}
+  let modalSnap = '';                // open-time snapshot → Modal discard guard
+  let tab = $state('overview');      // sectioned page: overview | ai | ingest | system
 
   async function load() {
     try {
@@ -36,7 +42,7 @@
       aiStatus = st;
       tokens = toks?.tokens ?? [];
       otel = t ?? { enabled: false, endpoint: '', protocol: 'grpc', insecure: true, headers: {}, sample_ratio: 1 };
-      otel._headersText = Object.entries(otel.headers ?? {}).map(([k, v]) => `${k}: ${v}`).join('\n');
+      otel._headersText = formatHeaders(otel.headers ?? {});
       ingestSw = i ?? { alertmanager: false, pagerduty: false, simple: false, grafana: false, bark_compat: false };
       render = r ?? { default_lang: 'zh-CN', timezone: 'Asia/Shanghai' };
       retention = rt ?? { events: '30d', notifications: '90d', deliveries: '30d' };
@@ -44,69 +50,124 @@
       if (!ai.decision) ai.decision = {};
       if (!ai.providers) ai.providers = [];
       enrich = s.enrich ?? [];
-      loaded = true;
     } catch (e) { toast.bad(e.message); }
+    finally { loaded = true; } // even on error: stop the skeleton (toast explains)
   }
 
+  // Modal openers all capture an open-time snapshot so Modal's dirty
+  // guard can intercept Esc / overlay / X instead of losing input.
   function startProvider() {
     editProvider = { name: '', base_url: '', api_key: '', model: '', timeout_seconds: 2, lang: 'zh-CN' };
+    modalSnap = sortedStringify(editProvider);
   }
-  function editP(p) { editProvider = { ...p }; }
+  function editP(p) { editProvider = { ...p }; modalSnap = sortedStringify(editProvider); }
 
   function startService() {
     editService = { name: '', url: '', headersText: '', timeout_seconds: 10, stage: '' };
+    modalSnap = sortedStringify(editService);
   }
   function editS(s) {
-    editService = { ...s, headersText: Object.entries(s.headers ?? {}).map(([k, v]) => `${k}: ${v}`).join('\n') };
+    editService = { ...s, headersText: formatHeaders(s.headers ?? {}) };
+    modalSnap = sortedStringify(editService);
   }
 
-  function headersFromText(text) {
-    const out = {};
-    for (const line of (text ?? '').split('\n')) {
-      const l = line.trim();
-      if (!l) continue;
-      const i = l.indexOf(':');
-      if (i <= 0) continue;
-      out[l.slice(0, i).trim()] = l.slice(i + 1).trim();
-    }
-    return out;
+  // dirty check for whichever edit modal is open (single-modal-at-a-time)
+  function modalDirty() {
+    if (editPwd) return sortedStringify(editPwd) !== modalSnap;
+    if (editToken) return sortedStringify(editToken) !== modalSnap;
+    if (editProvider) return sortedStringify(editProvider) !== modalSnap;
+    if (editService) return sortedStringify(editService) !== modalSnap;
+    return false;
+  }
+
+  // persistAI: single write path for AI settings + enrich services —
+  // used by the global save AND by immediate provider/service ops.
+  async function persistAI() {
+    const r = await api.putAISettings({ ai, enrich });
+    needRestart = !!r.restart_required;
+    return r;
   }
 
   async function save() {
     saving = true;
     try {
-      const r = await api.putAISettings({ ai, enrich });
+      await persistAI();
       toast.ok(t(lang, 'settingsSaved'));
-      needRestart = !!r.restart_required;
       await load();
     } catch (e) { toast.bad(e.message); }
     finally { saving = false; }
   }
 
-  function doDelete() {
-    if (confirmDel?.kind === 'provider') {
-      ai.providers = ai.providers.filter((p) => p.name !== confirmDel.name);
-    } else {
-      enrich = enrich.filter((s) => s.name !== confirmDel.name);
-    }
+  // Delete persists immediately: the old code only filtered the in-memory
+  // array while toasting "deleted" — a reload brought it right back (P0).
+  async function doDelete() {
+    const snap = { ai: JSON.stringify(ai), enrich: JSON.stringify(enrich) };
+    const kind = confirmDel?.kind;
+    const name = confirmDel?.name;
     confirmDel = null;
-    toast.info(t(lang, 'deleted'));
+    if (kind === 'provider') {
+      ai.providers = ai.providers.filter((p) => p.name !== name);
+    } else {
+      enrich = enrich.filter((s) => s.name !== name);
+    }
+    try {
+      await persistAI();
+      toast.info(t(lang, 'deleted'));
+    } catch (e) {
+      // rollback to the pre-delete state so the list never lies
+      ai = JSON.parse(snap.ai);
+      enrich = JSON.parse(snap.enrich);
+      toast.bad(e.message);
+    }
+  }
+
+  // Provider / service create-edit persists immediately too — the old
+  // modal only mutated memory, so "confirm" silently needed a second
+  // trip through the global Save (and was lost on reload if skipped).
+  async function saveProvider() {
+    if (!editProvider.name.trim() || !editProvider.base_url.trim()) { toast.bad(t(lang, 'requiredMissing')); return; }
+    const snap = JSON.stringify(ai);
+    const exists = ai.providers.some((p) => p.name === editProvider.name);
+    ai.providers = exists
+      ? ai.providers.map((p) => (p.name === editProvider.name ? editProvider : p))
+      : [...ai.providers, editProvider];
+    try {
+      await persistAI();
+      editProvider = null;
+      toast.ok(t(lang, 'settingsSaved'));
+    } catch (e) {
+      ai = JSON.parse(snap);
+      toast.bad(e.message);
+    }
+  }
+
+  async function saveService() {
+    if (!editService.name.trim() || !editService.url.trim()) { toast.bad(t(lang, 'requiredMissing')); return; }
+    const snap = JSON.stringify(enrich);
+    const item = {
+      name: editService.name, url: editService.url,
+      headers: parseHeaders(editService.headersText),
+      timeout_seconds: editService.timeout_seconds, stage: editService.stage,
+    };
+    const exists = enrich.some((s) => s.name === item.name);
+    enrich = exists ? enrich.map((s) => (s.name === item.name ? item : s)) : [...enrich, item];
+    try {
+      await persistAI();
+      editService = null;
+      toast.ok(t(lang, 'settingsSaved'));
+    } catch (e) {
+      enrich = JSON.parse(snap);
+      toast.bad(e.message);
+    }
   }
 
   async function saveSection(kind) {
     try {
       let r;
       if (kind === 'otel') {
-        const headers = {};
-        for (const line of (otel._headersText ?? '').split('\n')) {
-          const l = line.trim();
-          if (!l) continue;
-          const i2 = l.indexOf(':');
-          if (i2 <= 0) continue;
-          headers[l.slice(0, i2).trim()] = l.slice(i2 + 1).trim();
-        }
+        const headers = parseHeaders(otel._headersText);
         r = await api.putTelemetrySettings({ ...otel, headers, });
-        delete otel._headersText; otel._headersText = '';
+        otel._headersText = '';
         await load();
       } else if (kind === 'ingest') { r = await api.putIngestSettings(ingestSw); }
       else if (kind === 'render') { r = await api.putRenderSettings(render); }
@@ -116,13 +177,20 @@
     } catch (e) { toast.bad(e.message); }
   }
 
+  // open-time snapshots for the two simple modals (password / token)
+  function openPwd() { editPwd = { current: '', next: '', confirm: '' }; modalSnap = sortedStringify(editPwd); }
+  function openToken() { editToken = { name: '', default_source: '', token: '' }; modalSnap = sortedStringify(editToken); }
+
   async function submitPassword() {
     try {
       await api.changePassword(editPwd.current, editPwd.next);
       editPwd = null;
       toast.ok(t(lang, 'passwordChanged'));
-      localStorage.removeItem('mibeebell_token');
-      setTimeout(() => location.assign('/'), 1200);
+      // Server invalidates every session on a password change: end ours
+      // in-app (token cleared + shell drops to Login). Never
+      // location.assign('/') — under the fnOS gateway prefix that
+      // escapes the app path and lands on a white screen.
+      endSession('password');
     } catch (e) { toast.bad(e.message); }
   }
 
@@ -168,11 +236,11 @@
 
 <div class="page-head">
   <div>
-    <h1>⚙️ {t(lang, 'settings')}</h1>
-    <div class="sub">{t(lang, 'aiProviders')} · {t(lang, 'enrichServices')}</div>
+    <h1><Icon name="sliders" size={19} /> {t(lang, 'settings')}</h1>
+    <div class="sub">{t(lang, 'clusterSection')} · {t(lang, 'aiProviders')} · {t(lang, 'enrichServices')}</div>
   </div>
   <div class="row" style="gap:8px">
-    <button onclick={() => (editPwd = { current: '', next: '', confirm: '' })}>🔑 {t(lang, 'changePassword')}</button>
+    <button onclick={openPwd}><Icon name="key" size={14} /> {t(lang, 'changePassword')}</button>
     <button class="primary" onclick={save} disabled={saving || !loaded}>
       {saving ? t(lang, 'loading') : t(lang, 'save')}
     </button>
@@ -181,16 +249,35 @@
 
 {#if needRestart}
   <div class="card" style="border-color:var(--warn);margin-bottom:14px">
-    <span style="color:var(--warn)">⏳</span> {t(lang, 'restartHint')}
+    <span style="color:var(--warn)"><Icon name="clock" size={14} /></span> {t(lang, 'restartHint')}
   </div>
 {/if}
+
+<!-- sectioned page: four tabs instead of one endless scroll -->
+<nav class="tabs" aria-label="settings sections">
+  {#each [['overview', 'tabOverview'], ['ai', 'tabAI'], ['ingest', 'tabIngest'], ['system', 'tabSystem']] as [k, lk] (k)}
+    <button class="tab" class:on={tab === k} onclick={() => (tab = k)} aria-current={tab === k ? 'page' : undefined}>
+      {t(lang, lk)}
+    </button>
+  {/each}
+</nav>
+
+{#if !loaded}
+  <div class="skel-list" aria-busy="true" aria-label={t(lang, 'loading')}>
+    {#each Array(3) as _}
+      <div class="skel skel-card" style="height:110px"></div>
+    {/each}
+  </div>
+{:else if tab === 'overview'}
+<!-- cluster / HA status (moved here from the former top-level page) -->
+<ClusterCard {lang} />
 
 <!-- AI runtime health (ADR-032) -->
 {#if aiStatus?.analyzers?.length}
   <div class="card" style="margin-bottom:14px">
     <div class="row" style="justify-content:space-between">
       <div>
-        <strong>🫀 {t(lang, 'aiHealth')}</strong>
+        <strong><Icon name="activity" size={15} /> {t(lang, 'aiHealth')}</strong>
         <p class="hint" style="margin:4px 0 0">{t(lang, 'aiHealthDesc')}</p>
       </div>
       <span class="chip">{t(lang, 'aiBudgetToday')}: {aiStatus.tier2_used_today ?? 0}/{aiStatus.daily_budget ?? 0}</span>
@@ -199,7 +286,7 @@
       {#each aiStatus.analyzers as a (a.name)}
         <div class="item-card">
           <div class="head">
-            <div class="ico" style="background:color-mix(in srgb, {aiStateClass(a)} 16%, transparent)">🤖</div>
+            <div class="ico" style="background:color-mix(in srgb, {aiStateClass(a)} 16%, transparent);color:{aiStateClass(a)}"><Icon name="bot" size={18} /></div>
             <div class="ttl">
               <div class="nm mono">{a.name}</div>
               <div class="ty" style="color:{aiStateClass(a)}">● {aiStateLabel(a)} · T{a.tier}</div>
@@ -219,15 +306,16 @@
     </div>
   </div>
 {/if}
+{:else if tab === 'ai'}
 
 <!-- L2 cloud providers -->
 <div class="card" style="margin-bottom:14px">
   <div class="row" style="justify-content:space-between">
     <div>
-      <strong>☁️ {t(lang, 'aiProviders')}</strong>
+      <strong><Icon name="cloud" size={15} /> {t(lang, 'aiProviders')}</strong>
       <p class="hint" style="margin:4px 0 0">{t(lang, 'aiProvidersDesc')}</p>
     </div>
-    <button onclick={startProvider}>＋ {t(lang, 'newProvider')}</button>
+    <button onclick={startProvider}><Icon name="plus" size={14} /> {t(lang, 'newProvider')}</button>
   </div>
   {#if providerCount === 0}
     <p class="muted" style="margin:12px 0 0">{t(lang, 'aiOff')}</p>
@@ -236,7 +324,7 @@
       {#each ai.providers as p (p.name)}
         <div class="item-card">
           <div class="head">
-            <div class="ico">☁️</div>
+            <div class="ico"><Icon name="cloud" size={18} /></div>
             <div class="ttl">
               <div class="nm">{p.name}</div>
               <div class="ty">{p.model || '—'}</div>
@@ -247,9 +335,9 @@
             {#if p.lang}<span class="chip">{p.lang}</span>{/if}
           </div>
           <div class="foot">
-            <span class="muted" style="font-size:11px">⏱ {p.timeout_seconds || 2}s</span>
+            <span class="muted" style="font-size:11px;display:inline-flex;align-items:center;gap:4px"><Icon name="clock" size={12} /> {p.timeout_seconds || 2}s</span>
             <div class="right">
-              <button class="sm" onclick={() => editP(p)}>✎ {t(lang, 'edit')}</button>
+              <button class="sm" onclick={() => editP(p)}><Icon name="edit" size={12} /> {t(lang, 'edit')}</button>
               <button class="sm danger" onclick={() => (confirmDel = { kind: 'provider', name: p.name })}>{t(lang, 'delete')}</button>
             </div>
           </div>
@@ -263,7 +351,7 @@
 <div class="card" style="margin-bottom:14px">
   <div class="row" style="justify-content:space-between">
     <div>
-      <strong>🧠 {t(lang, 'aiDecision')}</strong>
+      <strong><Icon name="cpu" size={15} /> {t(lang, 'aiDecision')}</strong>
       <p class="hint" style="margin:4px 0 0">{t(lang, 'aiDecisionDesc')}</p>
     </div>
     <label class="toggle">
@@ -279,27 +367,27 @@
     {#if ai.decision.embedded}
       <div class="field-grid" style="margin-top:8px">
         <div>
-          <label class="lbl">{t(lang, 'minConfidence')}</label>
-          <input type="number" step="0.05" min="0" max="1" bind:value={ai.decision.min_confidence} placeholder="0.7" />
+          <label class="lbl" for="lf12">{t(lang, 'minConfidence')}</label>
+          <input id="lf12" type="number" step="0.05" min="0" max="1" bind:value={ai.decision.min_confidence} placeholder="0.7" />
         </div>
       </div>
     {:else}
       <div class="field-grid" style="margin-top:8px">
         <div>
-          <label class="lbl">{t(lang, 'baseUrl')}<span class="req">*</span></label>
-          <input bind:value={ai.decision.base_url} placeholder="http://192.168.1.10:8000" />
+          <label class="lbl" for="lf13">{t(lang, 'baseUrl')}<span class="req">*</span></label>
+          <input id="lf13" bind:value={ai.decision.base_url} placeholder="http://192.168.1.10:8000" />
         </div>
         <div>
-          <label class="lbl">{t(lang, 'model')}</label>
-          <input bind:value={ai.decision.model} placeholder="multilingual" />
+          <label class="lbl" for="lf14">{t(lang, 'model')}</label>
+          <input id="lf14" bind:value={ai.decision.model} placeholder="multilingual" />
         </div>
         <div>
-          <label class="lbl">{t(lang, 'minConfidence')}</label>
-          <input type="number" step="0.05" min="0" max="1" bind:value={ai.decision.min_confidence} placeholder="0.7" />
+          <label class="lbl" for="lf15">{t(lang, 'minConfidence')}</label>
+          <input id="lf15" type="number" step="0.05" min="0" max="1" bind:value={ai.decision.min_confidence} placeholder="0.7" />
         </div>
         <div>
-          <label class="lbl">{t(lang, 'timeoutSec')}</label>
-          <input type="number" min="0" max="30" bind:value={ai.decision.timeout_seconds} placeholder="2" />
+          <label class="lbl" for="lf16">{t(lang, 'timeoutSec')}</label>
+          <input id="lf16" type="number" min="0" max="30" bind:value={ai.decision.timeout_seconds} placeholder="2" />
         </div>
       </div>
     {/if}
@@ -308,34 +396,35 @@
 
 <!-- budget & cache -->
 <div class="card" style="margin-bottom:14px">
-  <strong>💰 {t(lang, 'budgetAndCache')}</strong>
+  <strong><Icon name="gauge" size={15} /> {t(lang, 'budgetAndCache')}</strong>
   <div class="field-grid" style="margin-top:8px">
     <div>
-      <label class="lbl">{t(lang, 'dailyBudget')}</label>
-      <input type="number" min="0" bind:value={ai.daily_budget} />
+      <label class="lbl" for="lf17">{t(lang, 'dailyBudget')}</label>
+      <input id="lf17" type="number" min="0" bind:value={ai.daily_budget} />
       <p class="hint">{t(lang, 'dailyBudgetHint')}</p>
     </div>
     <div>
-      <label class="lbl">{t(lang, 'cacheTtl')}</label>
-      <input type="number" min="0" bind:value={ai.cache_ttl_seconds} />
+      <label class="lbl" for="lf18">{t(lang, 'cacheTtl')}</label>
+      <input id="lf18" type="number" min="0" bind:value={ai.cache_ttl_seconds} />
     </div>
     <div>
-      <label class="lbl">{t(lang, 'breakerThreshold')}</label>
-      <input type="number" min="-1" max="10" bind:value={ai.breaker_failure_threshold} placeholder="3" />
+      <label class="lbl" for="lf19">{t(lang, 'breakerThreshold')}</label>
+      <input id="lf19" type="number" min="-1" max="10" bind:value={ai.breaker_failure_threshold} placeholder="3" />
     </div>
     <div>
-      <label class="lbl">{t(lang, 'breakerCooldown')}</label>
-      <input type="number" min="0" max="3600" bind:value={ai.breaker_cooldown_seconds} placeholder="60" />
+      <label class="lbl" for="lf20">{t(lang, 'breakerCooldown')}</label>
+      <input id="lf20" type="number" min="0" max="3600" bind:value={ai.breaker_cooldown_seconds} placeholder="60" />
     </div>
   </div>
 </div>
+{:else if tab === 'ingest'}
 
 <!-- observability / otel (ADR-035) -->
 {#if otel}
   <div class="card" style="margin-bottom:14px">
     <div class="row" style="justify-content:space-between">
       <div>
-        <strong>📊 {t(lang, 'observability')}</strong>
+        <strong><Icon name="eye" size={15} /> {t(lang, 'observability')}</strong>
         <p class="hint" style="margin:4px 0 0">{t(lang, 'observabilityDesc')}</p>
       </div>
       <div class="row" style="gap:10px;align-items:center">
@@ -349,27 +438,27 @@
     {#if otel.enabled}
       <div class="field-grid" style="margin-top:10px">
         <div>
-          <label class="lbl">{t(lang, 'otelEndpoint')}</label>
-          <input bind:value={otel.endpoint} placeholder="otel-collector:4317" />
+          <label class="lbl" for="lf21">{t(lang, 'otelEndpoint')}</label>
+          <input id="lf21" bind:value={otel.endpoint} placeholder="otel-collector:4317" />
         </div>
         <div>
-          <label class="lbl">{t(lang, 'otelProtocol')}</label>
-          <select bind:value={otel.protocol}>
+          <label class="lbl" for="lf22">{t(lang, 'otelProtocol')}</label>
+          <select id="lf22" bind:value={otel.protocol}>
             <option value="grpc">grpc</option>
             <option value="http">http</option>
           </select>
         </div>
         <div>
-          <label class="lbl">{t(lang, 'sampleRatio')}</label>
-          <input type="number" step="0.05" min="0" max="1" bind:value={otel.sample_ratio} />
+          <label class="lbl" for="lf23">{t(lang, 'sampleRatio')}</label>
+          <input id="lf23" type="number" step="0.05" min="0" max="1" bind:value={otel.sample_ratio} />
         </div>
         <div style="display:flex;align-items:end;gap:8px;padding-bottom:6px">
           <input type="checkbox" id="otel-insecure" checked={otel.insecure} onchange={(e) => (otel.insecure = e.currentTarget.checked)} />
           <label for="otel-insecure" class="lbl" style="margin:0">{t(lang, 'otelInsecure')}</label>
         </div>
       </div>
-      <label class="lbl">{t(lang, 'otelHeaders')}</label>
-      <textarea class="code" rows="2" bind:value={otel._headersText} placeholder="Authorization: Bearer ***"></textarea>
+      <label class="lbl" for="lf24">{t(lang, 'otelHeaders')}</label>
+      <textarea id="lf24" class="code" rows="2" bind:value={otel._headersText} placeholder="Authorization: Bearer ***"></textarea>
       <p class="hint">{t(lang, 'maskHint')}</p>
     {/if}
   </div>
@@ -380,7 +469,7 @@
   <div class="card" style="margin-bottom:14px">
     <div class="row" style="justify-content:space-between">
       <div>
-        <strong>🔌 {t(lang, 'ingestSwitches')}</strong>
+        <strong><Icon name="inbox" size={15} /> {t(lang, 'ingestSwitches')}</strong>
         <p class="hint" style="margin:4px 0 0">{t(lang, 'ingestSwitchesDesc')}</p>
       </div>
       <button onclick={() => saveSection('ingest')}>{t(lang, 'saveSection')}</button>
@@ -396,53 +485,15 @@
   </div>
 {/if}
 
-<!-- render & retention (ADR-035) -->
-{#if render && retention}
-  <div class="card" style="margin-bottom:14px">
-    <div class="row" style="justify-content:space-between">
-      <div>
-        <strong>🗂️ {t(lang, 'renderRetention')}</strong>
-        <p class="hint" style="margin:4px 0 0">{t(lang, 'renderRetentionDesc')}</p>
-      </div>
-      <button onclick={() => { saveSection('render'); saveSection('retention'); }}>{t(lang, 'saveSection')}</button>
-    </div>
-    <div class="field-grid" style="margin-top:10px">
-      <div>
-        <label class="lbl">{t(lang, 'promptLang')}</label>
-        <select bind:value={render.default_lang}>
-          <option value="zh-CN">zh-CN</option>
-          <option value="en-US">en-US</option>
-        </select>
-      </div>
-      <div>
-        <label class="lbl">{t(lang, 'timezoneLabel')}</label>
-        <input bind:value={render.timezone} placeholder="Asia/Shanghai" />
-      </div>
-      <div>
-        <label class="lbl">{t(lang, 'retentionEvents')}</label>
-        <input bind:value={retention.events} placeholder="30d" />
-      </div>
-      <div>
-        <label class="lbl">{t(lang, 'retentionNotifications')}</label>
-        <input bind:value={retention.notifications} placeholder="90d" />
-      </div>
-      <div>
-        <label class="lbl">{t(lang, 'retentionDeliveries')}</label>
-        <input bind:value={retention.deliveries} placeholder="30d" />
-      </div>
-    </div>
-  </div>
-{/if}
-
 <!-- ingest tokens (ADR-034) -->
 <div class="card" style="margin-bottom:14px">
   <div class="row" style="justify-content:space-between">
     <div>
-      <strong>🔑 {t(lang, 'ingestTokens')}</strong>
+      <strong><Icon name="key" size={15} /> {t(lang, 'ingestTokens')}</strong>
       <p class="hint" style="margin:4px 0 0">{t(lang, 'ingestTokensDesc')}</p>
-      <p class="hint" style="margin:2px 0 0;color:var(--warn)">🛡 {t(lang, 'tokenSecurityHint')}</p>
+      <p class="hint" style="margin:2px 0 0;color:var(--warn)"><Icon name="shield" size={12} /> {t(lang, 'tokenSecurityHint')}</p>
     </div>
-    <button onclick={() => (editToken = { name: '', default_source: '', token: '' })}>＋ {t(lang, 'newToken')}</button>
+    <button onclick={openToken}><Icon name="plus" size={14} /> {t(lang, 'newToken')}</button>
   </div>
   {#if tokens.length === 0}
     <p class="muted" style="margin:12px 0 0">—</p>
@@ -451,7 +502,7 @@
       {#each tokens as tk (tk.id)}
         <div class="item-card">
           <div class="head">
-            <div class="ico">🔑</div>
+            <div class="ico"><Icon name="key" size={18} /></div>
             <div class="ttl">
               <div class="nm">{tk.name}</div>
               <div class="ty mono">{tk.token}</div>
@@ -460,7 +511,7 @@
           <div class="foot">
             <span class="chip">{tk.default_source || 'custom'}</span>
             <div class="right">
-              <button class="sm danger" onclick={() => delToken(tk.id)}>✕ {t(lang, 'delete')}</button>
+              <button class="sm danger" onclick={() => delToken(tk.id)}><Icon name="trash" size={12} /> {t(lang, 'delete')}</button>
             </div>
           </div>
         </div>
@@ -471,11 +522,50 @@
 
 {#if createdToken}
   <div class="card" style="border-color:var(--warn);margin-bottom:14px">
-    <strong>⚠️ {t(lang, 'tokenOnceHint')}</strong>
+    <strong style="display:inline-flex;align-items:center;gap:6px;color:var(--warn)"><Icon name="alert" size={15} /> {t(lang, 'tokenOnceHint')}</strong>
     <div class="row" style="margin-top:8px;gap:8px;align-items:center">
       <code class="mono" style="word-break:break-all">{createdToken}</code>
-      <button class="sm" onclick={() => { navigator.clipboard?.writeText(createdToken); toast.ok(t(lang, 'copied')); }}>⧉</button>
+      <button class="sm" onclick={() => { navigator.clipboard?.writeText(createdToken); toast.ok(t(lang, 'copied')); }} aria-label="copy"><Icon name="copy" size={13} /></button>
       <button class="sm" onclick={() => (createdToken = null)}>{t(lang, 'close')}</button>
+    </div>
+  </div>
+{/if}
+{:else if tab === 'system'}
+
+<!-- render & retention (ADR-035) -->
+{#if render && retention}
+  <div class="card" style="margin-bottom:14px">
+    <div class="row" style="justify-content:space-between">
+      <div>
+        <strong><Icon name="database" size={15} /> {t(lang, 'renderRetention')}</strong>
+        <p class="hint" style="margin:4px 0 0">{t(lang, 'renderRetentionDesc')}</p>
+      </div>
+      <button onclick={() => { saveSection('render'); saveSection('retention'); }}>{t(lang, 'saveSection')}</button>
+    </div>
+    <div class="field-grid" style="margin-top:10px">
+      <div>
+        <label class="lbl" for="lf25">{t(lang, 'promptLang')}</label>
+        <select id="lf25" bind:value={render.default_lang}>
+          <option value="zh-CN">zh-CN</option>
+          <option value="en-US">en-US</option>
+        </select>
+      </div>
+      <div>
+        <label class="lbl" for="lf26">{t(lang, 'timezoneLabel')}</label>
+        <input id="lf26" bind:value={render.timezone} placeholder="Asia/Shanghai" />
+      </div>
+      <div>
+        <label class="lbl" for="lf27">{t(lang, 'retentionEvents')}</label>
+        <input id="lf27" bind:value={retention.events} placeholder="30d" />
+      </div>
+      <div>
+        <label class="lbl" for="lf28">{t(lang, 'retentionNotifications')}</label>
+        <input id="lf28" bind:value={retention.notifications} placeholder="90d" />
+      </div>
+      <div>
+        <label class="lbl" for="lf29">{t(lang, 'retentionDeliveries')}</label>
+        <input id="lf29" bind:value={retention.deliveries} placeholder="30d" />
+      </div>
     </div>
   </div>
 {/if}
@@ -484,10 +574,10 @@
 <div class="card" style="margin-bottom:14px">
   <div class="row" style="justify-content:space-between">
     <div>
-      <strong>🔌 {t(lang, 'enrichServices')}</strong>
+      <strong><Icon name="plug" size={15} /> {t(lang, 'enrichServices')}</strong>
       <p class="hint" style="margin:4px 0 0">{t(lang, 'enrichDesc')}</p>
     </div>
-    <button onclick={startService}>＋ {t(lang, 'newService')}</button>
+    <button onclick={startService}><Icon name="plus" size={14} /> {t(lang, 'newService')}</button>
   </div>
   {#if (enrich ?? []).length === 0}
     <p class="muted" style="margin:12px 0 0">—</p>
@@ -496,16 +586,16 @@
       {#each enrich as s (s.name)}
         <div class="item-card">
           <div class="head">
-            <div class="ico">🔌</div>
+            <div class="ico"><Icon name="plug" size={18} /></div>
             <div class="ttl">
               <div class="nm">{s.name}</div>
               <div class="ty mono">{s.url}</div>
             </div>
           </div>
           <div class="foot">
-            <span class="muted" style="font-size:11px">⏱ {s.timeout_seconds || 10}s{#if s.stage} · {s.stage}{/if}</span>
+            <span class="muted" style="font-size:11px;display:inline-flex;align-items:center;gap:4px"><Icon name="clock" size={12} /> {s.timeout_seconds || 10}s{#if s.stage} · {s.stage}{/if}</span>
             <div class="right">
-              <button class="sm" onclick={() => editS(s)}>✎ {t(lang, 'edit')}</button>
+              <button class="sm" onclick={() => editS(s)}><Icon name="edit" size={12} /> {t(lang, 'edit')}</button>
               <button class="sm danger" onclick={() => (confirmDel = { kind: 'service', name: s.name })}>{t(lang, 'delete')}</button>
             </div>
           </div>
@@ -514,33 +604,34 @@
     </div>
   {/if}
 </div>
+{/if}
 
 {#if editPwd}
-  <Modal title={t(lang, 'changePassword')} onclose={() => (editPwd = null)}>
-    <label class="lbl">{t(lang, 'currentPassword')}</label>
-    <input type="password" bind:value={editPwd.current} autocomplete="current-password" />
-    <label class="lbl">{t(lang, 'newPassword')}</label>
-    <input type="password" bind:value={editPwd.next} autocomplete="new-password" />
+  <Modal title={t(lang, 'changePassword')} onclose={() => (editPwd = null)} dirty={modalDirty} {lang}>
+    <label class="lbl" for="lf30">{t(lang, 'currentPassword')}</label>
+    <input id="lf30" type="password" bind:value={editPwd.current} autocomplete="current-password" />
+    <label class="lbl" for="lf31">{t(lang, 'newPassword')}</label>
+    <input id="lf31" type="password" bind:value={editPwd.next} autocomplete="new-password" />
     {#if editPwd.next && editPwd.next !== editPwd.confirm}<p class="hint" style="color:var(--bad)">{t(lang, 'pwdMismatch')}</p>{/if}
-    <label class="lbl">{t(lang, 'confirmNewPassword')}</label>
-    <input type="password" bind:value={editPwd.confirm} autocomplete="new-password" />
-    {#snippet footer()}
-      <button onclick={() => (editPwd = null)}>{t(lang, 'cancel')}</button>
+    <label class="lbl" for="lf32">{t(lang, 'confirmNewPassword')}</label>
+    <input id="lf32" type="password" bind:value={editPwd.confirm} autocomplete="new-password" />
+    {#snippet footer(close)}
+      <button onclick={close}>{t(lang, 'cancel')}</button>
       <button class="primary" disabled={!editPwd.current || !editPwd.next || editPwd.next !== editPwd.confirm} onclick={submitPassword}>{t(lang, 'confirm')}</button>
     {/snippet}
   </Modal>
 {/if}
 
 {#if editToken}
-  <Modal title={t(lang, 'newToken')} onclose={() => (editToken = null)}>
-    <label class="lbl">{t(lang, 'tokenName')}</label>
-    <input bind:value={editToken.name} placeholder="steward / nvr / zabbix…" />
-    <label class="lbl">{t(lang, 'defaultSource')}</label>
-    <input bind:value={editToken.default_source} placeholder={t(lang, 'tokenSourcePh')} />
-    <label class="lbl">{t(lang, 'tokenValue')}</label>
-    <input class="mono" bind:value={editToken.token} placeholder="bell-…" autocomplete="off" />
-    {#snippet footer()}
-      <button onclick={() => (editToken = null)}>{t(lang, 'cancel')}</button>
+  <Modal title={t(lang, 'newToken')} onclose={() => (editToken = null)} dirty={modalDirty} {lang}>
+    <label class="lbl" for="lf33">{t(lang, 'tokenName')}</label>
+    <input id="lf33" bind:value={editToken.name} placeholder="steward / nvr / zabbix…" />
+    <label class="lbl" for="lf34">{t(lang, 'defaultSource')}</label>
+    <input id="lf34" bind:value={editToken.default_source} placeholder={t(lang, 'tokenSourcePh')} />
+    <label class="lbl" for="lf35">{t(lang, 'tokenValue')}</label>
+    <input id="lf35" class="mono" bind:value={editToken.token} placeholder="bell-…" autocomplete="off" />
+    {#snippet footer(close)}
+      <button onclick={close}>{t(lang, 'cancel')}</button>
       <button class="primary" onclick={createToken}>{t(lang, 'confirm')}</button>
     {/snippet}
   </Modal>
@@ -557,82 +648,68 @@
 {/if}
 
 {#if editProvider}
-  <Modal title={t(lang, 'newProvider')} onclose={() => (editProvider = null)}>
+  <Modal title={t(lang, 'newProvider')} onclose={() => (editProvider = null)} dirty={modalDirty} {lang}>
     <div class="field-grid">
       <div>
-        <label class="lbl">{t(lang, 'providerName')}<span class="req">*</span></label>
-        <input bind:value={editProvider.name} placeholder="deepseek" />
+        <label class="lbl" for="lf36">{t(lang, 'providerName')}<span class="req">*</span></label>
+        <input id="lf36" bind:value={editProvider.name} placeholder="deepseek" />
       </div>
       <div>
-        <label class="lbl">{t(lang, 'model')}</label>
-        <input bind:value={editProvider.model} placeholder="deepseek-chat" />
+        <label class="lbl" for="lf37">{t(lang, 'model')}</label>
+        <input id="lf37" bind:value={editProvider.model} placeholder="deepseek-chat" />
       </div>
     </div>
-    <label class="lbl">{t(lang, 'baseUrl')}<span class="req">*</span></label>
-    <input bind:value={editProvider.base_url} placeholder="https://api.deepseek.com/v1" />
-    <label class="lbl">{t(lang, 'apiKey')}</label>
-    <input type="password" bind:value={editProvider.api_key} placeholder="sk-…" autocomplete="off" />
+    <label class="lbl" for="lf38">{t(lang, 'baseUrl')}<span class="req">*</span></label>
+    <input id="lf38" bind:value={editProvider.base_url} placeholder="https://api.deepseek.com/v1" />
+    <label class="lbl" for="lf39">{t(lang, 'apiKey')}</label>
+    <input id="lf39" type="password" bind:value={editProvider.api_key} placeholder="sk-…" autocomplete="off" />
     {#if editProvider.api_key === '***'}<p class="hint">{t(lang, 'maskHint')}</p>{/if}
     <div class="field-grid">
       <div>
-        <label class="lbl">{t(lang, 'promptLang')}</label>
-        <select bind:value={editProvider.lang}>
+        <label class="lbl" for="lf40">{t(lang, 'promptLang')}</label>
+        <select id="lf40" bind:value={editProvider.lang}>
           <option value="zh-CN">zh-CN</option>
           <option value="en-US">en-US</option>
         </select>
       </div>
       <div>
-        <label class="lbl">{t(lang, 'timeoutSec')}</label>
-        <input type="number" min="0" max="30" bind:value={editProvider.timeout_seconds} />
+        <label class="lbl" for="lf41">{t(lang, 'timeoutSec')}</label>
+        <input id="lf41" type="number" min="0" max="30" bind:value={editProvider.timeout_seconds} />
       </div>
     </div>
-    {#snippet footer()}
-      <button onclick={() => (editProvider = null)}>{t(lang, 'cancel')}</button>
-      <button class="primary" onclick={() => {
-        if (!editProvider.name.trim() || !editProvider.base_url.trim()) { toast.bad(t(lang, 'requiredMissing')); return; }
-        const exists = ai.providers.some((p) => p.name === editProvider.name);
-        ai.providers = exists
-          ? ai.providers.map((p) => (p.name === editProvider.name ? editProvider : p))
-          : [...ai.providers, editProvider];
-        editProvider = null;
-      }}>{t(lang, 'confirm')}</button>
+    {#snippet footer(close)}
+      <button onclick={close}>{t(lang, 'cancel')}</button>
+      <button class="primary" onclick={saveProvider}>{t(lang, 'confirm')}</button>
     {/snippet}
   </Modal>
 {/if}
 
 {#if editService}
-  <Modal title={t(lang, 'newService')} onclose={() => (editService = null)}>
+  <Modal title={t(lang, 'newService')} onclose={() => (editService = null)} dirty={modalDirty} {lang}>
     <div class="field-grid">
       <div>
-        <label class="lbl">{t(lang, 'serviceName')}<span class="req">*</span></label>
-        <input bind:value={editService.name} placeholder="cmdb-tagger" />
+        <label class="lbl" for="lf42">{t(lang, 'serviceName')}<span class="req">*</span></label>
+        <input id="lf42" bind:value={editService.name} placeholder="cmdb-tagger" />
       </div>
       <div>
-        <label class="lbl">{t(lang, 'stage')}</label>
-        <select bind:value={editService.stage}>
-          <option value="">pre_dispatch
-</option>
+        <label class="lbl" for="lf43">{t(lang, 'stage')}</label>
+        <select id="lf43" bind:value={editService.stage}>
+          <option value="">pre_dispatch</option>
           <option value="pre_route">pre_route</option>
           <option value="post_route">post_route</option>
         </select>
       </div>
     </div>
-    <label class="lbl">{t(lang, 'serviceUrl')}<span class="req">*</span></label>
-    <input bind:value={editService.url} placeholder="http://steward:8080/api/enrich" />
-    <label class="lbl">{t(lang, 'headers')}</label>
-    <textarea class="code" rows="3" bind:value={editService.headersText} placeholder="Authorization: Bearer xxx"></textarea>
+    <label class="lbl" for="lf44">{t(lang, 'serviceUrl')}<span class="req">*</span></label>
+    <input id="lf44" bind:value={editService.url} placeholder="http://steward:8080/api/enrich" />
+    <label class="lbl" for="lf45">{t(lang, 'headers')}</label>
+    <textarea id="lf45" class="code" rows="3" bind:value={editService.headersText} placeholder="Authorization: Bearer xxx"></textarea>
     <p class="hint">{t(lang, 'headersHint')}</p>
-    <label class="lbl">{t(lang, 'timeoutSec')}</label>
-    <input type="number" min="0" max="30" bind:value={editService.timeout_seconds} />
-    {#snippet footer()}
-      <button onclick={() => (editService = null)}>{t(lang, 'cancel')}</button>
-      <button class="primary" onclick={() => {
-        if (!editService.name.trim() || !editService.url.trim()) { toast.bad(t(lang, 'requiredMissing')); return; }
-        const item = { name: editService.name, url: editService.url, headers: headersFromText(editService.headersText), timeout_seconds: editService.timeout_seconds, stage: editService.stage };
-        const exists = enrich.some((s) => s.name === item.name);
-        enrich = exists ? enrich.map((s) => (s.name === item.name ? item : s)) : [...enrich, item];
-        editService = null;
-      }}>{t(lang, 'confirm')}</button>
+    <label class="lbl" for="lf46">{t(lang, 'timeoutSec')}</label>
+    <input id="lf46" type="number" min="0" max="30" bind:value={editService.timeout_seconds} />
+    {#snippet footer(close)}
+      <button onclick={close}>{t(lang, 'cancel')}</button>
+      <button class="primary" onclick={saveService}>{t(lang, 'confirm')}</button>
     {/snippet}
   </Modal>
 {/if}

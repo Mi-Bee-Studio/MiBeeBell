@@ -17,7 +17,7 @@
 
 MiBee 生态统一告警通知中心：**事件进（通用 Webhook / MQTT / Alertmanager 兼容 / PagerDuty Events v2 兼容 / Grafana 原生 / 简单 JSON（ntfy·Gotify 形）/ Bark 兼容路由——七类入口见 [接入指南](docs/ingest-guide.md)）→ 去抖 / 冷却 / 升级 / 静默 → 通知出（国内外多渠道 + MiBeeScout 闭环）**。
 
-> 状态：立项于 2026-10-23，v0.1 开发中。开源整备已完成（泄密清理 / 历史收敛 / CI 门禁），公开时点由 owner 决定，计划 v1.0 正式转正（生态第四个公开项目）。
+> 状态：立项于 2026-10-23，**v0.1.0 已发布（2026-11-04，见 Releases）**。开源整备已完成（泄密清理 / 历史收敛 / CI 门禁）。
 > 立项依据：2026-10-22 全网调研与自建评估（内部存档）。
 
 ## 为什么是 MiBeeBell（生存位）
@@ -60,6 +60,8 @@ go build -o mibee-bell ./cmd/mibee-bell
 ./mibee-bell -listen :9080
 curl http://127.0.0.1:9080/healthz
 ```
+
+**管理员密码**：首次打开 Web 界面会进入「设置管理员密码」页（≥8 位，哈希落盘 config.yaml，后续在设置里随时改）；CLI 备选 `./mibee-bell hash-password` 手工填 `auth.password_hash`。未配置密码时 API 登录返回 `setup_required`，登录功能关闭。
 
 ## 快速验证（v0.1 设计目标）
 

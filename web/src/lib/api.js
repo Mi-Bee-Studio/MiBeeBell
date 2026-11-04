@@ -13,6 +13,31 @@ export function clearToken() {
   globalThis.localStorage?.removeItem(TOKEN_KEY);
 }
 
+// ── session-loss bus ─────────────────────────────────────────────────
+// The shell (App.svelte) subscribes so a 401 mid-session drops back to
+// the Login page instead of leaving a dead shell full of failed fetches.
+// A 401 with NO stored token is just a failed login/gateway probe —
+// not a lost session — so it never signals.
+let authLostSubs = [];
+
+export function onAuthLost(fn) {
+  authLostSubs = [...authLostSubs, fn];
+  return () => { authLostSubs = authLostSubs.filter((f) => f !== fn); };
+}
+
+function signalAuthLost(reason) {
+  for (const fn of authLostSubs) {
+    try { fn(reason); } catch { /* one bad subscriber must not break the rest */ }
+  }
+}
+
+// Explicit logout path (password change invalidates every session):
+// clear the token and tell the shell in one step.
+export function endSession(reason = 'password') {
+  clearToken();
+  signalAuthLost(reason);
+}
+
 export async function request(method, path, body, token) {
   const headers = { 'Content-Type': 'application/json' };
   const tok = token ?? getToken();
@@ -26,12 +51,18 @@ export async function request(method, path, body, token) {
     body: body === undefined ? undefined : JSON.stringify(body),
   });
   if (resp.status === 401) {
-    clearToken();
     let msg = 'unauthorized';
     try {
       const data = await resp.json();
       msg = data?.error?.message ?? msg;
     } catch { /* keep default */ }
+    // A 401 WITH a stored token means the session died mid-use (expiry /
+    // revocation) — tell the shell to fall back to Login. With no token
+    // it's just a wrong password or a gateway probe: not a loss.
+    if (getToken()) {
+      clearToken();
+      signalAuthLost('expired');
+    }
     const err = new Error(msg);
     err.status = 401;
     throw err;
@@ -63,11 +94,25 @@ export async function login(password) {
   return data;
 }
 
+// First-run admin password creation (fresh install has no hash yet):
+// same token contract as login, so the caller lands straight in.
+export async function setupPassword(password) {
+  const data = await request('POST', '/auth/setup', { password }, '');
+  setToken(data.token);
+  return data;
+}
+
+export async function setupStatus() {
+  return request('GET', '/auth/setup-status', null, '');
+}
+
 export const api = {
   mesh: () => request('GET', '/mesh'),
   events: (q = '') => request('GET', `/events${q}`),
   notifications: (q = '') => request('GET', `/notifications${q}`),
   deliveries: (id) => request('GET', `/deliveries?notification_id=${encodeURIComponent(id)}`),
+  deliveryStats: (hours = 24) => request('GET', `/deliveries/stats?hours=${hours}`),
+  aiStatus: () => request('GET', '/ai/status'),
   listRules: () => request('GET', '/rules'),
   createRule: (r) => request('POST', '/rules', r),
   updateRule: (id, r) => request('PUT', `/rules/${id}`, r),
@@ -123,11 +168,12 @@ export function sevColor(sev) {
   }[sev] || 'var(--muted)';
 }
 
+// sevIcon names the glyph (lib/icons.js) for a severity.
 export function sevIcon(sev) {
   return {
-    info: 'ℹ',
-    warning: '⚠',
-    error: '⚑',
-    critical: '☠',
-  }[sev] || '🔔';
+    info: 'info',
+    warning: 'alert',
+    error: 'flag',
+    critical: 'octagonAlert',
+  }[sev] || 'bell';
 }

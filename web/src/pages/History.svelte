@@ -2,32 +2,38 @@
   import { onDestroy } from 'svelte';
   import { api, sevColor, sevIcon } from '../lib/api.js';
   import { t } from '../lib/i18n.js';
-  import { relTime, absTime, parseTs, fmtDuration } from '../lib/time.js';
+  import { relTime, absTime, parseTs } from '../lib/time.js';
   import { toast } from '../lib/toast.js';
   import { live } from '../lib/live.js';
+  import { pascal, filterNotifications, overviewStats } from '../lib/notifFilter.js';
   import SeverityBadge from '../components/SeverityBadge.svelte';
   import EmptyState from '../components/EmptyState.svelte';
+  import ConfirmDialog from '../components/ConfirmDialog.svelte';
+  import Icon from '../components/Icon.svelte';
+  import FlowGraph from '../components/FlowGraph.svelte';
 
   let { lang = 'zh-CN', oncreateRule } = $props();
 
   let notifications = $state([]);
   let silences = $state([]);
   let error = $state('');
-  let limit = 50;
+  let loaded = $state(false);      // first-load gate: skeleton, not empty-state flash
+  let limit = $state(50);          // load-more window (reactive: the
+                                   // "load more" gate reads it after +=)
   let sevFilter = $state('');      // '' = all
   let unreadOnly = $state(false);
   let search = $state('');
   let expanded = $state(null);     // notification id
   let deliveries = $state([]);
   let freshIds = $state([]);
+  let pendingSilence = $state(null); // duration key → confirm dialog (mis-click guard)
   let tested = new Set();          // feedback already sent (event ids)
   let pollTimer = null;
   let now = $state(Date.now());
   let liveOn = $state(false);
 
   const SEVS = ['info', 'warning', 'error', 'critical'];
-
-  function pascal(n, k) { return n[k] ?? n[k.toLowerCase()]; }
+  const SILENCE_KEYS = { '30m': 'silence30m', '1h': 'silence1h', '6h': 'silence6h', '24h': 'silence24h' };
 
   async function load() {
     try {
@@ -37,35 +43,21 @@
       error = '';
     } catch (e) {
       error = e.message;
+    } finally {
+      loaded = true;
     }
   }
 
   // filtered list: severity seg + unread toggle + substring search
-  let filtered = $derived(
-    notifications.filter((n) => {
-      if (sevFilter && pascal(n, 'Severity') !== sevFilter) return false;
-      if (unreadOnly && pascal(n, 'ReadAt')) return false;
-      if (search) {
-        const q = search.toLowerCase();
-        const hay = `${pascal(n, 'Title') ?? ''} ${pascal(n, 'Source') ?? ''} ${pascal(n, 'Body') ?? ''} ${pascal(n, 'SourceRef') ?? ''}`.toLowerCase();
-        if (!hay.includes(q)) return false;
-      }
-      return true;
-    })
-  );
+  // (pure logic lives in lib/notifFilter.js and is unit-tested)
+  let filtered = $derived(filterNotifications(notifications, { sev: sevFilter, unreadOnly, search }));
 
-  let todayCount = $derived.by(() => {
-    const d = new Date();
-    const start = new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
-    return notifications.filter((n) => parseTs(pascal(n, 'CreatedAt')) >= start).length;
-  });
-  let todayCritical = $derived.by(() => {
-    const d = new Date();
-    const start = new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
-    return notifications.filter((n) => parseTs(pascal(n, 'CreatedAt')) >= start && pascal(n, 'Severity') === 'critical').length;
-  });
-  let unreadCount = $derived(filteredUnreadCount(notifications));
-  function filteredUnreadCount(list) { return list.filter((n) => !pascal(n, 'ReadAt')).length; }
+  // header cards: today / today-critical / unread — one pass in
+  // lib/notifFilter.js (day-boundary logic was hand-written twice here)
+  let stats = $derived(overviewStats(notifications, now));
+  let todayCount = $derived(stats.today);
+  let todayCritical = $derived(stats.critical);
+  let unreadCountStat = $derived(stats.unread);
 
   async function toggle(n) {
     const id = pascal(n, 'ID');
@@ -110,10 +102,15 @@
     }
   }
 
-  async function silence(kind, duration) {
+  // Silence is disruptive (mutes EVERYTHING) — one misclick in the seg
+  // used to open a window instantly. Now it always goes through a confirm.
+  function askSilence(duration) { pendingSilence = duration; }
+  async function confirmSilence() {
+    const duration = pendingSilence;
+    pendingSilence = null;
+    if (!duration) return;
     try {
-      if (kind === 'all') await api.quickSilence('all', duration);
-      else await api.quickSilence(kind, duration);
+      await api.quickSilence('all', duration);
       toast.ok(t(lang, 'silenceCreated'));
       await load();
     } catch (e) { toast.bad(e.message); }
@@ -149,7 +146,7 @@
         freshIds = [...freshIds, d.ID ?? d.id];
         setTimeout(() => { freshIds = freshIds.filter((x) => x !== (d.ID ?? d.id)); }, 1200);
         if (d.Severity === 'critical' || d.Severity === 'error') {
-          toast.bad(d.Title ?? "🔔");
+          toast.bad(d.Title ?? t(lang, 'appTitle'));
         }
       }
     }
@@ -166,17 +163,17 @@
 
 <div class="page-head">
   <div>
-    <h1>{t(lang, 'navHistory')}</h1>
+    <h1><Icon name="bell" size={19} /> {t(lang, 'navHistory')}</h1>
     <div class="sub">
-      {#if liveOn}<span class="chip accent">⚡ {t(lang, 'liveOn')}</span>
+      {#if liveOn}<span class="chip accent"><Icon name="zap" size={12} /> {t(lang, 'liveOn')}</span>
       {:else}<span class="chip">{t(lang, live.lastEventId ? 'liveReconnecting' : 'liveOff')}</span>{/if}
     </div>
   </div>
   <div class="row">
-    <button onclick={markAllRead} disabled={unreadCount === 0}>{t(lang, 'markAllRead')}</button>
+    <button onclick={markAllRead} disabled={unreadCountStat === 0}>{t(lang, 'markAllRead')}</button>
     <div class="seg">
       {#each [['30m','silence30m'],['1h','silence1h'],['6h','silence6h'],['24h','silence24h']] as [d, k]}
-        <button onclick={() => silence('all', d)}>{t(lang, k)}</button>
+        <button onclick={() => askSilence(d)}>{t(lang, k)}</button>
       {/each}
     </div>
   </div>
@@ -184,17 +181,19 @@
 
 <div class="stats">
   <div class="stat accent"><span class="v">{todayCount}</span><span class="k">{t(lang, 'today')}</span></div>
-  <div class="stat {unreadCount ? 'warn' : ''}"><span class="v">{unreadCount}</span><span class="k">{t(lang, 'unreadStat')}</span></div>
+  <div class="stat {unreadCountStat ? 'warn' : ''}"><span class="v">{unreadCountStat}</span><span class="k">{t(lang, 'unreadStat')}</span></div>
   <div class="stat {todayCritical ? 'bad' : ''}"><span class="v">{todayCritical}</span><span class="k">{t(lang, 'criticalStat')}</span></div>
   <div class="stat {silences.length ? 'ok' : ''}"><span class="v">{silences.length}</span><span class="k">{t(lang, 'activeSilences')}</span></div>
 </div>
+
+<FlowGraph {lang} notifications={notifications} />
 
 {#if silences.length}
   <div class="row" style="margin-bottom:14px">
     {#each silences as s (s.ID ?? s.id)}
       <span class="chip accent" title="{absTime(pascal(s,'StartsAt') ?? pascal(s,'starts_at'))} → {absTime(pascal(s,'EndsAt') ?? pascal(s,'ends_at'))}">
-        🔕 {t(lang,'expiresAt')} {relTime(pascal(s, 'EndsAt') ?? pascal(s, 'ends_at'), lang)}
-        <button class="ghost sm" onclick={() => liftSilence(s.ID ?? s.id)} aria-label="lift">✕</button>
+        <Icon name="bellOff" size={13} /> {t(lang,'expiresAt')} {relTime(pascal(s, 'EndsAt') ?? pascal(s, 'ends_at'), lang)}
+        <button class="ghost sm" onclick={() => liftSilence(s.ID ?? s.id)} aria-label={t(lang, 'ariaLift')}><Icon name="x" size={12} /></button>
       </span>
     {/each}
   </div>
@@ -212,15 +211,26 @@
     <span>{t(lang, 'filterUnread')}</span>
   </label>
   <div class="grow search">
+    <Icon name="search" size={15} class="sico" />
     <input placeholder={t(lang, 'searchPlaceholder')} bind:value={search} />
   </div>
 </div>
 
 {#if error}<p class="form-err">{error}</p>{/if}
 
-{#if filtered.length === 0}
+{#if !loaded && !error}
+  <!-- first load: skeleton rows instead of flashing the empty state -->
+  <div class="skel-list" aria-busy="true" aria-label={t(lang, 'loading')}>
+    {#each Array(5) as _}
+      <div class="skel skel-card">
+        <div class="skel-line w70"></div>
+        <div class="skel-line w40"></div>
+      </div>
+    {/each}
+  </div>
+{:else if filtered.length === 0}
   <EmptyState
-    art="🔔"
+    art="bell"
     title={t(lang, notifications.length ? 'emptyNotifFiltered' : 'emptyNotifTitle')}
     desc={notifications.length ? '' : t(lang, 'emptyNotifDesc')}
   />
@@ -233,16 +243,23 @@
         style="--sev:{sevColor(pascal(n, 'Severity'))}"
         role="button"
         tabindex="0"
+        aria-expanded={expanded === pascal(n, 'ID')}
         onclick={() => toggle(n)}
-        onkeydown={(e) => (e.key === 'Enter' || e.key === ' ') && toggle(n)}
+        onkeydown={(e) => {
+          // Only the card itself toggles — Enter/Space pressed on a
+          // nested control (feedback, silence, links) must not
+          // bubble up and collapse the card underneath the user.
+          if (e.target !== e.currentTarget) return;
+          if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggle(n); }
+        }}
       >
-        <div class="sev-ico" style="background:color-mix(in srgb, {sevColor(pascal(n, 'Severity'))} 16%, transparent)">{sevIcon(pascal(n, 'Severity'))}</div>
+        <div class="sev-ico" style="background:color-mix(in srgb, {sevColor(pascal(n, 'Severity'))} 16%, transparent);color:{sevColor(pascal(n, 'Severity'))}"><Icon name={sevIcon(pascal(n, 'Severity'))} size={17} /></div>
         <div class="main">
           <div class="t1">
             <span class="title">{pascal(n, 'Title')}</span>
             <SeverityBadge sev={pascal(n, 'Severity')} />
-            {#if pascal(n, 'Escalated')}<span class="badge esc">⏫ {t(lang, 'escalated')}</span>{/if}
-            {#if pascal(n, 'AIStatus')}<span class="badge ai-degraded" title={pascal(n, 'AIStatus')}>🤖 {t(lang, 'aiDegraded')}</span>{/if}
+            {#if pascal(n, 'Escalated')}<span class="badge esc"><Icon name="chevronsUp" size={11} /> {t(lang, 'escalated')}</span>{/if}
+            {#if pascal(n, 'AIStatus')}<span class="badge ai-degraded" title={pascal(n, 'AIStatus')}><Icon name="bot" size={11} /> {t(lang, 'aiDegraded')}</span>{/if}
           </div>
           <div class="t2">
             {#if pascal(n, 'Source')}<span class="chip">{pascal(n, 'Source')}</span>{/if}
@@ -288,13 +305,13 @@
 
               <div class="row" style="margin-top:12px">
                 <span class="muted" style="font-size:12px">{t(lang, 'feedbackQ')}</span>
-                <button class="sm" onclick={() => sendFeedback(n, true)} disabled={tested.has(pascal(n, 'EventID'))}>👍 {t(lang, 'useful')}</button>
-                <button class="sm" onclick={() => sendFeedback(n, false)} disabled={tested.has(pascal(n, 'EventID'))}>👎 {t(lang, 'falseAlarm')}</button>
+                <button class="sm" onclick={() => sendFeedback(n, true)} disabled={tested.has(pascal(n, 'EventID'))}><Icon name="thumbsUp" size={13} /> {t(lang, 'useful')}</button>
+                <button class="sm" onclick={() => sendFeedback(n, false)} disabled={tested.has(pascal(n, 'EventID'))}><Icon name="thumbsDown" size={13} /> {t(lang, 'falseAlarm')}</button>
                 {#if !pascal(n, 'ReadAt')}
                   <button class="sm ghost" onclick={() => markRead(n)}>{t(lang, 'markRead')}</button>
                 {/if}
                 {#if pascal(n, 'SourceRef')}
-                  <button class="sm ghost" onclick={() => oncreateRule?.(n)}>⚙ {t(lang, 'ruleFromThis')}</button>
+                  <button class="sm ghost" onclick={() => oncreateRule?.(n)}><Icon name="route" size={13} /> {t(lang, 'ruleFromThis')}</button>
                 {/if}
               </div>
             </div>
@@ -309,4 +326,15 @@
       <button onclick={async () => { limit += 50; await load(); }}>{t(lang, 'loadMore')}</button>
     </div>
   {/if}
+{/if}
+
+{#if pendingSilence}
+  <ConfirmDialog
+    {lang}
+    title={t(lang, 'silenceConfirmTitle')}
+    desc={t(lang, 'silenceConfirmDesc') + ' · ' + t(lang, SILENCE_KEYS[pendingSilence])}
+    danger={true}
+    onconfirm={confirmSilence}
+    oncancel={() => (pendingSilence = null)}
+  />
 {/if}
