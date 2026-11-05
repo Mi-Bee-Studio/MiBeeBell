@@ -345,11 +345,14 @@
     title={t(lang, notifications.length ? 'emptyNotifFiltered' : 'emptyNotifTitle')}
     desc={notifications.length ? '' : t(lang, 'emptyNotifDesc')}
   >
-    {#if notifications.length === 0}
-      {#snippet action()}
+    {#snippet action()}
+      <!-- the wizard entry only belongs to the truly-empty list; a filtered
+           empty view is not a setup problem. The {#if} lives INSIDE the
+           snippet: a snippet wrapped in {#if} is never passed as a prop. -->
+      {#if notifications.length === 0}
         <button class="primary" onclick={onopenwizard}><Icon name="flag" size={14} /> {t(lang, 'setupOpenWizard')}</button>
-      {/snippet}
-    {/if}
+      {/if}
+    {/snippet}
   </EmptyState>
 {:else}
   <div class="notif-list">
