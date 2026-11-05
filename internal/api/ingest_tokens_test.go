@@ -109,6 +109,27 @@ func TestIngestTokensLifecycle(t *testing.T) {
 	require.True(t, ok)
 	assert.Equal(t, "mibee-steward", src)
 
+	// heartbeat timeout round-trip: clamp on create + list echo
+	wHB, _ := tokensRequest(t, mux, http.MethodPost, "/api/v1/ingest-tokens",
+		`{"name":"watched","token":"tok-hb-api-00001","default_source":"mibee-nvr","heartbeat_timeout_s":300}`)
+	require.Equal(t, http.StatusCreated, wHB.Code)
+	wHB2, _ := tokensRequest(t, mux, http.MethodPost, "/api/v1/ingest-tokens",
+		`{"name":"bad","token":"tok-hb-api-00002","heartbeat_timeout_s":99999999}`)
+	assert.Equal(t, http.StatusBadRequest, wHB2.Code, "超时上限 7 天防呆")
+	wList, listHB := tokensRequest(t, mux, http.MethodGet, "/api/v1/ingest-tokens", "")
+	require.Equal(t, http.StatusOK, wList.Code)
+	var found map[string]any
+	for _, r := range listHB["tokens"].([]any) {
+		if m, _ := r.(map[string]any); m != nil && m["name"] == "watched" {
+			found = m
+		}
+	}
+	require.NotNil(t, found, "监护令牌在列表中")
+	hb, _ := found["heartbeat"].(map[string]any)
+	require.NotNil(t, hb)
+	assert.EqualValues(t, 300, hb["timeout_s"])
+	assert.Equal(t, "ok", hb["state"], "未心跳前状态 ok（无基线不告警）")
+
 	// delete → hot removal
 	w6, _ := tokensRequest(t, mux, http.MethodDelete, "/api/v1/ingest-tokens/1", "")
 	require.Equal(t, http.StatusOK, w6.Code)

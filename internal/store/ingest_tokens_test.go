@@ -32,7 +32,7 @@ func TestIngestTokensCRUD(t *testing.T) {
 	assert.Equal(t, "tok-a-123456", rows[0].Token)
 
 	// update metadata (token immutable by design)
-	require.NoError(t, db.UpdateIngestToken(ctx, a.ID, "steward-prod", "mibee-steward"))
+	require.NoError(t, db.UpdateIngestToken(ctx, a.ID, "steward-prod", "mibee-steward", 0))
 	got, err := db.GetIngestToken(ctx, a.ID)
 	require.NoError(t, err)
 	assert.Equal(t, "steward-prod", got.Name)
@@ -43,5 +43,5 @@ func TestIngestTokensCRUD(t *testing.T) {
 	require.Error(t, db.DeleteIngestToken(ctx, b.ID), "二次删除报 not found")
 	_, err = db.GetIngestToken(ctx, b.ID)
 	require.Error(t, err)
-	require.Error(t, db.UpdateIngestToken(ctx, b.ID, "x", "y"))
+	require.Error(t, db.UpdateIngestToken(ctx, b.ID, "x", "y", 0))
 }
