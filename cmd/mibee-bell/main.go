@@ -30,6 +30,7 @@ import (
 	"github.com/Mi-Bee-Studio/MiBeeBell/internal/channel"
 	"github.com/Mi-Bee-Studio/MiBeeBell/internal/channelcheck"
 	"github.com/Mi-Bee-Studio/MiBeeBell/internal/config"
+	"github.com/Mi-Bee-Studio/MiBeeBell/internal/digest"
 	"github.com/Mi-Bee-Studio/MiBeeBell/internal/dispatch"
 	"github.com/Mi-Bee-Studio/MiBeeBell/internal/eventbus"
 	"github.com/Mi-Bee-Studio/MiBeeBell/internal/heartbeat"
@@ -492,6 +493,16 @@ func run(args []string) int {
 			Run(ctx, time.Duration(iv)*time.Second)
 		logger.Info("channel health check enabled", "interval_s", iv)
 	}
+	// Daily digest (P0-3): the runner always ticks (cheap once-a-minute
+	// state read) so the settings test button works even when disabled.
+	// cfgFn reads the LIVE config: settings PUTs take effect next tick.
+	digestRun := digest.NewRunner(db, cfg.Render.Timezone, logger, func() digest.Config {
+		return digest.Config{
+			Enabled: cfg.Digest.Enabled, Hour: cfg.Digest.Hour,
+			Channels: cfg.Digest.Channels, MinCount: cfg.Digest.MinCount,
+		}
+	})
+	go digestRun.Run(ctx)
 	if cfg.Ingest.Alertmanager {
 		mux.Handle("/api/ingest/alertmanager", alertmanager.New(bus, node))
 	}
@@ -556,6 +567,7 @@ func run(args []string) int {
 			AICorrelate: func(ctx context.Context, clusters []ai.CorrelateCluster) {
 				ai.AnnotateCauses(ctx, l2Providers, clusters, cfg.Render.DefaultLang)
 			},
+			DigestTick: digestRun.Tick,
 		}
 		if meshNode != nil {
 			mn := meshNode

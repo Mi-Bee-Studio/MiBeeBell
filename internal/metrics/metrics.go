@@ -99,3 +99,8 @@ var (
 var ChannelChecks = promauto.NewCounterVec(prometheus.CounterOpts{
 	Name: "bell_channel_checks_total", Help: "Scheduled channel health probes, by channel and outcome (ok|fail).",
 }, []string{"channel", "result"})
+
+// DigestSent counts daily-digest deliveries per channel and outcome (P0-3).
+var DigestSent = promauto.NewCounterVec(prometheus.CounterOpts{
+	Name: "bell_digest_sent_total", Help: "Daily digest deliveries, by channel and result (ok|fail).",
+}, []string{"channel", "result"})
