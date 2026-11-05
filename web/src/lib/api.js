@@ -82,6 +82,31 @@ export async function request(method, path, body, token) {
   return resp.json();
 }
 
+// Base URL prefix for same-origin endpoints OUTSIDE api/v1 (the ingest
+// webhooks): the same relative-base rule as fetch above — under the fnOS
+// gateway the document lives at /app/mibee-bell/, so the current path
+// prefix is part of the endpoint. No location (tests) → ''.
+export function appBase(loc = globalThis.location) {
+  const path = (loc?.pathname || '/').replace(/[^/]*$/, '');
+  return `${loc?.origin || ''}${path}`;
+}
+
+// Push one event through the public token-authenticated ingest endpoint
+// (used by the setup wizard's end-to-end test alert).
+export async function ingestWebhook(token, body) {
+  const resp = await fetch(`${appBase()}api/ingest/webhook/${encodeURIComponent(token)}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+  if (!resp.ok) {
+    let msg = `${resp.status}`;
+    try { msg = (await resp.json())?.error?.message ?? msg; } catch { /* keep status */ }
+    throw new Error(msg);
+  }
+  return resp.json().catch(() => ({}));
+}
+
 // Gateway probe (fnOS desktop embed): when no token is stored, ask the
 // backend how this caller is authenticated. 200 + via=gateway means the
 // request arrived through the NAS unified gateway with a verified desktop

@@ -8,12 +8,14 @@
   import { pascal, filterNotifications, overviewStats } from '../lib/notifFilter.js';
   import SeverityBadge from '../components/SeverityBadge.svelte';
   import EmptyState from '../components/EmptyState.svelte';
+  import SetupChecklist from '../components/SetupChecklist.svelte';
   import ConfirmDialog from '../components/ConfirmDialog.svelte';
   import Modal from '../components/Modal.svelte';
   import Icon from '../components/Icon.svelte';
   import FlowGraph from '../components/FlowGraph.svelte';
+  import { checklistFrom, checklistDone } from '../lib/setupGuide.js';
 
-  let { lang = 'zh-CN', oncreateRule } = $props();
+  let { lang = 'zh-CN', setupVersion = 0, onopenwizard, onnav, oncreateRule } = $props();
 
   let notifications = $state([]);
   let silences = $state([]);
@@ -89,6 +91,36 @@
   let now = $state(Date.now());
   let liveOn = $state(false);
 
+  // Setup checklist (onboarding UX): the four milestones with jump
+  // links, derived from the real lists. Loaded while incomplete — a
+  // finished install never pays for it (and SSE arrivals flip the
+  // "first alert" item locally without a refetch).
+  let setupItems = $state(null);
+  let setupDismissed = $state(globalThis.localStorage?.getItem('mibeebell_setup_dismissed') === '1');
+
+  async function loadSetup() {
+    try {
+      const [c, r, tk] = await Promise.all([api.listChannels(), api.listRules(), api.listIngestTokens()]);
+      setupItems = checklistFrom({
+        channels: c.channels ?? [],
+        rules: r.rules ?? [],
+        tokens: tk.tokens ?? [],
+        notifications,
+      });
+    } catch { setupItems = null; }
+  }
+  function dismissSetup() {
+    setupDismissed = true;
+    globalThis.localStorage?.setItem('mibeebell_setup_dismissed', '1');
+  }
+  function markAlertArrived() {
+    if (setupItems) setupItems = setupItems.map((i) => (i.key === 'alert' ? { ...i, done: true } : i));
+  }
+  $effect(() => {
+    // initial + after every wizard close (setupVersion bump)
+    if (setupVersion >= 0) loadSetup();
+  });
+
   const SEVS = ['info', 'warning', 'error', 'critical'];
   const SILENCE_KEYS = { '30m': 'silence30m', '1h': 'silence1h', '6h': 'silence6h', '24h': 'silence24h' };
 
@@ -102,6 +134,9 @@
       error = e.message;
     } finally {
       loaded = true;
+      // checklist fetch and this load race on mount: whichever finishes
+      // later must still flip the "first alert" item
+      if (notifications.length > 0) markAlertArrived();
     }
   }
 
@@ -204,6 +239,7 @@
       if (!notifications.some((n) => pascal(n, 'ID') === (d.ID ?? d.id))) {
         notifications = [d, ...notifications];
         freshIds = [...freshIds, d.ID ?? d.id];
+        markAlertArrived();
         setTimeout(() => { freshIds = freshIds.filter((x) => x !== (d.ID ?? d.id)); }, 1200);
         if (d.Severity === 'critical' || d.Severity === 'error') {
           toast.bad(d.Title ?? t(lang, 'appTitle'));
@@ -247,6 +283,10 @@
 </div>
 
 <FlowGraph {lang} notifications={notifications} />
+
+{#if setupItems && !checklistDone(setupItems) && !setupDismissed}
+  <SetupChecklist {lang} items={setupItems} onopenwizard={onopenwizard} onnav={onnav} ondismiss={dismissSetup} />
+{/if}
 
 {#if silences.length}
   <div class="row" style="margin-bottom:14px">
@@ -304,7 +344,13 @@
     art="bell"
     title={t(lang, notifications.length ? 'emptyNotifFiltered' : 'emptyNotifTitle')}
     desc={notifications.length ? '' : t(lang, 'emptyNotifDesc')}
-  />
+  >
+    {#if notifications.length === 0}
+      {#snippet action()}
+        <button class="primary" onclick={onopenwizard}><Icon name="flag" size={14} /> {t(lang, 'setupOpenWizard')}</button>
+      {/snippet}
+    {/if}
+  </EmptyState>
 {:else}
   <div class="notif-list">
     {#each filtered as n (pascal(n, 'ID'))}

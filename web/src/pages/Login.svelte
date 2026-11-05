@@ -3,7 +3,10 @@
   import { login, setupPassword, setupStatus } from '../lib/api.js';
   import { t } from '../lib/i18n.js';
   import BellMark from '../components/BellMark.svelte';
+  import Icon from '../components/Icon.svelte';
 
+  // `onlogged(true)` = fresh install (password just created) — App opens
+  // the setup wizard in that case; a normal login passes nothing.
   let { lang = 'zh-CN', onlogged } = $props();
 
   // Fresh install (no admin password hash yet) shows the setup form
@@ -14,6 +17,7 @@
   let error = $state('');
   let busy = $state(false);
   let pwEl = $state(null);
+  let showPw = $state(false);
 
   onMount(async () => {
     try {
@@ -33,7 +37,7 @@
     try {
       if (needsSetup) await setupPassword(password);
       else await login(password);
-      onlogged?.();
+      onlogged?.(needsSetup);
     } catch (e) {
       error = e.status === 401 ? t(lang, 'loginFailed') : e.message;
     } finally {
@@ -49,13 +53,23 @@
     {#if needsSetup}
       <div class="sub">{t(lang, 'setupHint')}</div>
       <label class="sr" for="pw">{t(lang, 'password')}</label>
-      <input id="pw" type="password" bind:value={password} bind:this={pwEl} placeholder={t(lang, 'newPassword')} />
+      <div class="pw-field">
+        <input id="pw" type={showPw ? 'text' : 'password'} bind:value={password} bind:this={pwEl} placeholder={t(lang, 'newPassword')} autocomplete="new-password" />
+        <button type="button" class="ghost icon" onclick={() => (showPw = !showPw)} aria-label={t(lang, showPw ? 'hidePassword' : 'showPassword')} aria-pressed={showPw}>
+          <Icon name="eye" size={15} />
+        </button>
+      </div>
       <label class="sr" for="pw2">{t(lang, 'confirmPassword')}</label>
-      <input id="pw2" type="password" bind:value={confirm} placeholder={t(lang, 'confirmPassword')} />
+      <input id="pw2" type={showPw ? 'text' : 'password'} bind:value={confirm} placeholder={t(lang, 'confirmPassword')} autocomplete="new-password" />
     {:else}
       <div class="sub">{t(lang, 'loginHint')}</div>
       <label class="sr" for="pw">{t(lang, 'password')}</label>
-      <input id="pw" type="password" bind:value={password} bind:this={pwEl} placeholder={t(lang, 'password')} />
+      <div class="pw-field">
+        <input id="pw" type={showPw ? 'text' : 'password'} bind:value={password} bind:this={pwEl} placeholder={t(lang, 'password')} autocomplete="current-password" />
+        <button type="button" class="ghost icon" onclick={() => (showPw = !showPw)} aria-label={t(lang, showPw ? 'hidePassword' : 'showPassword')} aria-pressed={showPw}>
+          <Icon name="eye" size={15} />
+        </button>
+      </div>
     {/if}
     <div class="err">{error}</div>
     <button class="primary" type="submit" disabled={busy || !password || (needsSetup && password !== confirm)} style="width:100%">

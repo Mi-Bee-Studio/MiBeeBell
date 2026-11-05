@@ -599,3 +599,69 @@ pre.snippet { background: var(--bg-raised); border: 1px solid var(--border); pad
   font-size: 12.5px; display: flex; align-items: center; gap: 7px;
 }
 .ai-gate-row { display: flex; align-items: flex-start; gap: 14px; padding: 10px 12px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--bg-raised); }
+
+/* ── first-run setup wizard + checklist (onboarding UX) ─────────── */
+.modal.wide { max-width: 760px; }
+
+.wiz-steps { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; margin: 10px 0 14px; }
+.wiz-steps .wst {
+  display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted);
+  border: 1px solid var(--border); border-radius: 999px; padding: 3px 11px; white-space: nowrap;
+}
+.wiz-steps .wst .n {
+  display: inline-flex; width: 16px; height: 16px; align-items: center; justify-content: center;
+  border-radius: 50%; background: var(--bg-raised); font-size: 10.5px;
+}
+.wiz-steps .wst.on { color: var(--text); border-color: var(--accent); font-weight: 600; }
+.wiz-steps .wst.on .n { background: var(--accent); color: var(--accent-ink); }
+.wiz-steps .wst.done { color: var(--ok); border-color: transparent; background: var(--ok-soft); }
+.wiz-steps .wbar { flex: none; width: 14px; height: 1px; background: var(--border-strong); }
+.wiz-steps .wbar.done { background: var(--ok); }
+
+.wiz-hero { text-align: center; padding: 10px 6px 4px; }
+.wiz-hero .t { font-size: 17px; font-weight: 700; color: var(--text); }
+.wiz-hero .d { color: var(--muted); font-size: 13px; max-width: 460px; margin: 8px auto 0; }
+
+.wiz-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 10px; margin-top: 14px; }
+.wiz-card {
+  display: flex; gap: 11px; align-items: flex-start; padding: 12px 13px;
+  background: var(--bg-raised); border: 1px solid var(--border); border-radius: var(--radius);
+  color: var(--accent);
+}
+.wiz-card .nm { font-weight: 600; color: var(--text); font-size: 13.5px; }
+.wiz-card .ds { color: var(--muted); font-size: 12px; margin-top: 2px; }
+.wiz-card.done { border-color: transparent; }
+.wiz-card .ok { color: var(--ok); }
+.wiz-card .pend { color: var(--muted); }
+
+.token-reveal {
+  display: flex; align-items: center; gap: 8px; margin-top: 6px;
+  background: var(--bg); border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 8px 10px;
+}
+.token-reveal code {
+  flex: 1; font-family: var(--mono); font-size: 12px; color: var(--text-2);
+  overflow-x: auto; white-space: nowrap; scrollbar-width: thin;
+}
+
+.checklist .cl-items { display: flex; flex-direction: column; gap: 6px; }
+.cl-item {
+  display: flex; align-items: center; gap: 10px; padding: 7px 10px;
+  background: var(--bg-raised); border: 1px solid var(--border); border-radius: var(--radius-sm); font-size: 13px;
+}
+.cl-item .st {
+  display: inline-flex; width: 24px; height: 24px; align-items: center; justify-content: center;
+  border-radius: 50%; background: var(--accent-soft); color: var(--accent); flex: none;
+}
+.cl-item.done .st { background: var(--ok-soft); color: var(--ok); }
+.cl-item .lb { color: var(--text-2); flex: 1; }
+.cl-item.done .lb { color: var(--muted); }
+.cl-item .okc { background: var(--ok-soft); color: var(--ok); }
+.cl-item button { flex: none; }
+
+.pw-field { position: relative; }
+.pw-field input { width: 100%; padding-right: 40px; }
+.pw-field button {
+  position: absolute; right: 4px; top: 50%; transform: translateY(-50%);
+  color: var(--muted); border: none; background: none; padding: 4px;
+}
+.pw-field button:hover { color: var(--text-2); }
