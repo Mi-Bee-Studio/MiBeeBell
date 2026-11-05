@@ -7,6 +7,7 @@
   import BellMark from './components/BellMark.svelte';
   import Icon from './components/Icon.svelte';
   import ToastHost from './components/ToastHost.svelte';
+  import SetupWizard from './components/SetupWizard.svelte';
   import Login from './pages/Login.svelte';
   import History from './pages/History.svelte';
   import Rules from './pages/Rules.svelte';
@@ -19,6 +20,11 @@
   let unread = $state(0);
   let rulePrefill = $state(null);
   let liveConn = $state('unknown'); // SSE: up | down | unknown — surfaced in the topbar
+  // Setup wizard: auto-opens right after the first-run password setup;
+  // can be reopened from the History checklist card. setupVersion bumps
+  // when it closes so History re-derives the checklist immediately.
+  let wizardOpen = $state(false);
+  let setupVersion = $state(0);
 
   function setLang(l) {
     lang = l;
@@ -48,9 +54,10 @@
     } catch { /* keep last value */ }
   }
 
-  function onLogged() {
+  function onLogged(freshSetup) {
     authed = true;
     nav('/history');
+    if (freshSetup) wizardOpen = true;
   }
   function logout() {
     clearToken();
@@ -165,10 +172,16 @@
       {:else}
         <History
           {lang}
+          setupVersion={setupVersion}
+          onopenwizard={() => (wizardOpen = true)}
+          onnav={nav}
           oncreateRule={(n) => { rulePrefill = { Source: n.Source ?? n.source, Type: (n.SourceRef ?? n.source_ref ?? '').split('.').slice(0, 2).join('.') }; nav('/rules'); }}
         />
       {/if}
     </main>
+    {#if wizardOpen}
+      <SetupWizard {lang} onclose={() => { wizardOpen = false; setupVersion += 1; }} />
+    {/if}
     <nav class="bottomnav" aria-label="main">
       {#each NAV as [r, key, ico]}
         <a href={`#${r}`} class:active={route === r} onclick={() => nav(r)}>
