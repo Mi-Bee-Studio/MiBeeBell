@@ -270,3 +270,54 @@ func (h *Handler) changePassword(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"status": "changed", "relogin_required": true})
 }
+
+// ── channel health probe (P0-2) ─────────────────────────────────────────
+
+type healthCheckDTO struct {
+	Enabled         bool `json:"enabled"`
+	IntervalSeconds int  `json:"interval_seconds"`
+	TimeoutSeconds  int  `json:"timeout_seconds"`
+}
+
+// settingsHealthCheck GET/PUT the periodic channel probe cadence. Each
+// probe sends a real message to every enabled channel, so the interval is
+// clamped to a 5-minute floor. Restart required (same as the other
+// operational sections).
+func (h *Handler) settingsHealthCheck(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet && r.Method != http.MethodPut {
+		writeErr(w, http.StatusMethodNotAllowed, "method", "GET/PUT only")
+		return
+	}
+	if h.baseCfg == nil || h.cfgPath == "" {
+		writeErr(w, http.StatusInternalServerError, "no_config", "config source not wired")
+		return
+	}
+	if r.Method == http.MethodGet {
+		hc := h.baseCfg.HealthCheck
+		writeJSON(w, http.StatusOK, healthCheckDTO{hc.Enabled, hc.IntervalSeconds, hc.TimeoutSeconds})
+		return
+	}
+	var in healthCheckDTO
+	if !decodeBody(w, r, &in) {
+		return
+	}
+	if in.Enabled && in.IntervalSeconds < 300 {
+		writeErr(w, http.StatusBadRequest, "invalid", "interval_seconds must be >= 300 when enabled (each probe messages every channel)")
+		return
+	}
+	if in.IntervalSeconds > 604800 {
+		writeErr(w, http.StatusBadRequest, "invalid", "interval_seconds must be <= 604800 (7d)")
+		return
+	}
+	next := config.HealthCheck{
+		Enabled:         in.Enabled,
+		IntervalSeconds: in.IntervalSeconds,
+		TimeoutSeconds:  in.TimeoutSeconds,
+	}
+	if err := config.WriteSections(h.cfgPath, map[string]any{"health_check": next}); err != nil {
+		writeErr(w, http.StatusInternalServerError, "persist", err.Error())
+		return
+	}
+	h.baseCfg.HealthCheck = next
+	writeJSON(w, http.StatusOK, map[string]any{"status": "saved", "restart_required": true})
+}

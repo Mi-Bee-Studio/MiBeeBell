@@ -32,6 +32,41 @@ type Config struct {
 	AI       AI               `yaml:"ai"`
 	Enrich   []EnrichEndpoint `yaml:"enrich"`
 	Channels []ChannelSeed    `yaml:"channels"`
+	// HealthCheck is the periodic channel probe (P0-2). Disabled unless
+	// Enabled+IntervalSeconds are set — probing sends a real message to
+	// every enabled channel, so it is strictly opt-in with a sane floor.
+	HealthCheck HealthCheck `yaml:"health_check"`
+}
+
+// HealthCheck configures the scheduled channel health probe.
+type HealthCheck struct {
+	Enabled         bool `yaml:"enabled"`
+	IntervalSeconds int  `yaml:"interval_seconds"` // floor 300s, cap 604800s
+	TimeoutSeconds  int  `yaml:"timeout_seconds"`  // default 10
+}
+
+// ValidatedInterval returns the probe interval in seconds (0 = disabled):
+// the 5-minute floor keeps a misconfigured loop from messaging real
+// group chats every few seconds.
+func (h HealthCheck) ValidatedInterval() int {
+	if !h.Enabled || h.IntervalSeconds < 300 {
+		return 0
+	}
+	if h.IntervalSeconds > 604800 {
+		return 604800
+	}
+	return h.IntervalSeconds
+}
+
+// ValidatedTimeout returns the per-probe send timeout (default 10s).
+func (h HealthCheck) ValidatedTimeout() int {
+	if h.TimeoutSeconds <= 0 {
+		return 10
+	}
+	if h.TimeoutSeconds > 60 {
+		return 60
+	}
+	return h.TimeoutSeconds
 }
 
 // Server holds HTTP listener settings.
