@@ -1,0 +1,186 @@
+package digest
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/Mi-Bee-Studio/MiBeeBell/internal/config"
+	"github.com/Mi-Bee-Studio/MiBeeBell/internal/store"
+	"github.com/Mi-Bee-Studio/MiBeeBell/pkg/bellapi"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+func openDB(t *testing.T) *store.DB {
+	t.Helper()
+	db, err := store.Open(config.Storage{Driver: "sqlite", Path: filepath.Join(t.TempDir(), "dg.db")})
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = db.Close() })
+	require.NoError(t, db.Migrate(context.Background()))
+	return db
+}
+
+func TestDayWindow(t *testing.T) {
+	loc := time.FixedZone("CST", 8*3600)
+	now := time.Date(2026, 11, 5, 9, 30, 0, 0, loc)
+	from, to := DayWindow(now, loc)
+	assert.Equal(t, "2026-11-04 00:00:00", time.UnixMilli(from).In(loc).Format("2006-01-02 15:04:05"))
+	assert.Equal(t, "2026-11-05 00:00:00", time.UnixMilli(to).In(loc).Format("2006-01-02 15:04:05"))
+	assert.Equal(t, int64(24*3600*1000), to-from)
+}
+
+func TestShouldSend(t *testing.T) {
+	loc := time.FixedZone("CST", 8*3600)
+	cfg := Config{Enabled: true, Hour: 8, Channels: []string{"scout"}}
+	at := func(h int) time.Time { return time.Date(2026, 11, 5, h, 1, 0, 0, loc) }
+
+	assert.False(t, ShouldSend(cfg, at(7), loc, ""), "未到点")
+	assert.True(t, ShouldSend(cfg, at(8), loc, ""), "到点未发")
+	assert.False(t, ShouldSend(cfg, at(9), loc, "2026-11-05"), "同日已发")
+	assert.True(t, ShouldSend(cfg, at(9), loc, "2026-11-04"), "昨日发过=今日未发")
+	assert.False(t, ShouldSend(Config{Enabled: true, Hour: 8}, at(9), loc, ""), "无渠道不发")
+}
+
+func mkNotif(sev, src, title string, at time.Time) store.Notification {
+	return store.Notification{ID: title, Severity: sev, Source: src, Title: title, CreatedAt: at}
+}
+
+func TestBuild(t *testing.T) {
+	loc := time.FixedZone("CST", 8*3600)
+	day := time.Date(2026, 11, 4, 0, 0, 0, 0, loc)
+	rows := []store.Notification{
+		mkNotif("critical", "mibee-nvr", "摄像头离线", time.Date(2026, 11, 4, 23, 0, 0, 0, loc)),
+		mkNotif("error", "mibee-nvr", "拾音器失联", time.Date(2026, 11, 4, 12, 0, 0, 0, loc)),
+		mkNotif("info", "backup", "任务完成", time.Date(2026, 11, 4, 8, 0, 0, 0, loc)),
+	}
+
+	msg := Build(Config{}, rows, day, loc)
+	require.NotNil(t, msg)
+	assert.Contains(t, msg.Title, "日报 11-04：3 条告警（2 严重）")
+	assert.Contains(t, msg.Body, "critical 1 / error 1 / info 1")
+	assert.Contains(t, msg.Body, "mibee-nvr 2")
+	assert.Contains(t, msg.Body, "23:00 摄像头离线（mibee-nvr）")
+
+	// below min count → nil
+	assert.Nil(t, Build(Config{MinCount: 5}, rows, day, loc))
+	// quiet day, no severe rows → 安心文案
+	quiet := Build(Config{}, []store.Notification{mkNotif("info", "x", "ok", day)}, day, loc)
+	require.NotNil(t, quiet)
+	assert.Contains(t, quiet.Body, "安心的一天")
+}
+
+func TestSend(t *testing.T) {
+	var bodies []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		bodies = append(bodies, string(b))
+		w.WriteHeader(200)
+	}))
+	t.Cleanup(srv.Close)
+
+	rows := []store.Channel{
+		{Name: "live", Type: "webhook", Enabled: true, ConfigJSON: `{"url":"` + srv.URL + `"}`},
+		{Name: "ghost", Type: "webhook", Enabled: true, ConfigJSON: `{"url":"http://192.0.2.1:1/x"}`},
+		{Name: "off", Type: "webhook", Enabled: false, ConfigJSON: `{"url":"` + srv.URL + `"}`},
+	}
+	msg := Build(Config{}, []store.Notification{mkNotif("error", "s", "t", time.Now())}, time.Now(), nil)
+	require.NotNil(t, msg)
+	sent := Send(context.Background(), rows, []string{"live", "ghost", "off", "missing"}, *msg)
+	assert.Equal(t, 1, sent, "只有 live 送达（坏/禁用/不存在跳过）")
+	require.Len(t, bodies, 1)
+	assert.Contains(t, bodies[0], "MiBeeBell 日报")
+}
+
+// Runner end-to-end: yesterday's rows in, digest delivered to the live
+// channel, delivery-once recorded, second tick silent, manual bypasses.
+func TestRunnerDeliveryOnce(t *testing.T) {
+	db := openDB(t)
+	ctx := context.Background()
+
+	var hits int
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits++
+		w.WriteHeader(200)
+	}))
+	t.Cleanup(srv.Close)
+	require.NoError(t, db.InsertChannel(ctx, &store.Channel{
+		Name: "sink", Type: "webhook", Enabled: true, ConfigJSON: `{"url":"` + srv.URL + `"}`}))
+
+	loc := time.FixedZone("CST", 8*3600)
+	now := time.Date(2026, 11, 5, 8, 5, 0, 0, loc)
+	yday := time.Date(2026, 11, 4, 10, 0, 0, 0, loc)
+	// notifications reference events (FK) — insert the parent row first
+	ev := &bellapi.Event{ID: "ev-digest-1", Source: "mibee-nvr", Type: "health.lost",
+		Severity: "error", Title: "离线", DedupKey: "dk1", FiredAt: yday}
+	require.NoError(t, db.InsertEvent(ctx, ev))
+	require.NoError(t, db.InsertNotification(ctx, &store.Notification{
+		ID: "n1", EventID: ev.ID, Severity: "error", Source: "mibee-nvr", Title: "离线", CreatedAt: yday,
+	}))
+
+	live := Config{Enabled: true, Hour: 8, Channels: []string{"sink"}, MinCount: 1}
+	runner := NewRunner(db, "Asia/Shanghai", slog.Default(), func() Config { return live }).
+		WithClock(func() time.Time { return now })
+
+	runner.Tick(ctx, false)
+	require.Equal(t, 1, hits, "首次到点送达")
+
+	// delivery-once: later ticks the same day stay silent
+	now = now.Add(time.Hour)
+	runner.Tick(ctx, false)
+	assert.Equal(t, 1, hits)
+
+	// manual test-send bypasses the slot without consuming it
+	runner.Tick(ctx, true)
+	assert.Equal(t, 2, hits)
+
+	day, err := db.GetDigestLastDay(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, "2026-11-05", day, "manual 不占用当日槽位……")
+}
+
+// Invalid tz falls back to local (warn, not fatal); Run exits on cancel;
+// the notable list truncates at 10 and Send skips unknown channel types.
+func TestEdgeBranches(t *testing.T) {
+	db := openDB(t)
+	ctx := context.Background()
+
+	// invalid timezone → local, no panic
+	r := NewRunner(db, "No/Such_Zone", slog.Default(), func() Config { return Config{} })
+	require.NotNil(t, r)
+	assert.Equal(t, time.Local, r.loc)
+
+	// Run() exits promptly on context cancel
+	ctx2, cancel := context.WithCancel(ctx)
+	done := make(chan struct{})
+	go func() { r.Run(ctx2); close(done) }()
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("Run did not exit on cancel")
+	}
+
+	// notable list caps at 10
+	loc := time.FixedZone("CST", 8*3600)
+	day := time.Date(2026, 11, 4, 0, 0, 0, 0, loc)
+	rows := make([]store.Notification, 12)
+	for i := range rows {
+		rows[i] = mkNotif("error", "s", fmt.Sprintf("条目%02d", i), day.Add(time.Duration(i)*time.Minute))
+	}
+	msg := Build(Config{}, rows, day, loc)
+	require.NotNil(t, msg)
+	assert.Equal(t, 10, strings.Count(msg.Body, "· "), "严重条目最多 10 条")
+
+	// Send skips a channel whose type cannot be built
+	sent := Send(ctx, []store.Channel{{Name: "weird", Type: "no-such-type", Enabled: true, ConfigJSON: `{}`}},
+		[]string{"weird"}, *msg)
+	assert.Equal(t, 0, sent)
+}

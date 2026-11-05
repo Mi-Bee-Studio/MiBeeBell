@@ -321,3 +321,73 @@ func (h *Handler) settingsHealthCheck(w http.ResponseWriter, r *http.Request) {
 	h.baseCfg.HealthCheck = next
 	writeJSON(w, http.StatusOK, map[string]any{"status": "saved", "restart_required": true})
 }
+
+// ── daily digest (P0-3) ────────────────────────────────────────────────
+
+type digestDTO struct {
+	Enabled  bool     `json:"enabled"`
+	Hour     int      `json:"hour"`
+	Channels []string `json:"channels"`
+	MinCount int      `json:"min_count"`
+}
+
+// settingsDigest GET/PUT the daily summary cadence. Delivery bypasses the
+// pipeline (a digest is a report, not an alert); restart required.
+func (h *Handler) settingsDigest(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet && r.Method != http.MethodPut {
+		writeErr(w, http.StatusMethodNotAllowed, "method", "GET/PUT only")
+		return
+	}
+	if h.baseCfg == nil || h.cfgPath == "" {
+		writeErr(w, http.StatusInternalServerError, "no_config", "config source not wired")
+		return
+	}
+	if r.Method == http.MethodGet {
+		d := h.baseCfg.Digest
+		writeJSON(w, http.StatusOK, digestDTO{d.Enabled, d.Hour, d.Channels, d.MinCount})
+		return
+	}
+	var in digestDTO
+	if !decodeBody(w, r, &in) {
+		return
+	}
+	if in.Hour < 0 || in.Hour > 23 {
+		writeErr(w, http.StatusBadRequest, "invalid", "hour must be 0..23")
+		return
+	}
+	if in.Enabled && len(in.Channels) == 0 {
+		writeErr(w, http.StatusBadRequest, "invalid", "channels must not be empty when enabled")
+		return
+	}
+	if in.MinCount < 0 || in.MinCount > 1000 {
+		writeErr(w, http.StatusBadRequest, "invalid", "min_count must be 0..1000")
+		return
+	}
+	next := config.Digest{
+		Enabled: in.Enabled, Hour: in.Hour,
+		Channels: in.Channels, MinCount: in.MinCount,
+	}
+	if err := config.WriteSections(h.cfgPath, map[string]any{"digest": next}); err != nil {
+		writeErr(w, http.StatusInternalServerError, "persist", err.Error())
+		return
+	}
+	h.baseCfg.Digest = next
+	// hot: the runner reads the live config each minute tick
+	writeJSON(w, http.StatusOK, map[string]any{"status": "saved", "restart_required": false})
+}
+
+// settingsDigestTest force-runs one digest delivery for the CURRENT
+// yesterday window without consuming the day's delivery-once slot —
+// the settings page "试发" button.
+func (h *Handler) settingsDigestTest(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeErr(w, http.StatusMethodNotAllowed, "method", "POST only")
+		return
+	}
+	if h.digestTick == nil {
+		writeErr(w, http.StatusServiceUnavailable, "no_runner", "digest runner not wired")
+		return
+	}
+	h.digestTick(r.Context(), true)
+	writeJSON(w, http.StatusOK, map[string]any{"status": "sent"})
+}

@@ -40,9 +40,10 @@ type Handler struct {
 	aiStatusFn      func() pipeline.AIStatusSnapshot // /api/v1/ai/status source (may be nil)
 	aiQueryFn       func(ctx context.Context, q string, sources []string) (ai.QueryFilter, error)
 	aiCorrelateFn   func(ctx context.Context, clusters []ai.CorrelateCluster)
-	ingestTokensReg *webhook.Registry // hot ingest-token registry (may be nil)
-	baseCfg         *config.Config    // settings API source of truth
-	cfgPath         string            // yaml path the settings API persists to
+	ingestTokensReg *webhook.Registry                      // hot ingest-token registry (may be nil)
+	digestTick      func(ctx context.Context, manual bool) // daily-digest trigger (settings test button; may be nil)
+	baseCfg         *config.Config                         // settings API source of truth
+	cfgPath         string                                 // yaml path the settings API persists to
 }
 
 // Config assembles the handler.
@@ -57,9 +58,10 @@ type Config struct {
 	AIStatus        func() pipeline.AIStatusSnapshot // /api/v1/ai/status source
 	AIQuery         func(ctx context.Context, q string, sources []string) (ai.QueryFilter, error)
 	AICorrelate     func(ctx context.Context, clusters []ai.CorrelateCluster)
-	IngestTokens    *webhook.Registry // hot ingest-token registry
-	BaseCfg         *config.Config    // settings API source of truth
-	CfgPath         string            // yaml path for settings persistence
+	IngestTokens    *webhook.Registry                      // hot ingest-token registry
+	DigestTick      func(ctx context.Context, manual bool) // manual digest trigger for the settings test button
+	BaseCfg         *config.Config                         // settings API source of truth
+	CfgPath         string                                 // yaml path for settings persistence
 }
 
 // New builds the handler.
@@ -67,7 +69,7 @@ func New(cfg Config) *Handler {
 	return &Handler{db: cfg.DB, auth: cfg.Auth, hub: cfg.Hub, password: cfg.Password,
 		onReload: cfg.OnReload, onSilenceChange: cfg.OnSilenceChange, meshStatusFn: cfg.MeshStatus,
 		aiStatusFn: cfg.AIStatus, aiQueryFn: cfg.AIQuery, aiCorrelateFn: cfg.AICorrelate, ingestTokensReg: cfg.IngestTokens,
-		baseCfg: cfg.BaseCfg, cfgPath: cfg.CfgPath, loginLimiter: newLoginLimiter()}
+		baseCfg: cfg.BaseCfg, cfgPath: cfg.CfgPath, loginLimiter: newLoginLimiter(), digestTick: cfg.DigestTick}
 }
 
 // Register mounts everything under mux.
@@ -96,6 +98,8 @@ func (h *Handler) Register(mux *http.ServeMux) {
 	mux.HandleFunc("/api/v1/settings/render", h.authed(h.settingsRender))
 	mux.HandleFunc("/api/v1/settings/retention", h.authed(h.settingsRetention))
 	mux.HandleFunc("/api/v1/settings/health-check", h.authed(h.settingsHealthCheck))
+	mux.HandleFunc("/api/v1/settings/digest", h.authed(h.settingsDigest))
+	mux.HandleFunc("/api/v1/settings/digest/test", h.authed(h.settingsDigestTest))
 	mux.HandleFunc("/api/v1/auth/password", h.authed(h.changePassword))
 	mux.HandleFunc("/api/v1/ai/status", h.authed(h.aiStatus))
 	mux.HandleFunc("/api/v1/ai/query", h.authed(h.aiQuery))
