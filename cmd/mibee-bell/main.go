@@ -31,9 +31,11 @@ import (
 	"github.com/Mi-Bee-Studio/MiBeeBell/internal/config"
 	"github.com/Mi-Bee-Studio/MiBeeBell/internal/dispatch"
 	"github.com/Mi-Bee-Studio/MiBeeBell/internal/eventbus"
+	"github.com/Mi-Bee-Studio/MiBeeBell/internal/heartbeat"
 	"github.com/Mi-Bee-Studio/MiBeeBell/internal/ingest/alertmanager"
 	"github.com/Mi-Bee-Studio/MiBeeBell/internal/ingest/bark"
 	"github.com/Mi-Bee-Studio/MiBeeBell/internal/ingest/grafana"
+	beat "github.com/Mi-Bee-Studio/MiBeeBell/internal/ingest/heartbeat"
 	"github.com/Mi-Bee-Studio/MiBeeBell/internal/ingest/mqtt"
 	"github.com/Mi-Bee-Studio/MiBeeBell/internal/ingest/pagerduty"
 	"github.com/Mi-Bee-Studio/MiBeeBell/internal/ingest/simple"
@@ -475,6 +477,11 @@ func run(args []string) int {
 		logger.Info("ingest tokens loaded", "count", len(m))
 	}
 	mux.Handle("/api/ingest/webhook/", webhook.New(tokReg, bus, node))
+	// Dead man's switch (migration 005): beat endpoint + watchdog. The
+	// runner always starts — zero monitored tokens means one cheap scan
+	// query per 30s tick; opting in is per-token (heartbeat_timeout_s).
+	mux.Handle("/api/ingest/heartbeat/", beat.New(tokReg, db, bus, node))
+	go heartbeat.NewRunner(db, bus, node, logger).Run(ctx, 30*time.Second)
 	if cfg.Ingest.Alertmanager {
 		mux.Handle("/api/ingest/alertmanager", alertmanager.New(bus, node))
 	}

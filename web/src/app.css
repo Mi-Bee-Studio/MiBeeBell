@@ -665,3 +665,8 @@ pre.snippet { background: var(--bg-raised); border: 1px solid var(--border); pad
   color: var(--muted); border: none; background: none; padding: 4px;
 }
 .pw-field button:hover { color: var(--text-2); }
+
+/* heartbeat watch chips (Settings ingest-token rows) */
+.chip.hbc-ok { background: var(--ok-soft); color: var(--ok); }
+.chip.hbc-alerted { background: var(--bad-soft); color: var(--bad); font-weight: 700; }
+.chip.hbc-never { background: var(--info-soft); color: var(--info); }

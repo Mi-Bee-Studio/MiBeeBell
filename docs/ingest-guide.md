@@ -85,6 +85,22 @@ curl -H "Authorization: Bearer $TOKEN" "http://192.0.2.10:9080/api/v1/events?sou
 
 管理端日志（fnOS 部署）：`/var/log/apps/mibee-bell.log`。
 
+## 四点五、源心跳监护（dead man's switch）
+
+事件推送回答「出了什么事」，心跳回答「**源头还活着吗**」——设备离线往往什么都不再推送，恰恰是最该告警的时刻。
+
+1. 给摄取令牌设超时（设置 → 摄取令牌 → 编辑 → 心跳超时，如 `300` 秒；API `PUT /api/v1/ingest-tokens/{id}` 带 `heartbeat_timeout_s`）；
+2. 发送端按 **超时的 1/3~1/2** 节奏定期打点（cron/systemd timer 皆可）：
+
+```bash
+# crontab：每 2 分钟心跳一次（对应超时 300s）
+*/2 * * * * curl -s -X POST http://192.0.2.10:9080/api/ingest/heartbeat/<令牌> >/dev/null
+```
+
+3. 超过阈值未心跳 → Bell 自动生成一条 `heartbeat.timeout`（error 级，`source` = 令牌绑定源）**走正常管道**——按该源的规则路由、可被静默、恢复时自动配对 resolved；首次心跳前不告警（无基线）。
+
+判读：`404` = 令牌写错；`429` = 打点过频（>0.5/s）；通知中心搜 `heartbeat` 看历史超时。
+
 ## 五、PagerDuty v2 端点要点
 
 `POST /api/ingest/pagerduty`（`ingest.pagerduty: true` 开启），载荷形状对齐

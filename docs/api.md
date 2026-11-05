@@ -13,6 +13,7 @@
 | POST | `/api/ingest/grafana` | Grafana 告警原生格式（`ingest.grafana` 开关） |
 | POST | `/api/ingest/simple` | 简单 JSON 形态（ntfy/Gotify 类客户端，`ingest.simple` 开关） |
 | POST | `/{key}/{title}/{body}`<br>POST `/{key}`（JSON body） | Bark 兼容路由：`key` **不做渠道解析**——进 `tags.bark_key`，按常规规则路由（未命中规则仅落库）；参数兼容 Bark（sound/group/copy/autoCopy 等原样透传进 tags，未知参数忽略不报错）——**白嫖存量 Bark 生态**（NAS/Docker 脚本零改造迁入）；`ingest.bark_compat` 开关 |
+| POST | `/api/ingest/heartbeat/{token}` | **源心跳（dead man's switch，迁移 005）**：空 body，令牌鉴权同 webhook。令牌设 `heartbeat_timeout_s > 0` 后，源须在该窗口内定期心跳；超时由 watchdog 生成一条 `heartbeat.timeout`（error 级、`source`=令牌绑定源、dedup key `<source>/heartbeat.timeout`）走正常管道，恢复心跳自动配对 resolved。**首次心跳前不告警**（无基线）。响应 `{"status":"ok","source":"...","timeout_s":300,"recovered":false}`；未知令牌 404、超频 429 |
 | GET | `/healthz` | 存活 + 版本 |
 
 > `server.base_url` 当前为保留键（未参与快照/深链拼接），配置无副作用。
@@ -130,10 +131,10 @@ ADR-036 管道 gate 开启时，响应另含 `gates` 节——每个介入点（
 
 外部系统推送用的 webhook 凭证，Web/DB 管理、**增删即时生效（免重启）**。`config.yaml ingest.webhook_tokens` 仅在表为空的首次启动时播种。
 
-- `GET /api/v1/ingest-tokens` → `{"tokens":[{"id":1,"name":"steward","token":"***c-9","default_source":"mibee-steward"}]}`（令牌恒掩码，只见尾 4 位）
-- `POST` `{"name":"...","default_source":"mibee-nvr","token":""}` → 201 回**完整令牌（仅此一次）**；token 留空 = 生成 `bell-` 前缀安全随机值；重复值 409
-- `PUT /{id}` `{"name":"...","default_source":"..."}` → 改元数据（令牌值不可改，轮换 = 删除重建）
-- `DELETE /{id}` → 删除并立即从摄取热路径摘除（该令牌请求即刻 404）
+- `GET /api/v1/ingest-tokens` → `{"tokens":[{"id":1,"name":"steward","token":"***c-9","default_source":"mibee-steward","heartbeat":{"timeout_s":300,"state":"ok","last_beat_ms":0,"alerted_at_ms":0}}]}`（令牌恒掩码，只见尾 4 位；`heartbeat.state`：`ok`/`alerted`，`last_beat_ms=0` = 尚未心跳）
+- `POST` `{"name":"...","default_source":"mibee-nvr","token":"","heartbeat_timeout_s":0}` → 201 回**完整令牌（仅此一次）**；token 留空 = 生成 `bell-` 前缀安全随机值；重复值 409；`heartbeat_timeout_s` 0..604800（0=不监护，上限 7 天）
+- `PUT /{id}` `{"name":"...","default_source":"...","heartbeat_timeout_s":...}` → 改元数据与心跳超时（令牌值不可改，轮换 = 删除重建）
+- `DELETE /{id}` → 删除并立即从摄取热路径摘除（该令牌请求即刻 404；心跳状态行随删）
 
 ### 2.4 可观测性（GET/PUT `/api/v1/settings/telemetry`）
 

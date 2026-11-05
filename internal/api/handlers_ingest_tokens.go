@@ -41,6 +41,15 @@ type ingestTokenDTO struct {
 	Name          string `json:"name"`
 	Token         string `json:"token"`
 	DefaultSource string `json:"default_source"`
+	// Heartbeat dead man's switch (migration 005): timeout_s > 0 monitors
+	// the source; state is the live watch ("ok"/"alerted", "" = never
+	// beat), last_beat_ms echoes the most recent /api/ingest/heartbeat hit.
+	Heartbeat struct {
+		TimeoutS    int    `json:"timeout_s"`
+		State       string `json:"state"`
+		LastBeatMS  int64  `json:"last_beat_ms"`
+		AlertedAtMS int64  `json:"alerted_at_ms"`
+	} `json:"heartbeat"`
 }
 
 // maskToken keeps the last 4 chars visible so rows are distinguishable
@@ -66,11 +75,36 @@ func (h *Handler) ingestTokensList(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, "db", err.Error())
 		return
 	}
+	watches, err := h.db.ListHeartbeatMonitored(r.Context())
+	byID := map[int64]store.HeartbeatWatch{}
+	if err == nil {
+		for _, w := range watches {
+			byID[w.TokenID] = w
+		}
+	} // join failure is non-fatal: the list still renders without state
 	out := make([]ingestTokenDTO, 0, len(rows))
 	for _, t := range rows {
-		out = append(out, ingestTokenDTO{t.ID, t.Name, maskToken(t.Token), t.DefaultSource})
+		dto := ingestTokenDTO{ID: t.ID, Name: t.Name, Token: maskToken(t.Token), DefaultSource: t.DefaultSource}
+		dto.Heartbeat.TimeoutS = t.HeartbeatTimeoutS
+		if w, ok := byID[t.ID]; ok {
+			dto.Heartbeat.State = string(w.State)
+			dto.Heartbeat.LastBeatMS = w.LastBeatMS
+			dto.Heartbeat.AlertedAtMS = w.AlertedAtMS
+		}
+		out = append(out, dto)
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"tokens": out})
+}
+
+// heartbeatTimeoutMax bounds the dead man's switch window (sanity clamp —
+// a year-long "timeout" is almost certainly a units mistake).
+const heartbeatTimeoutMax = 7 * 24 * 3600
+
+func clampHeartbeatTimeout(v int) (int, bool) {
+	if v < 0 || v > heartbeatTimeoutMax {
+		return 0, false
+	}
+	return v, true
 }
 
 func (h *Handler) ingestTokensCreate(w http.ResponseWriter, r *http.Request) {
@@ -78,15 +112,22 @@ func (h *Handler) ingestTokensCreate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req struct {
-		Name          string `json:"name"`
-		Token         string `json:"token"` // empty = generate a secure random one
-		DefaultSource string `json:"default_source"`
+		Name              string `json:"name"`
+		Token             string `json:"token"` // empty = generate a secure random one
+		DefaultSource     string `json:"default_source"`
+		HeartbeatTimeoutS int    `json:"heartbeat_timeout_s"`
 	}
 	if !decodeBody(w, r, &req) {
 		return
 	}
 	req.Name = strings.TrimSpace(req.Name)
 	req.DefaultSource = strings.TrimSpace(req.DefaultSource)
+	timeout, ok := clampHeartbeatTimeout(req.HeartbeatTimeoutS)
+	if !ok {
+		writeErr(w, http.StatusBadRequest, "bad_timeout",
+			"heartbeat_timeout_s must be 0..604800 seconds")
+		return
+	}
 	if req.Token == "" {
 		raw := make([]byte, 18)
 		if _, err := rand.Read(raw); err != nil { // crypto/rand, never math/rand
@@ -104,14 +145,16 @@ func (h *Handler) ingestTokensCreate(w http.ResponseWriter, r *http.Request) {
 			req.Name = "custom"
 		}
 	}
-	t := &store.IngestToken{Name: req.Name, Token: req.Token, DefaultSource: req.DefaultSource}
+	t := &store.IngestToken{Name: req.Name, Token: req.Token, DefaultSource: req.DefaultSource, HeartbeatTimeoutS: timeout}
 	if err := h.db.InsertIngestToken(r.Context(), t); err != nil {
 		writeErr(w, http.StatusConflict, "duplicate", err.Error())
 		return
 	}
 	h.ingestTokensReg.Add(t.Token, t.DefaultSource) // hot: live immediately
 	// full token shown exactly once (create response only)
-	writeJSON(w, http.StatusCreated, ingestTokenDTO{t.ID, t.Name, t.Token, t.DefaultSource})
+	dto := ingestTokenDTO{ID: t.ID, Name: t.Name, Token: t.Token, DefaultSource: t.DefaultSource}
+	dto.Heartbeat.TimeoutS = t.HeartbeatTimeoutS
+	writeJSON(w, http.StatusCreated, dto)
 }
 
 func (h *Handler) ingestTokensUpdate(w http.ResponseWriter, r *http.Request, idStr string) {
@@ -124,10 +167,17 @@ func (h *Handler) ingestTokensUpdate(w http.ResponseWriter, r *http.Request, idS
 		return
 	}
 	var req struct {
-		Name          string `json:"name"`
-		DefaultSource string `json:"default_source"`
+		Name              string `json:"name"`
+		DefaultSource     string `json:"default_source"`
+		HeartbeatTimeoutS int    `json:"heartbeat_timeout_s"`
 	}
 	if !decodeBody(w, r, &req) {
+		return
+	}
+	timeout, ok := clampHeartbeatTimeout(req.HeartbeatTimeoutS)
+	if !ok {
+		writeErr(w, http.StatusBadRequest, "bad_timeout",
+			"heartbeat_timeout_s must be 0..604800 seconds")
 		return
 	}
 	row, err := h.db.GetIngestToken(r.Context(), id)
@@ -136,7 +186,7 @@ func (h *Handler) ingestTokensUpdate(w http.ResponseWriter, r *http.Request, idS
 		return
 	}
 	if err := h.db.UpdateIngestToken(r.Context(), id,
-		strings.TrimSpace(req.Name), strings.TrimSpace(req.DefaultSource)); err != nil {
+		strings.TrimSpace(req.Name), strings.TrimSpace(req.DefaultSource), timeout); err != nil {
 		writeErr(w, http.StatusInternalServerError, "db", err.Error())
 		return
 	}

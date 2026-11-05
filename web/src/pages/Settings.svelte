@@ -193,7 +193,27 @@
 
   // open-time snapshots for the two simple modals (password / token)
   function openPwd() { editPwd = { current: '', next: '', confirm: '' }; modalSnap = sortedStringify(editPwd); }
-  function openToken() { editToken = { name: '', default_source: '', token: '' }; modalSnap = sortedStringify(editToken); }
+  function openToken() {
+    editToken = { name: '', default_source: '', token: '', heartbeat_timeout_s: 0 };
+    modalSnap = sortedStringify(editToken);
+  }
+  // edit an existing token's metadata (name / source / heartbeat timeout);
+  // the token value itself is immutable by design — rotate via recreate.
+  function editTokenRow(tk) {
+    editToken = {
+      id: tk.id, name: tk.name, default_source: tk.default_source || '',
+      token: '', heartbeat_timeout_s: tk.heartbeat?.timeout_s ?? 0,
+    };
+    modalSnap = sortedStringify(editToken);
+  }
+  // heartbeat chip state for a token row ("" = not monitored)
+  function hbState(tk) {
+    const hb = tk.heartbeat;
+    if (!hb || !hb.timeout_s) return '';
+    if (hb.state === 'alerted') return 'alerted';
+    if (!hb.last_beat_ms) return 'never';
+    return 'ok';
+  }
 
   async function submitPassword() {
     try {
@@ -208,14 +228,19 @@
     } catch (e) { toast.bad(e.message); }
   }
 
-  async function createToken() {
+  async function saveToken() {
     try {
-      const t = await api.createIngestToken({
+      const body = {
         name: editToken.name, default_source: editToken.default_source,
-        token: editToken.token || '',
-      });
-      createdToken = t.token;
+        heartbeat_timeout_s: Number(editToken.heartbeat_timeout_s) || 0,
+      };
+      if (editToken.id) await api.updateIngestToken(editToken.id, body);
+      else {
+        const tk = await api.createIngestToken({ ...body, token: editToken.token || '' });
+        createdToken = tk.token;
+      }
       editToken = null;
+      toast.ok(t(lang, 'saved'));
       await load();
     } catch (e) { toast.bad(e.message); }
   }
@@ -596,7 +621,14 @@
           </div>
           <div class="foot">
             <span class="chip">{tk.default_source || 'custom'}</span>
+            {#if hbState(tk)}
+              <span class="chip hbc-{hbState(tk)}" title="{t(lang, 'lastBeatAt')}: {tk.heartbeat.last_beat_ms ? new Date(tk.heartbeat.last_beat_ms).toLocaleString() : t(lang, 'hbNever')}">
+                <Icon name="activity" size={11} />
+                {t(lang, hbState(tk) === 'alerted' ? 'hbAlerted' : hbState(tk) === 'never' ? 'hbNever' : 'hbOk')} · {tk.heartbeat.timeout_s}s
+              </span>
+            {/if}
             <div class="right">
+              <button class="sm" onclick={() => editTokenRow(tk)}><Icon name="edit" size={12} /> {t(lang, 'edit')}</button>
               <button class="sm danger" onclick={() => delToken(tk.id)}><Icon name="trash" size={12} /> {t(lang, 'delete')}</button>
             </div>
           </div>
@@ -717,16 +749,21 @@
 {/if}
 
 {#if editToken}
-  <Modal title={t(lang, 'newToken')} onclose={() => (editToken = null)} dirty={modalDirty} {lang}>
+  <Modal title={t(lang, editToken.id ? 'editTokenTitle' : 'newToken')} onclose={() => (editToken = null)} dirty={modalDirty} {lang}>
     <label class="lbl" for="lf33">{t(lang, 'tokenName')}</label>
     <input id="lf33" bind:value={editToken.name} placeholder="steward / nvr / zabbix…" />
     <label class="lbl" for="lf34">{t(lang, 'defaultSource')}</label>
     <input id="lf34" bind:value={editToken.default_source} placeholder={t(lang, 'tokenSourcePh')} />
-    <label class="lbl" for="lf35">{t(lang, 'tokenValue')}</label>
-    <input id="lf35" class="mono" bind:value={editToken.token} placeholder="bell-…" autocomplete="off" />
+    {#if !editToken.id}
+      <label class="lbl" for="lf35">{t(lang, 'tokenValue')}</label>
+      <input id="lf35" class="mono" bind:value={editToken.token} placeholder="bell-…" autocomplete="off" />
+    {/if}
+    <label class="lbl" for="lf36">{t(lang, 'tokenHeartbeat')}</label>
+    <input id="lf36" type="number" min="0" max="604800" bind:value={editToken.heartbeat_timeout_s} placeholder="0" />
+    <p class="hint">{t(lang, 'tokenHeartbeatHint')}</p>
     {#snippet footer(close)}
       <button onclick={close}>{t(lang, 'cancel')}</button>
-      <button class="primary" onclick={createToken}>{t(lang, 'confirm')}</button>
+      <button class="primary" onclick={saveToken}>{t(lang, 'confirm')}</button>
     {/snippet}
   </Modal>
 {/if}

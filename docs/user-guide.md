@@ -188,6 +188,19 @@ curl -X POST http://<bell>:9080/api/ingest/webhook/<令牌> \
 
 `severity` ∈ `info | warning | error | critical`；可选字段 `tags`（键值对，供规则匹配）、`resolved`（恢复配对）、`dedup_key`（自定义去重键）、`snapshot_url`（告警截图地址，蜂探 App 点开即看）。
 
+### 4.1.1 源心跳监护（源头活着吗？）
+
+设备离线时往往**什么都不再推送**——事件入口只能告诉你「出了事」，心跳入口告诉你「**还在吗**」。给令牌设一个心跳超时（设置 → 接入与令牌 → 编辑 → 「心跳监护超时」，如 300 秒），然后让源头定期打点：
+
+```bash
+# cron 每 2 分钟一跳（建议节奏 = 超时的 1/3~1/2）
+*/2 * * * * curl -s -X POST http://<bell>:9080/api/ingest/heartbeat/<令牌> >/dev/null
+```
+
+- 超时 → 自动产生一条 `heartbeat.timeout` 告警（error 级，走该源的规则/渠道/静默，与普通事件一模一样）；恢复心跳自动配对 resolved；
+- **首次心跳前不告警**（还没有基线）；令牌卡片上的状态点实时显示「等待首次心跳 / 心跳正常 / 心跳超时」；
+- 指标：`bell_heartbeat_timeouts_total{source}` / `bell_heartbeat_last_beat_seconds{source}`。
+
 ### 4.2 兼容入口（零改造接入存量系统）
 
 | 来源 | 地址 | 说明 |

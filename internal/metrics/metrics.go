@@ -81,3 +81,16 @@ func RegisterGaugeFunc(name, help string, fn func() float64) {
 
 // Handler serves /metrics.
 func Handler() http.Handler { return promhttp.Handler() }
+
+// Heartbeat watchdog (migration 005): one counter per raised outage and a
+// live gauge of seconds since each monitored source's last beat — "is the
+// alerting center itself healthy" at a glance.
+var (
+	HeartbeatTimeouts = promauto.NewCounterVec(prometheus.CounterOpts{
+		Name: "bell_heartbeat_timeouts_total", Help: "Dead man's switch outages raised (one per outage, by source).",
+	}, []string{"source"})
+
+	HeartbeatLastBeat = promauto.NewGaugeVec(prometheus.GaugeOpts{
+		Name: "bell_heartbeat_last_beat_seconds", Help: "Seconds since the monitored source's last heartbeat (0 = never beat).",
+	}, []string{"source"})
+)
