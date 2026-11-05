@@ -112,6 +112,7 @@ func scanNotification(sc interface{ Scan(dest ...any) error }) (*Notification, e
 // NotificationFilter narrows ListNotifications; zero value = newest first.
 type NotificationFilter struct {
 	Since      int64
+	Before     int64 // window upper bound (unix ms); 0 = unbounded
 	Limit      int
 	UnreadOnly bool
 }
@@ -128,6 +129,10 @@ func (d *DB) ListNotifications(ctx context.Context, f NotificationFilter) ([]Not
 	if f.Since > 0 {
 		conds = append(conds, "created_at >= ?")
 		args = append(args, f.Since)
+	}
+	if f.Before > 0 {
+		conds = append(conds, "created_at < ?")
+		args = append(args, f.Before)
 	}
 	if f.UnreadOnly {
 		conds = append(conds, "read_at IS NULL")

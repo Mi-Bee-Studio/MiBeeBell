@@ -36,6 +36,18 @@ type Config struct {
 	// Enabled+IntervalSeconds are set — probing sends a real message to
 	// every enabled channel, so it is strictly opt-in with a sane floor.
 	HealthCheck HealthCheck `yaml:"health_check"`
+	// Digest is the scheduled daily summary (P0-3): yesterday's
+	// notifications aggregated and delivered straight to the listed
+	// channels at the configured local hour. Opt-in.
+	Digest Digest `yaml:"digest"`
+}
+
+// Digest configures the daily summary.
+type Digest struct {
+	Enabled  bool     `yaml:"enabled"`
+	Hour     int      `yaml:"hour"`      // 0..23 local (render.timezone)
+	Channels []string `yaml:"channels"`  // delivery targets (channel names)
+	MinCount int      `yaml:"min_count"` // skip when fewer notifications; default 1
 }
 
 // HealthCheck configures the scheduled channel health probe.

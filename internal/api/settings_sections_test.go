@@ -209,3 +209,32 @@ func TestSettingsHealthCheck(t *testing.T) {
 	assert.EqualValues(t, true, first["enabled"])
 	assert.EqualValues(t, 21600, first["interval_seconds"])
 }
+
+// daily digest section: validation rejects, valid persists + echoes;
+// the manual test endpoint is wired (runner present).
+func TestSettingsDigest(t *testing.T) {
+	mux, token, cfgPath := newSettingsAPI(t)
+
+	w, _ := sectionReq(t, mux, token, http.MethodPut, "/api/v1/settings/digest",
+		`{"enabled":true,"hour":25,"channels":["scout"]}`)
+	assert.Equal(t, http.StatusBadRequest, w.Code, "hour 越界")
+	w2, _ := sectionReq(t, mux, token, http.MethodPut, "/api/v1/settings/digest",
+		`{"enabled":true,"hour":8,"channels":[]}`)
+	assert.Equal(t, http.StatusBadRequest, w2.Code, "启用时渠道不能为空")
+
+	w3, _ := sectionReq(t, mux, token, http.MethodPut, "/api/v1/settings/digest",
+		`{"enabled":true,"hour":8,"channels":["scout","feishu-ops"],"min_count":1}`)
+	require.Equal(t, http.StatusOK, w3.Code)
+	raw, err := os.ReadFile(cfgPath)
+	require.NoError(t, err)
+	assert.Contains(t, string(raw), "min_count: 1")
+
+	w4, got := sectionReq(t, mux, token, http.MethodGet, "/api/v1/settings/digest", "")
+	require.Equal(t, http.StatusOK, w4.Code)
+	assert.EqualValues(t, 8, got["hour"])
+	chs, _ := got["channels"].([]any)
+	assert.Len(t, chs, 2)
+
+	w5, _ := sectionReq(t, mux, token, http.MethodPost, "/api/v1/settings/digest/test", "")
+	assert.Equal(t, http.StatusServiceUnavailable, w5.Code, "测试实例未接 runner→503（装配态）")
+}

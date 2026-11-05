@@ -23,6 +23,8 @@
   let render = $state(null);
   let retention = $state(null);
   let healthchk = $state(null);   // channel probe cadence (P0-2)
+  let digest = $state(null);      // daily summary (P0-3)
+  let channelsList = $state([]);  // for the digest channel picker
   let editPwd = $state(null);      // change-password modal
   let enrich = $state([]);
   let loaded = $state(false);
@@ -36,11 +38,12 @@
 
   async function load() {
     try {
-      const [s, st, toks, t, i, r, rt, hc] = await Promise.all([
+      const [s, st, toks, t, i, r, rt, hc, dg, chs] = await Promise.all([
         api.getAISettings(), api.getAIStatus().catch(() => null), api.listIngestTokens().catch(() => null),
         api.getTelemetrySettings().catch(() => null), api.getIngestSettings().catch(() => null),
         api.getRenderSettings().catch(() => null), api.getRetentionSettings().catch(() => null),
         api.getHealthCheckSettings().catch(() => null),
+        api.getDigestSettings().catch(() => null), api.listChannels().catch(() => null),
       ]);
       aiStatus = st;
       tokens = toks?.tokens ?? [];
@@ -50,6 +53,8 @@
       render = r ?? { default_lang: 'zh-CN', timezone: 'Asia/Shanghai' };
       retention = rt ?? { events: '30d', notifications: '90d', deliveries: '30d' };
       healthchk = hc ?? { enabled: false, interval_seconds: 21600, timeout_seconds: 10 };
+      digest = dg ?? { enabled: false, hour: 8, channels: [], min_count: 1 };
+      channelsList = (chs?.channels ?? []).map((c) => c.Name);
       ai = { daily_budget: 100, cache_ttl_seconds: 600, breaker_failure_threshold: 3, breaker_cooldown_seconds: 60, decision: {}, ...s.ai };
       if (!ai.decision) ai.decision = {};
       if (!ai.providers) ai.providers = [];
@@ -188,6 +193,7 @@
         await load();
       } else if (kind === 'ingest') { r = await api.putIngestSettings(ingestSw); }
       else if (kind === 'healthchk') { r = await api.putHealthCheckSettings(healthchk); }
+      else if (kind === 'digest') { r = await api.putDigestSettings(digest); }
       else if (kind === 'render') { r = await api.putRenderSettings(render); }
       else if (kind === 'retention') { r = await api.putRetentionSettings(retention); }
       if (r?.restart_required) toast.ok(t(lang, 'restartHintShort'));
@@ -210,6 +216,19 @@
     };
     modalSnap = sortedStringify(editToken);
   }
+  function toggleDigestChannel(name) {
+    digest.channels = digest.channels.includes(name)
+      ? digest.channels.filter((n) => n !== name)
+      : [...digest.channels, name];
+  }
+  async function testDigestNow() {
+    try {
+      await api.putDigestSettings(digest); // save first so the runner sees current targets
+      await api.testDigest();
+      toast.ok(t(lang, 'digestTestSent'));
+    } catch (e) { toast.bad(e.message); }
+  }
+
   // heartbeat chip state for a token row ("" = not monitored)
   function hbState(tk) {
     const hb = tk.heartbeat;
@@ -653,6 +672,46 @@
   </div>
 {/if}
 {:else if tab === 'system'}
+<!-- daily digest (P0-3): yesterday aggregated straight to channels -->
+<div class="card" style="margin-bottom:14px">
+  <div class="row" style="justify-content:space-between">
+    <div>
+      <strong><Icon name="mail" size={15} /> {t(lang, 'digestTitle')}</strong>
+      <p class="hint" style="margin:4px 0 0">{t(lang, 'digestDesc')}</p>
+    </div>
+    <div class="row">
+      <button onclick={testDigestNow} title={t(lang, 'digestTestHint')}><Icon name="send" size={13} /> {t(lang, 'digestTest')}</button>
+      <button onclick={() => saveSection('digest')}>{t(lang, 'saveSection')}</button>
+    </div>
+  </div>
+  <div class="field-grid" style="margin-top:10px">
+    <div>
+      <label class="lbl" for="lf-dg-on">{t(lang, 'digestEnabled')}</label>
+      <label class="toggle" id="lf-dg-on" style="margin-top:6px">
+        <input type="checkbox" checked={digest?.enabled} onchange={(e) => (digest.enabled = e.currentTarget.checked)} />
+        <span class="knob"></span>
+      </label>
+    </div>
+    <div>
+      <label class="lbl" for="lf-dg-hour">{t(lang, 'digestHour')}</label>
+      <input id="lf-dg-hour" type="number" min="0" max="23" bind:value={digest.hour} />
+    </div>
+    <div>
+      <label class="lbl" for="lf-dg-min">{t(lang, 'digestMinCount')}</label>
+      <input id="lf-dg-min" type="number" min="0" max="1000" bind:value={digest.min_count} />
+    </div>
+  </div>
+  <p class="lbl" id="lbl-dg-ch" style="margin-top:10px">{t(lang, 'digestChannels')}</p>
+  <div class="pick" role="group" aria-labelledby="lbl-dg-ch">
+    {#each channelsList as ch}
+      <label class="pk" class:on={digest.channels.includes(ch)}>
+        <input type="checkbox" checked={digest.channels.includes(ch)} onchange={() => toggleDigestChannel(ch)} />
+        {ch}
+      </label>
+    {/each}
+  </div>
+</div>
+
 <!-- channel health probe (P0-2): strictly opt-in — every probe messages
      all enabled channels, so the cadence floor is enforced server-side -->
 <div class="card" style="margin-bottom:14px">
