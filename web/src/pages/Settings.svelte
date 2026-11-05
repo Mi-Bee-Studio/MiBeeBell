@@ -672,6 +672,10 @@
   </div>
 {/if}
 {:else if tab === 'system'}
+<!-- both cards bind to load()-fetched state; rendering them before load
+     settles would throw on the null bind and abort the whole tab block
+     (same reason the render/retention cards below are gated) -->
+{#if digest}
 <!-- daily digest (P0-3): yesterday aggregated straight to channels -->
 <div class="card" style="margin-bottom:14px">
   <div class="row" style="justify-content:space-between">
@@ -711,7 +715,9 @@
     {/each}
   </div>
 </div>
+{/if}
 
+{#if healthchk}
 <!-- channel health probe (P0-2): strictly opt-in — every probe messages
      all enabled channels, so the cadence floor is enforced server-side -->
 <div class="card" style="margin-bottom:14px">
@@ -741,7 +747,7 @@
     </div>
   </div>
 </div>
-
+{/if}
 
 <!-- render & retention (ADR-035) -->
 {#if render && retention}
