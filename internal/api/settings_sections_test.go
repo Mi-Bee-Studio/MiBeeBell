@@ -187,3 +187,25 @@ func TestSettingsAIGatesAndRewriteRoundTrip(t *testing.T) {
 	assert.Equal(t, true, rw["enabled"])
 	assert.Contains(t, rw["instructions"], "简洁中文")
 }
+
+// channel health probe section: floor clamp rejects, valid cadence
+// persists to the yaml and echoes back on GET.
+func TestSettingsHealthCheck(t *testing.T) {
+	mux, token, cfgPath := newSettingsAPI(t)
+
+	w, _ := sectionReq(t, mux, token, http.MethodPut, "/api/v1/settings/health-check",
+		`{"enabled":true,"interval_seconds":60}`)
+	assert.Equal(t, http.StatusBadRequest, w.Code, "5 分钟下限（每次巡检都会给真实渠道发消息）")
+
+	w2, _ := sectionReq(t, mux, token, http.MethodPut, "/api/v1/settings/health-check",
+		`{"enabled":true,"interval_seconds":21600,"timeout_seconds":15}`)
+	require.Equal(t, http.StatusOK, w2.Code)
+	raw, err := os.ReadFile(cfgPath)
+	require.NoError(t, err)
+	assert.Contains(t, string(raw), "interval_seconds: 21600")
+
+	w3, first := sectionReq(t, mux, token, http.MethodGet, "/api/v1/settings/health-check", "")
+	require.Equal(t, http.StatusOK, w3.Code)
+	assert.EqualValues(t, true, first["enabled"])
+	assert.EqualValues(t, 21600, first["interval_seconds"])
+}

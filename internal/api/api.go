@@ -95,6 +95,7 @@ func (h *Handler) Register(mux *http.ServeMux) {
 	mux.HandleFunc("/api/v1/settings/ingest", h.authed(h.settingsIngest))
 	mux.HandleFunc("/api/v1/settings/render", h.authed(h.settingsRender))
 	mux.HandleFunc("/api/v1/settings/retention", h.authed(h.settingsRetention))
+	mux.HandleFunc("/api/v1/settings/health-check", h.authed(h.settingsHealthCheck))
 	mux.HandleFunc("/api/v1/auth/password", h.authed(h.changePassword))
 	mux.HandleFunc("/api/v1/ai/status", h.authed(h.aiStatus))
 	mux.HandleFunc("/api/v1/ai/query", h.authed(h.aiQuery))

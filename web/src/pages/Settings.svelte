@@ -22,6 +22,7 @@
   let ingestSw = $state(null);
   let render = $state(null);
   let retention = $state(null);
+  let healthchk = $state(null);   // channel probe cadence (P0-2)
   let editPwd = $state(null);      // change-password modal
   let enrich = $state([]);
   let loaded = $state(false);
@@ -35,10 +36,11 @@
 
   async function load() {
     try {
-      const [s, st, toks, t, i, r, rt] = await Promise.all([
+      const [s, st, toks, t, i, r, rt, hc] = await Promise.all([
         api.getAISettings(), api.getAIStatus().catch(() => null), api.listIngestTokens().catch(() => null),
         api.getTelemetrySettings().catch(() => null), api.getIngestSettings().catch(() => null),
         api.getRenderSettings().catch(() => null), api.getRetentionSettings().catch(() => null),
+        api.getHealthCheckSettings().catch(() => null),
       ]);
       aiStatus = st;
       tokens = toks?.tokens ?? [];
@@ -47,6 +49,7 @@
       ingestSw = i ?? { alertmanager: false, pagerduty: false, simple: false, grafana: false, bark_compat: false };
       render = r ?? { default_lang: 'zh-CN', timezone: 'Asia/Shanghai' };
       retention = rt ?? { events: '30d', notifications: '90d', deliveries: '30d' };
+      healthchk = hc ?? { enabled: false, interval_seconds: 21600, timeout_seconds: 10 };
       ai = { daily_budget: 100, cache_ttl_seconds: 600, breaker_failure_threshold: 3, breaker_cooldown_seconds: 60, decision: {}, ...s.ai };
       if (!ai.decision) ai.decision = {};
       if (!ai.providers) ai.providers = [];
@@ -184,6 +187,7 @@
         otel._headersText = '';
         await load();
       } else if (kind === 'ingest') { r = await api.putIngestSettings(ingestSw); }
+      else if (kind === 'healthchk') { r = await api.putHealthCheckSettings(healthchk); }
       else if (kind === 'render') { r = await api.putRenderSettings(render); }
       else if (kind === 'retention') { r = await api.putRetentionSettings(retention); }
       if (r?.restart_required) toast.ok(t(lang, 'restartHintShort'));
@@ -649,6 +653,36 @@
   </div>
 {/if}
 {:else if tab === 'system'}
+<!-- channel health probe (P0-2): strictly opt-in — every probe messages
+     all enabled channels, so the cadence floor is enforced server-side -->
+<div class="card" style="margin-bottom:14px">
+  <div class="row" style="justify-content:space-between">
+    <div>
+      <strong><Icon name="activity" size={15} /> {t(lang, 'channelCheckTitle')}</strong>
+      <p class="hint" style="margin:4px 0 0">{t(lang, 'channelCheckDesc')}</p>
+      <p class="hint" style="margin:2px 0 0;color:var(--warn)"><Icon name="alert" size={12} /> {t(lang, 'channelCheckWarn')}</p>
+    </div>
+    <button onclick={() => saveSection('healthchk')}>{t(lang, 'saveSection')}</button>
+  </div>
+  <div class="field-grid" style="margin-top:10px">
+    <div>
+      <label class="lbl" for="lf-hc-on">{t(lang, 'channelCheckEnabled')}</label>
+      <label class="toggle" id="lf-hc-on" style="margin-top:6px">
+        <input type="checkbox" checked={healthchk?.enabled} onchange={(e) => (healthchk.enabled = e.currentTarget.checked)} />
+        <span class="knob"></span>
+      </label>
+    </div>
+    <div>
+      <label class="lbl" for="lf-hc-iv">{t(lang, 'channelCheckInterval')}</label>
+      <input id="lf-hc-iv" type="number" min="300" max="604800" bind:value={healthchk.interval_seconds} />
+    </div>
+    <div>
+      <label class="lbl" for="lf-hc-to">{t(lang, 'channelCheckTimeout')}</label>
+      <input id="lf-hc-to" type="number" min="1" max="60" bind:value={healthchk.timeout_seconds} />
+    </div>
+  </div>
+</div>
+
 
 <!-- render & retention (ADR-035) -->
 {#if render && retention}
