@@ -54,6 +54,7 @@
       retention = rt ?? { events: '30d', notifications: '90d', deliveries: '30d' };
       healthchk = hc ?? { enabled: false, interval_seconds: 21600, timeout_seconds: 10 };
       digest = dg ?? { enabled: false, hour: 8, channels: [], min_count: 1 };
+      digest.channels = digest.channels ?? [];  // unconfigured digest GETs back channels:null
       channelsList = (chs?.channels ?? []).map((c) => c.Name);
       ai = { daily_budget: 100, cache_ttl_seconds: 600, breaker_failure_threshold: 3, breaker_cooldown_seconds: 60, decision: {}, ...s.ai };
       if (!ai.decision) ai.decision = {};
