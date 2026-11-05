@@ -15,7 +15,7 @@
   import { t } from '../lib/i18n.js';
   import { nextFocus } from '../lib/focusTrap.js';
 
-  let { title = '', onclose, children, footer, dirty = null, lang = 'zh-CN' } = $props();
+  let { title = '', onclose, children, footer, dirty = null, lang = 'zh-CN', wide = false } = $props();
 
   let el = $state(null);
   let confirming = $state(false);
@@ -67,7 +67,7 @@
 </script>
 
 <div class="overlay" role="presentation" onclick={(e) => e.target === e.currentTarget && requestClose()}>
-  <div class="modal" role="dialog" aria-modal="true" aria-label={title} bind:this={el}>
+  <div class="modal" class:wide role="dialog" aria-modal="true" aria-label={title} bind:this={el}>
     <div class="m-head">
       {title}
       <button class="ghost icon x" onclick={requestClose} aria-label="close"><Icon name="x" size={15} /></button>
