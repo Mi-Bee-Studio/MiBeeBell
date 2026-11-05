@@ -405,3 +405,15 @@ func TestAIBreakerValidate(t *testing.T) {
 	c3.AI.BreakerFailureThreshold = -1 // explicit off
 	assert.NoError(t, c3.Validate())
 }
+
+// ValidatedInterval/ValidatedTimeout clamps: disabled or below-floor → 0,
+// over-cap → cap, timeout defaults to 10s.
+func TestHealthCheckClamps(t *testing.T) {
+	assert.Equal(t, 0, (HealthCheck{}).ValidatedInterval(), "未启用=0")
+	assert.Equal(t, 0, (HealthCheck{Enabled: true}).ValidatedInterval(), "未设间隔=0")
+	assert.Equal(t, 0, (HealthCheck{Enabled: true, IntervalSeconds: 299}).ValidatedInterval(), "低于 5 分钟下限=0")
+	assert.Equal(t, 3600, (HealthCheck{Enabled: true, IntervalSeconds: 3600}).ValidatedInterval())
+	assert.Equal(t, 604800, (HealthCheck{Enabled: true, IntervalSeconds: 99999999}).ValidatedInterval(), "上限 7 天")
+	assert.Equal(t, 10, (HealthCheck{}).ValidatedTimeout(), "默认 10s")
+	assert.Equal(t, 60, (HealthCheck{TimeoutSeconds: 120}).ValidatedTimeout())
+}

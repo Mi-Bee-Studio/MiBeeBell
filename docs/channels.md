@@ -82,3 +82,7 @@ func Register(typeName string, f Factory)
 2. `config.yaml` 的 `channels:` 段加一段配置即可启用——**不改核心代码**；
 3. 单测：httptest 模拟平台 API（成功/限流/4xx 三例）；
 4. 文档表格补一行（限速声明 + 凭证字段）。
+
+## 渠道自动巡检（P0-2，默认关）
+
+设置 → 系统与留存 → 渠道自动巡检（`health_check:` 节）。启用后按间隔对每个 enabled 渠道发送巡检消息（与手动「测试」同路径，标题带 🩺 标记）；ok↔degraded 翻转产生 `mibee-bell/channel.unhealthy` 自告警（dedup key `channel-unhealthy-<名>` 配对 resolved），健康态写 `channels.health_status`（投递路径同样维护该列）。指标 `bell_channel_checks_total{channel,result}`。

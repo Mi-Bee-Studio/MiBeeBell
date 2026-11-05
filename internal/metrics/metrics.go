@@ -94,3 +94,8 @@ var (
 		Name: "bell_heartbeat_last_beat_seconds", Help: "Seconds since the monitored source's last heartbeat (0 = never beat).",
 	}, []string{"source"})
 )
+
+// ChannelChecks counts scheduled channel health probes by outcome (P0-2).
+var ChannelChecks = promauto.NewCounterVec(prometheus.CounterOpts{
+	Name: "bell_channel_checks_total", Help: "Scheduled channel health probes, by channel and outcome (ok|fail).",
+}, []string{"channel", "result"})

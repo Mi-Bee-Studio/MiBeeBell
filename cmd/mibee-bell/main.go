@@ -28,6 +28,7 @@ import (
 	"github.com/Mi-Bee-Studio/MiBeeBell/internal/api"
 	"github.com/Mi-Bee-Studio/MiBeeBell/internal/auth"
 	"github.com/Mi-Bee-Studio/MiBeeBell/internal/channel"
+	"github.com/Mi-Bee-Studio/MiBeeBell/internal/channelcheck"
 	"github.com/Mi-Bee-Studio/MiBeeBell/internal/config"
 	"github.com/Mi-Bee-Studio/MiBeeBell/internal/dispatch"
 	"github.com/Mi-Bee-Studio/MiBeeBell/internal/eventbus"
@@ -482,6 +483,15 @@ func run(args []string) int {
 	// query per 30s tick; opting in is per-token (heartbeat_timeout_s).
 	mux.Handle("/api/ingest/heartbeat/", beat.New(tokReg, db, bus, node))
 	go heartbeat.NewRunner(db, bus, node, logger).Run(ctx, 30*time.Second)
+	// Scheduled channel health probe (P0-2): strictly opt-in — each probe
+	// sends a real message to every enabled channel, so it only starts
+	// when health_check.enabled with a >=5min interval is configured.
+	if iv := cfg.HealthCheck.ValidatedInterval(); iv > 0 {
+		go channelcheck.NewRunner(db, bus, node, logger,
+			time.Duration(cfg.HealthCheck.ValidatedTimeout())*time.Second).
+			Run(ctx, time.Duration(iv)*time.Second)
+		logger.Info("channel health check enabled", "interval_s", iv)
+	}
 	if cfg.Ingest.Alertmanager {
 		mux.Handle("/api/ingest/alertmanager", alertmanager.New(bus, node))
 	}
