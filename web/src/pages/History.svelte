@@ -9,16 +9,22 @@
   import SeverityBadge from '../components/SeverityBadge.svelte';
   import EmptyState from '../components/EmptyState.svelte';
   import SetupChecklist from '../components/SetupChecklist.svelte';
+  import SilenceManager from '../components/SilenceManager.svelte';
   import ConfirmDialog from '../components/ConfirmDialog.svelte';
   import Modal from '../components/Modal.svelte';
   import Icon from '../components/Icon.svelte';
   import FlowGraph from '../components/FlowGraph.svelte';
   import { checklistFrom, checklistDone } from '../lib/setupGuide.js';
+  import { scopedMatchFrom, SILENCE_SCOPED_DURATIONS } from '../lib/silenceForm.js';
 
   let { lang = 'zh-CN', setupVersion = 0, onopenwizard, onnav, oncreateRule } = $props();
 
   let notifications = $state([]);
   let silences = $state([]);
+  let allSilences = $state([]);    // manager view: includes scheduled/expired
+  let silMgrOpen = $state(false);  // silence-manager modal
+  // scoped "silence this" from a notification card: {match, label} pending confirm
+  let scopedPending = $state(null);
   let error = $state('');
   let loaded = $state(false);      // first-load gate: skeleton, not empty-state flash
   let limit = $state(50);          // load-more window (reactive: the
@@ -128,7 +134,9 @@
     try {
       const [n, s] = await Promise.all([api.notifications(`?limit=${limit}`), api.listSilences()]);
       notifications = n.notifications ?? [];
-      silences = (s.silences ?? []).filter((x) => parseTs(pascal(x, 'EndsAt') ?? pascal(x, 'ends_at')) > Date.now());
+      // all silences feed the manager; the chips row only shows live ones
+      allSilences = s.silences ?? [];
+      silences = allSilences.filter((x) => parseTs(pascal(x, 'EndsAt') ?? pascal(x, 'ends_at')) > Date.now());
       error = '';
     } catch (e) {
       error = e.message;
@@ -219,6 +227,29 @@
     } catch (e) { toast.bad(e.message); }
   }
 
+  // Silence v2: scoped "silence this" — mutes only this notification's
+  // source+type for the chosen duration (absolute window built here; the
+  // backend quick path forces dedup-key silences, so we use the match path).
+  function askScopedSilence(n, label) {
+    scopedPending = { match: scopedMatchFrom(n), label };
+  }
+  async function confirmScopedSilence() {
+    const p = scopedPending;
+    scopedPending = null;
+    if (!p) return;
+    const ms = SILENCE_SCOPED_DURATIONS.find((d) => d.label === p.label)?.ms ?? 3600_000;
+    try {
+      await api.createSilence({
+        match: p.match,
+        starts_at: Date.now(),
+        ends_at: Date.now() + ms,
+        comment: `scoped ${p.label}`,
+      });
+      toast.ok(t(lang, 'silenceCreated'));
+      await load();
+    } catch (e) { toast.bad(e.message); }
+  }
+
   function prettyBody(n) {
     const raw = pascal(n, 'Body') ?? '';
     if (!raw) return '';
@@ -272,6 +303,9 @@
         <button onclick={() => askSilence(d)}>{t(lang, k)}</button>
       {/each}
     </div>
+    <button class="ghost" onclick={() => (silMgrOpen = true)} title={t(lang, 'silenceManagerTitle')}>
+      <Icon name="bellOff" size={14} /> {t(lang, 'silenceManager')}
+    </button>
   </div>
 </div>
 
@@ -430,6 +464,14 @@
                 {#if !pascal(n, 'ReadAt')}
                   <button class="sm ghost" onclick={() => markRead(n)}>{t(lang, 'markRead')}</button>
                 {/if}
+                <!-- silence v2: mute this source+type, not everything -->
+                <span class="row" style="gap:4px;margin-left:4px">
+                  {#each SILENCE_SCOPED_DURATIONS as d}
+                    <button class="sm ghost" title={t(lang, 'silenceScopedTitle')} onclick={() => askScopedSilence(n, d.label)}>
+                      <Icon name="bellOff" size={12} /> {d.label}
+                    </button>
+                  {/each}
+                </span>
                 {#if pascal(n, 'SourceRef')}
                   <button class="sm ghost" onclick={() => oncreateRule?.(n)}><Icon name="route" size={13} /> {t(lang, 'ruleFromThis')}</button>
                 {/if}
@@ -456,6 +498,25 @@
     danger={true}
     onconfirm={confirmSilence}
     oncancel={() => (pendingSilence = null)}
+  />
+{/if}
+
+{#if scopedPending}
+  <ConfirmDialog
+    {lang}
+    title={t(lang, 'silenceScopedTitle')}
+    desc={`${scopedPending.match.source || '*'} · ${scopedPending.match.type || '*'} → ${scopedPending.label}`}
+    onconfirm={confirmScopedSilence}
+    oncancel={() => (scopedPending = null)}
+  />
+{/if}
+
+{#if silMgrOpen}
+  <SilenceManager
+    {lang}
+    silences={allSilences}
+    onclose={() => (silMgrOpen = false)}
+    onchanged={load}
   />
 {/if}
 
