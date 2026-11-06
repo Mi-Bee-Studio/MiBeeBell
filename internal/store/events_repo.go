@@ -107,6 +107,11 @@ func (d *DB) ListEvents(ctx context.Context, f EventFilter) ([]bellapi.Event, er
 	return out, rows.Err()
 }
 
+// GetEvent returns one event by id; a missing id wraps sql.ErrNoRows.
+func (d *DB) GetEvent(ctx context.Context, id string) (*bellapi.Event, error) {
+	return scanEvent(d.QueryRowContext(ctx, d.Rebind(`SELECT `+eventColumns+` FROM events WHERE id = ?`), id))
+}
+
 // DeleteEventsOlderThan removes events created before cutoff (retention job)
 // and returns the number removed.
 func (d *DB) DeleteEventsOlderThan(ctx context.Context, cutoffMS int64) (int64, error) {

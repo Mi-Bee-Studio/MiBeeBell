@@ -4,7 +4,11 @@
 // starts/ends windows and daily "HH:MM-HH:MM" cron windows; this module
 // only shapes and validates the UI's input.
 
-import { pascal } from './notifFilter.js';
+import { normalizeSelector, parseTags } from './ruleExpr.js';
+
+// parseTags moved to ruleExpr.js (rules and silences share the selector
+// shape); re-exported so existing imports keep working.
+export { parseTags };
 
 // Scoped quick-silence durations offered on a notification card.
 export const SILENCE_SCOPED_DURATIONS = [
@@ -13,34 +17,18 @@ export const SILENCE_SCOPED_DURATIONS = [
   { label: '24h', ms: 24 * 3600_000 },
 ];
 
-// scopedMatchFrom prefills a silence selector from a notification:
-// exact source + the event type when the notification carries one.
+// scopedMatchFrom prefills a silence selector from a notification plus its
+// event (GET /events/{id}): exact source + the event's real type.
 // Notifications have NO Type field (store shape), and source_ref is a
-// device id — NOT a type — so there is no type fallback: a fabricated
-// selector would match nothing and the "silence" would silently no-op.
-// Fields are read in both casings directly — pascal() does not cover
-// snake_case keys.
-export function scopedMatchFrom(n) {
+// device id — NOT a type — so without the event there is no type at all:
+// a fabricated selector would match nothing and the "silence" would
+// silently no-op. Fields are read in both casings directly.
+export function scopedMatchFrom(n, ev = null) {
   return {
-    source: String(n?.Source ?? n?.source ?? ''),
-    type: String(n?.Type ?? n?.type ?? ''),
+    source: String(ev?.Source || n?.Source || n?.source || ''),
+    type: String(ev?.Type ?? n?.Type ?? n?.type ?? ''),
     tags: {},
   };
-}
-
-// parseTags reads the "k=v, k2=v2" textarea into the match tag map.
-// Values may contain '=' (first split wins); empty fragments are dropped.
-export function parseTags(text) {
-  const out = {};
-  for (const part of String(text ?? '').split(',')) {
-    const frag = part.trim();
-    if (!frag || !frag.includes('=')) continue;
-    const i = frag.indexOf('=');
-    const k = frag.slice(0, i).trim();
-    const v = frag.slice(i + 1).trim();
-    if (k) out[k] = v;
-  }
-  return out;
 }
 
 const DAILY_RE = /^\d{2}:\d{2}-\d{2}:\d{2}$/;
@@ -57,13 +45,15 @@ function validDailyWindow(s) {
 }
 
 // validateSilenceForm returns a list of error keys (empty = valid):
-//   selector — at least one of source/type/tags must narrow the silence
+//   selector — at least one of source/type/tags/expression must narrow the
+//              silence (a lone "*" is "any", so it does not count)
 //   window   — absolute mode needs ends > starts
 //   cron     — daily mode needs a strict in-range "HH:MM-HH:MM"
 export function validateSilenceForm(f) {
   const errs = [];
   const tags = parseTags(f.tagsText);
-  if (!String(f.source ?? '').trim() && !String(f.type ?? '').trim() && Object.keys(tags).length === 0) {
+  if (!normalizeSelector(f.source) && !normalizeSelector(f.type) && Object.keys(tags).length === 0
+    && !String(f.expr ?? '').trim()) {
     errs.push('selector');
   }
   if (f.mode === 'daily') {

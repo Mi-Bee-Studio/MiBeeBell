@@ -180,11 +180,18 @@ func (g *dedupGate) Process(ctx context.Context, ev *bellapi.Event, st bellapi.P
 //     remaining window — same recovery semantics as Steward's
 //     notification_rules.cooldown_minutes.
 //
+// The rule-level anchor is consulted only when it predates this gate
+// (started): a pass made by this process is already tracked per ref, and
+// reading its anchor for a ref with no history would let one camera — or,
+// under a rule spanning several sources, one team — swallow every other
+// ref's first alert for the whole window.
+//
 // Resolved events bypass (they must never be throttled).
 type cooldownGate struct {
-	db     *store.DB
-	clock  func() time.Time
-	logger *slog.Logger
+	db      *store.DB
+	clock   func() time.Time
+	logger  *slog.Logger
+	started time.Time // ms precision, like the stored anchor; older anchors = previous run
 
 	mu   sync.Mutex
 	last map[string]time.Time // "ruleID|sourceRef" → last pass
@@ -197,7 +204,8 @@ func newCooldownGate(db *store.DB, logger *slog.Logger, clock func() time.Time) 
 	if clock == nil {
 		clock = time.Now
 	}
-	return &cooldownGate{db: db, clock: clock, logger: logger, last: map[string]time.Time{}}
+	return &cooldownGate{db: db, clock: clock, logger: logger,
+		started: clock().Truncate(time.Millisecond), last: map[string]time.Time{}}
 }
 
 func (g *cooldownGate) Name() string         { return "cooldown" }
@@ -226,12 +234,12 @@ func (g *cooldownGate) Process(ctx context.Context, ev *bellapi.Event, st bellap
 	}
 	g.mu.Unlock()
 
-	// restart path: rule-level persisted anchor
+	// restart path: rule-level persisted anchor left by a previous run
 	if g.db != nil {
 		anchor, err := g.db.RuleLastTriggered(ctx, rl.ID)
 		if err != nil {
 			g.logger.Warn("cooldown anchor read failed, failing open", "rule", rl.Name, "err", err)
-		} else if !anchor.IsZero() && now.Sub(anchor) < window {
+		} else if !anchor.IsZero() && anchor.Before(g.started) && now.Sub(anchor) < window {
 			return bellapi.Decision{Drop: true, Reason: fmt.Sprintf("cooldown %s of %s (restart anchor)", now.Sub(anchor).Truncate(time.Second), window)}, nil
 		}
 	}

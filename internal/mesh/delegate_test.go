@@ -52,9 +52,11 @@ func TestNotifyMsgDeterministic(t *testing.T) {
 	d.NotifyMsg(mustJSON(t, msg{T: "silence-delete", Key: "nope"}))
 
 	// snapshot applied (dedup by content; one new row)
+	snapAt := time.Now() // one clock reading: two separate time.Now() calls can
+	// straddle a millisecond tick, giving the "duplicates" different content keys
 	d.NotifyMsg(mustJSON(t, msg{T: "silences-snapshot", Silences: []store.Silence{
-		{Match: rule.Match{Source: "s1"}, StartsAt: time.Now(), EndsAt: time.Now().Add(time.Hour), Comment: "one"},
-		{Match: rule.Match{Source: "s1"}, StartsAt: time.Now(), EndsAt: time.Now().Add(time.Hour), Comment: "one"}, // dup
+		{Match: rule.Match{Source: "s1"}, StartsAt: snapAt, EndsAt: snapAt.Add(time.Hour), Comment: "one"},
+		{Match: rule.Match{Source: "s1"}, StartsAt: snapAt, EndsAt: snapAt.Add(time.Hour), Comment: "one"}, // dup
 	}}))
 	require.Eventually(t, func() bool {
 		sil, _ := db.ListSilences(ctx)

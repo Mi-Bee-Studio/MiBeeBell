@@ -11,6 +11,28 @@
 - `severity ∈ {info, warning, error, critical}`，映射表内置于各 ingest 适配器（如 NVR `health.lost → error`）。
 - `resolved` 事件：Alertmanager `status=resolved`、NVR `health.restored`、自定义 payload 带 `"resolved": true` 或同 `dedup_key` 且 `type` 后缀 `.restored`。
 
+### 1.1 规则匹配器（match + 条件表达式）
+
+每条规则（和每条静默）的匹配器是同一套 `match` 选择器：`source` / `type` / `severity_gte` / `tags`（子集匹配，全部精确等值，留空 = 任意）**再加一个可选的 `expr` 条件表达式**，各维度之间是与关系：
+
+```
+zone = lab and severity >= warning
+(source = mibee-nvr or source = mibee-steward) and zone not in (prod, dmz)
+type =~ "health\..*" and not camera_name = 前院
+disk_pct > 90
+```
+
+语法要点（解析器 `internal/rule/expr.go`，表驱动测试覆盖）：
+
+- 逻辑：`and` / `or` / `not`（大小写不敏感，可用 `&&` `||` `!`），括号分组；`not` 结合最紧，`and` 次之；
+- 字段：裸词 = 标签名（`zone`、`camera_name`，也接受 `tags.<key>` 形式以引用与保留字同名的标签）；保留字段 `source` / `type` / `severity` / `source_ref`（别名 `ref`）/ `title` / `body`；
+- 运算：`=` `==` `!=` 精确等值；`=~` `!~` 正则（RE2，**全匹配**，即自动锚定 `^…$`）；`> >= < <=` 对 `severity` 按级别比（info < warning < error < critical），对其他字段按数值比（事件值非数字则该比较恒为假）；`in (a, b)` / `not in (a, b)` 集合成员；
+- 值：裸词或单双引号字符串（`\"` `\'` `\\` 转义，其余 `\x` 原样保留以便写正则）；**缺失的标签按空串读取**（与 Prometheus/Alertmanager 语义一致：`floor = ""` 可测"无此标签"）；
+- 限额：长度 ≤ 2000 字符、嵌套（括号+否定）≤ 32 层；`severity` 的值与正则在**保存时编译校验**（API 400，`bad_expr` 错误码 + 字符级位置），**求值时永不 panic**；存量非法表达式（绕过 API 直接写库等）**失败即关**——规则不命中、静默不生效，宁可少通知不可错路由。
+
+混版本兼容（网格滚动升级 / 降级读新库）：带表达式的选择器序列化时会在 `tags` 里附加保留键 `__bell_expr__`。旧版本（不认识 `expr`）会把它当成一个不可能满足的标签 → 选择器失败即关（尤其保护静默：不会把"表达式静默"误读成"全局静默"）；当前版本读写时自动摘除该键，UI 恒不显示。
+
+
 ## 2. 四道闸（顺序固定）
 
 ### 2.1 silence（静默）— 最先执行
@@ -19,7 +41,7 @@
 
 | 维度 | 设计 |
 |---|---|
-| 匹配器 | `match`（source/type/tags 子集匹配，同规则语法）+ 时间窗（`starts_at`~`ends_at`，或 cron 表达式周期窗口，如 `0 2 * * *` 每晚 2-3 点） |
+| 匹配器 | `match`（source/type/tags 子集匹配 + 可选 `expr` 条件表达式，同规则语法，见 §1.1）+ 时间窗（`starts_at`~`ends_at`，或 cron 表达式周期窗口，如 `0 2 * * *` 每晚 2-3 点） |
 | 创建途径 | REST API（一键静默：按 dedup_key 生成 1h 静默）、Web UI、Scout 通知按钮（v0.2） |
 | 恢复事件穿透 | `resolved` 事件**不受静默影响**（恢复必须可见，否则静默期结束时会有一波假告警） |
 
@@ -34,7 +56,8 @@
 
 per `(rule × source_ref)` 的 anti-flap 窗口：窗口内重复事件**只更新计数不重发**（与 dedup 的区别：cooldown 作用于"已发过通知后的复发"，窗口默认 5m，NVR `health.alerts.cooldown=5m` 与 Steward `notification_rules.cooldown_minutes` 同语义）。
 
-- `last_triggered_at` 落 rules 关联状态表（重启后冷却仍有效）。
+- 进程内按 `(rule × source_ref)` 精确记账：同一规则下**不同设备/来源互不压制**（一条规则跨多个团队时，A 团队的第一条告警不会被 B 团队刚发过的告警吞掉）；
+- `last_triggered_at` 落 rules 关联状态表：**只有前一进程留下的锚点**在重启后继续生效（防重启刷屏）；本进程内的通过只更新各自的 per-ref 记账，不回压其他来源的首次告警；
 - 恢复事件**永不冷却**，立即放行（与 NVR/Steward 先例一致）。
 
 ### 2.4 escalation（升级）

@@ -45,7 +45,7 @@ CREATE INDEX idx_events_source ON events(source, type);
 CREATE TABLE rules (
     id                        INTEGER PRIMARY KEY AUTOINCREMENT,
     name                      TEXT NOT NULL UNIQUE,
-    match_json                TEXT NOT NULL,   -- {"source":"mibee-nvr","type":"health.lost","tags":{"zone":"front-door"},"severity_gte":"warning"}
+    match_json                TEXT NOT NULL,   -- {"source":"mibee-nvr","type":"health.lost","tags":{"zone":"front-door"},"severity_gte":"warning","expr":"zone = lab"}；带 expr 的行附加保留标签 __bell_expr__（旧版本失败即关的兼容守卫，当前版本读写时自动摘除）
     channels                  TEXT NOT NULL,   -- JSON 数组：渠道名
     cooldown_seconds          INTEGER NOT NULL DEFAULT 300,
     dedup_seconds             INTEGER NOT NULL DEFAULT 60,

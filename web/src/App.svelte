@@ -175,7 +175,7 @@
           setupVersion={setupVersion}
           onopenwizard={() => (wizardOpen = true)}
           onnav={nav}
-          oncreateRule={(n) => { rulePrefill = { Source: n.Source ?? n.source, Type: (n.SourceRef ?? n.source_ref ?? '').split('.').slice(0, 2).join('.') }; nav('/rules'); }}
+          oncreateRule={(n) => { rulePrefill = { Source: n.Source ?? n.source, EventID: n.EventID ?? n.event_id }; nav('/rules'); }}
         />
       {/if}
     </main>
