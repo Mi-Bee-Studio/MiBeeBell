@@ -378,7 +378,8 @@ func (h *Handler) settingsDigest(w http.ResponseWriter, r *http.Request) {
 
 // settingsDigestTest force-runs one digest delivery for the CURRENT
 // yesterday window without consuming the day's delivery-once slot —
-// the settings page "试发" button.
+// the settings page "试发" button. The response reports what actually
+// happened (sent / skipped + reason), not an unconditional "sent".
 func (h *Handler) settingsDigestTest(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		writeErr(w, http.StatusMethodNotAllowed, "method", "POST only")
@@ -388,6 +389,10 @@ func (h *Handler) settingsDigestTest(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusServiceUnavailable, "no_runner", "digest runner not wired")
 		return
 	}
-	h.digestTick(r.Context(), true)
-	writeJSON(w, http.StatusOK, map[string]any{"status": "sent"})
+	res := h.digestTick(r.Context(), true)
+	if res.Sent {
+		writeJSON(w, http.StatusOK, map[string]any{"status": "sent", "notifications": res.Count})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"status": "skipped", "reason": res.Skipped, "notifications": res.Count})
 }

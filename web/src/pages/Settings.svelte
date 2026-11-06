@@ -1,6 +1,6 @@
 <script>
   import { api, endSession } from '../lib/api.js';
-  import { t } from '../lib/i18n.js';
+  import { t, tf } from '../lib/i18n.js';
   import { toast } from '../lib/toast.js';
   import { parseHeaders, formatHeaders } from '../lib/headers.js';
   import { sortedStringify } from '../lib/editSnap.js';
@@ -225,8 +225,9 @@
   async function testDigestNow() {
     try {
       await api.putDigestSettings(digest); // save first so the runner sees current targets
-      await api.testDigest();
-      toast.ok(t(lang, 'digestTestSent'));
+      const res = await api.testDigest();
+      if (res?.status === 'sent') toast.ok(t(lang, 'digestTestSent'));
+      else toast.info(tf(lang, `digestTestSkipped_${res?.reason || 'error'}`, { n: res?.notifications ?? 0 }));
     } catch (e) { toast.bad(e.message); }
   }
 
