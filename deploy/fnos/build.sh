@@ -31,8 +31,12 @@ CGO_ENABLED=0 GOOS=linux GOARCH=${ARCH} \
 echo "==> assembling fnpack project"
 mkdir -p "${OUT}/app/bin" "${OUT}/app/ui/images" "${OUT}/config" "${OUT}/cmd"
 cp "${HERE}/manifest" "${OUT}/manifest"
-sed -i "s/^version               = .*/version               = ${VERSION}/" "${OUT}/manifest"
-sed -i "s/^platform               = .*/platform               = ${FN_PLATFORM}/" "${OUT}/manifest"
+# sed patterns are spacing-agnostic ([[:space:]]*): the literal-space form
+# silently missed the platform line (off by one space) and both arch
+# packages shipped platform=arm — the x86 fpk was rejected by fnOS review.
+sed -i -E "s/^version[[:space:]]*=.*/version               = ${VERSION}/" "${OUT}/manifest"
+sed -i -E "s/^platform[[:space:]]*=.*/platform              = ${FN_PLATFORM}/" "${OUT}/manifest"
+grep -E "^(version|platform)" "${OUT}/manifest"
 cp "${HERE}/cmd/main" "${OUT}/cmd/main"
 chmod +x "${OUT}/cmd/main"
 for hook in install_init install_callback uninstall_init uninstall_callback \

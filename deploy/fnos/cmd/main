@@ -1,8 +1,10 @@
 #!/bin/bash
 
 # MiBeeBell native start/stop script (fnpack native template).
-# Program: /vol1/@appcenter/mibee-bell/bin/mibee-bell
-# Data:    ${TRIM_PKGVAR} (= /vol1/@appdata/mibee-bell).
+# Program: <app dir>/bin/mibee-bell — derived from this script's location
+#           (the app store can live on ANY volume, e.g. /vol1, /vol2, ...,
+#           so the install path must never be hardcoded).
+# Data:    ${TRIM_PKGVAR} (e.g. /vol1/@appdata/mibee-bell).
 #
 # First boot generates a minimal config (listen :9080, management password
 # empty = management API/UI not mounted until you run `mibee-bell
@@ -12,7 +14,8 @@
 
 LOG_FILE="${TRIM_PKGVAR}/info.log"
 PID_FILE="${TRIM_PKGVAR}/app.pid"
-APP_BIN="/vol1/@appcenter/mibee-bell/bin/mibee-bell"
+APP_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+APP_BIN="${APP_DIR}/bin/mibee-bell"
 CONFIG_FILE="${TRIM_PKGVAR}/bell.yaml"
 
 CMD="${APP_BIN} -config ${CONFIG_FILE}"
@@ -29,8 +32,9 @@ server:
   listen: ":9080"
   # fnOS unified gateway: desktop-embedded access goes through this socket
   # (login-free, gateway-verified identity); direct :9080 access still
-  # requires the management JWT password.
-  unix_socket: "/vol1/@appcenter/mibee-bell/app.sock"
+  # requires the management JWT password. The gateway expects it inside
+  # the app directory (gatewaySocket: "app.sock"), wherever that volume is.
+  unix_socket: "${APP_DIR}/app.sock"
 storage:
   path: "${TRIM_PKGVAR}/bell.db"
 EOF
