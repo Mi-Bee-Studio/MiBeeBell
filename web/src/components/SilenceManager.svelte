@@ -3,11 +3,12 @@
   // scheduled / expired) and create scoped ones — the backend has accepted
   // match selectors + absolute/daily windows since v0.1, this modal is the
   // management surface the quick-silence chips were missing.
-  import { t } from '../lib/i18n.js';
+  import { t, tf } from '../lib/i18n.js';
   import { relTime, absTime } from '../lib/time.js';
   import { toast } from '../lib/toast.js';
   import { api } from '../lib/api.js';
-  import { parseTags, validateSilenceForm } from '../lib/silenceForm.js';
+  import { validateSilenceForm } from '../lib/silenceForm.js';
+  import { matchFromEditor, visibleTags, exprErrorView, isExprError } from '../lib/ruleExpr.js';
   import Modal from './Modal.svelte';
   import Icon from './Icon.svelte';
 
@@ -16,7 +17,7 @@
   // create form (absolute window by default; daily window alternative)
   const now = Date.now();
   let form = $state({
-    source: '', type: '', tagsText: '',
+    source: '', type: '', tagsText: '', expr: '',
     mode: 'abs',
     starts: now, ends: now + 3600_000,
     cron: '23:00-06:00',
@@ -24,6 +25,43 @@
   });
   let saving = $state(false);
   let removing = $state(0); // silence id being deleted
+
+  // live "how much would this silence" count: selector-only dry run (no
+  // priority) of POST /rules/preview, debounced; inline expression errors
+  let hits = $state(null);
+  let exprErr = $state(null);
+  let hitSeq = 0;
+  let hitTimer;
+
+  function selectorOf(f) {
+    const m = matchFromEditor({ source: f.source, type: f.type, tagsText: f.tagsText, expr: f.expr });
+    delete m.severity_gte;
+    return m;
+  }
+
+  $effect(() => {
+    const match = selectorOf(form);
+    clearTimeout(hitTimer);
+    if (!match.source && !match.type && !Object.keys(match.tags).length && !match.expr.trim()) {
+      hits = null;
+      exprErr = null;
+      return;
+    }
+    hitTimer = setTimeout(async () => {
+      const seq = ++hitSeq;
+      try {
+        const res = await api.previewRule({ match });
+        if (seq !== hitSeq) return;
+        hits = { scanned: res.scanned ?? 0, matched: res.matched ?? 0 };
+        exprErr = null;
+      } catch (e) {
+        if (seq !== hitSeq) return;
+        hits = null;
+        exprErr = isExprError(e) ? exprErrorView(e.body, match.expr) : null;
+      }
+    }, 450);
+    return () => clearTimeout(hitTimer);
+  });
 
   function fmt(ms) { return absTime(new Date(ms)); }
 
@@ -41,7 +79,8 @@
     const parts = [];
     if (m.source) parts.push(m.source);
     if (m.type) parts.push(m.type);
-    for (const [k, v] of Object.entries(m.tags ?? {})) parts.push(`${k}=${v}`);
+    for (const [k, v] of Object.entries(visibleTags(m.tags))) parts.push(`${k}=${v}`);
+    if (m.expr) parts.push(`ƒ ${m.expr}`);
     return parts.length ? parts.join(' · ') : t(lang, 'silenceMatchAll');
   }
 
@@ -52,11 +91,7 @@
     saving = true;
     try {
       const body = {
-        match: {
-          source: form.source.trim(),
-          type: form.type.trim(),
-          tags: parseTags(form.tagsText),
-        },
+        match: selectorOf(form),
         comment: form.comment.trim() || (form.mode === 'daily' ? `daily ${form.cron}` : 'maintenance window'),
       };
       if (form.mode === 'daily') body.cron = form.cron.trim();
@@ -65,7 +100,10 @@
       toast.ok(t(lang, 'saved'));
       form = { ...form, comment: '' };
       onchanged?.();
-    } catch (e) { toast.bad(e.message); }
+    } catch (e) {
+      if (isExprError(e)) exprErr = exprErrorView(e.body, form.expr);
+      toast.bad(isExprError(e) ? t(lang, 'exprErrGeneric') : e.message);
+    }
     finally { saving = false; }
   }
 
@@ -94,16 +132,29 @@
   <div class="field-grid">
     <div>
       <label class="lbl" for="sm-src">{t(lang, 'matchSource')}</label>
-      <input id="sm-src" bind:value={form.source} placeholder="mibee-nvr / * " />
+      <input id="sm-src" bind:value={form.source} placeholder={`mibee-nvr · ${t(lang, 'anyPlaceholder')}`} />
     </div>
     <div>
       <label class="lbl" for="sm-type">{t(lang, 'matchType')}</label>
-      <input id="sm-type" bind:value={form.type} placeholder="health.lost / *" />
+      <input id="sm-type" bind:value={form.type} placeholder={`health.lost · ${t(lang, 'anyPlaceholder')}`} />
     </div>
   </div>
   <label class="lbl" for="sm-tags">{t(lang, 'silenceTags')}</label>
   <input id="sm-tags" bind:value={form.tagsText} placeholder="zone=lab, rack=3" />
+  <label class="lbl" for="sm-expr">{t(lang, 'matchExpr')}</label>
+  <input id="sm-expr" class="mono" bind:value={form.expr} spellcheck="false"
+    aria-invalid={exprErr ? 'true' : undefined} placeholder="zone in (lab, office) and severity <= warning" />
+  {#if exprErr}
+    <p class="hint sm-err" role="alert">
+      {tf(lang, exprErr.key, { detail: exprErr.detail })} · {tf(lang, 'exprErrAt', { col: exprErr.col })}
+    </p>
+  {/if}
   <p class="hint">{t(lang, 'silenceSelectorHint')}</p>
+  {#if hits}
+    <p class="hint sm-hits" aria-live="polite">
+      <Icon name="eye" size={12} /> {tf(lang, 'previewSilence', { n: hits.scanned, m: hits.matched })}
+    </p>
+  {/if}
 
   <div class="row" style="gap:6px;margin:10px 0 0">
     <div class="seg">
@@ -184,4 +235,6 @@
   .chip.sil-scheduled { background: var(--info-soft); color: var(--info); }
   .chip.sil-expired { background: var(--bg); color: var(--muted); }
   .chip.sil-daily { background: var(--warn-soft); color: var(--warn); }
+  .sm-err { color: var(--bad); }
+  .sm-hits { display: flex; align-items: center; gap: 5px; color: var(--text-2); }
 </style>

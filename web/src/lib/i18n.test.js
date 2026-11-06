@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { t, normalizeLang, availableLangs, keyDiff } from './i18n.js';
+import { t, tf, normalizeLang, availableLangs, keyDiff } from './i18n.js';
 
 describe('i18n', () => {
   it('normalizes unknown langs to zh-CN', () => {
@@ -18,5 +18,13 @@ describe('i18n', () => {
     const diff = keyDiff();
     expect(diff.onlyZh, `zh-only: ${diff.onlyZh}`).toEqual([]);
     expect(diff.onlyEn, `en-only: ${diff.onlyEn}`).toEqual([]);
+  });
+});
+
+describe('tf', () => {
+  it('fills {name} placeholders and keeps unknown ones visible', () => {
+    expect(tf('zh-CN', 'previewSilence', { n: 500, m: 3 })).toBe('近期 500 条事件中有 3 条会被这条静默拦下');
+    expect(tf('en-US', 'previewSilence', { n: 500 })).toBe('{m} of the last 500 events would be silenced');
+    expect(tf('en-US', '__missing__', { n: 1 })).toBe('__missing__');
   });
 });

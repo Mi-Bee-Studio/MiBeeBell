@@ -230,8 +230,15 @@
   // Silence v2: scoped "silence this" — mutes only this notification's
   // source+type for the chosen duration (absolute window built here; the
   // backend quick path forces dedup-key silences, so we use the match path).
-  function askScopedSilence(n, label) {
-    scopedPending = { match: scopedMatchFrom(n), label };
+  // Notifications carry no type: it comes from the event (pruned by
+  // retention → source-only scope, which the confirm dialog spells out).
+  async function askScopedSilence(n, label) {
+    let ev = null;
+    const id = pascal(n, 'EventID');
+    if (id) {
+      try { ev = await api.getEvent(id); } catch { /* pruned: source-only scope */ }
+    }
+    scopedPending = { match: scopedMatchFrom(n, ev), label };
   }
   async function confirmScopedSilence() {
     const p = scopedPending;

@@ -193,6 +193,61 @@ func TestCooldownGatePerRefAndRestart(t *testing.T) {
 	assert.False(t, d.Drop)
 }
 
+// TestCooldownAnchorFromThisProcessDoesNotCrossRefs pins the in-process
+// contract: a pass by one ref persists the rule anchor (runner behaviour),
+// but that anchor must not throttle a different ref's first alert — only an
+// anchor left by a previous run (restart) throttles the whole rule. Before
+// the fix the second camera's (or, under a shared expression rule, the
+// other team's) first alert was dropped as "restart anchor".
+func TestCooldownAnchorFromThisProcessDoesNotCrossRefs(t *testing.T) {
+	base := time.Now().Truncate(time.Millisecond)
+	db := newTestStore(t)
+	ctx := context.Background()
+	rl := &rule.Rule{Name: "shared", Match: rule.Match{Expr: "zone = lab"},
+		Channels: []string{"c"}, CooldownSeconds: 300, NotifyResolved: true, Enabled: true}
+	require.NoError(t, db.InsertRule(ctx, rl))
+
+	now := base
+	clock := func() time.Time { return now }
+	g := newCooldownGate(db, nil, clock)
+	st := NewState(clock)
+	st.SetRule(&rule.Rule{ID: rl.ID, CooldownSeconds: 300})
+
+	refEv := func(ref string) *bellapi.Event {
+		ev := evOf("k-"+ref, now)
+		ev.SourceRef = ref
+		return ev
+	}
+	pass := func(ref string) { // what the runner does after the gates pass
+		g.MarkPassed(rl.ID, ref, now)
+		require.NoError(t, db.UpdateRuleLastTriggered(ctx, rl.ID, now))
+	}
+
+	now = base.Add(time.Second)
+	d, err := g.Process(ctx, refEv("cam-a"), st)
+	require.NoError(t, err)
+	require.False(t, d.Drop)
+	pass("cam-a")
+
+	now = base.Add(4 * time.Second)
+	d, err = g.Process(ctx, refEv("sw-team-b"), st)
+	require.NoError(t, err)
+	assert.False(t, d.Drop, "another ref's first alert passes in-process: %s", d.Reason)
+
+	d, err = g.Process(ctx, refEv("cam-a"), st)
+	require.NoError(t, err)
+	assert.True(t, d.Drop, "the same ref is still throttled")
+	assert.Contains(t, d.Reason, "(ref)")
+
+	// a restart (new gate, empty per-ref memory) honours the persisted anchor
+	now = base.Add(10 * time.Second)
+	g2 := newCooldownGate(db, nil, clock)
+	d, err = g2.Process(ctx, refEv("cam-new"), st)
+	require.NoError(t, err)
+	assert.True(t, d.Drop, "anchor from the previous run throttles the whole rule")
+	assert.Contains(t, d.Reason, "restart anchor")
+}
+
 func TestPersistFilterGate(t *testing.T) {
 	base := time.Now()
 	clock := frozenClock(base)

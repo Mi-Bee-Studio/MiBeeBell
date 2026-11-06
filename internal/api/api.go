@@ -86,6 +86,7 @@ func (h *Handler) Register(mux *http.ServeMux) {
 	mux.HandleFunc("/api/v1/deliveries", h.authed(h.listDeliveries))
 	mux.HandleFunc("/api/v1/deliveries/stats", h.authed(h.deliveryStats))
 	mux.HandleFunc("/api/v1/rules", h.authed(h.rules))
+	mux.HandleFunc("/api/v1/rules/preview", h.authed(h.rulesPreview))
 	mux.HandleFunc("/api/v1/rules/", h.authed(h.rulesByID))
 	mux.HandleFunc("/api/v1/channels", h.authed(h.channels))
 	mux.HandleFunc("/api/v1/channels/", h.authed(h.channelsByID))
@@ -120,6 +121,21 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 
 func writeErr(w http.ResponseWriter, status int, code, msg string) {
 	writeJSON(w, status, map[string]any{"error": map[string]string{"code": code, "message": msg}})
+}
+
+// writeMatchErr answers 400 for a selector that fails rule.Match.Validate.
+// Expression errors carry the parser's stable code and rune position so the
+// editor can localize the message and point at the offending spot.
+func writeMatchErr(w http.ResponseWriter, err error) {
+	var xe *rule.ExprError
+	if errors.As(err, &xe) {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": map[string]any{
+			"code": "bad_expr", "message": xe.Error(),
+			"expr_code": xe.Code, "pos": xe.Pos, "detail": xe.Detail,
+		}})
+		return
+	}
+	writeErr(w, http.StatusBadRequest, "bad_match", err.Error())
 }
 
 func (h *Handler) authed(next func(http.ResponseWriter, *http.Request)) http.HandlerFunc {
@@ -397,6 +413,10 @@ func (h *Handler) rules(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, http.StatusBadRequest, "missing", "name and channels required")
 			return
 		}
+		if err := rl.Match.Validate(); err != nil {
+			writeMatchErr(w, err)
+			return
+		}
 		rl.Enabled = true
 		rl.NotifyResolved = true
 		if err := h.db.InsertRule(r.Context(), &rl); err != nil {
@@ -420,6 +440,10 @@ func (h *Handler) rulesByID(w http.ResponseWriter, r *http.Request) {
 	case http.MethodPut:
 		var rl rule.Rule
 		if !decodeBody(w, r, &rl) {
+			return
+		}
+		if err := rl.Match.Validate(); err != nil {
+			writeMatchErr(w, err)
 			return
 		}
 		rl.ID = id
@@ -678,6 +702,10 @@ func (h *Handler) silences(w http.ResponseWriter, r *http.Request) {
 		if !decodeBody(w, r, &req) {
 			return
 		}
+		if err := req.Match.Validate(); err != nil {
+			writeMatchErr(w, err)
+			return
+		}
 		now := time.Now()
 		s := &store.Silence{Match: req.Match, StartsAt: now, Comment: req.Comment, CreatedBy: "admin"}
 		if req.DedupKey != "" && req.Duration != "" {
@@ -890,8 +918,9 @@ func (h *Handler) notificationsByID(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]string{"status": "read", "id": id})
 }
 
-// eventsByID serves POST /api/v1/events/{id}/feedback (api.md §2, Scout
-// reaction buttons). The event's latest notification receives the feedback
+// eventsByID serves GET /api/v1/events/{id} (one event with type and tags)
+// and POST /api/v1/events/{id}/feedback (api.md §2, Scout reaction
+// buttons). The event's latest notification receives the feedback
 // (feedback.notification_id FK, ADR-020).
 func (h *Handler) eventsByID(w http.ResponseWriter, r *http.Request) {
 	rest := strings.Trim(strings.TrimPrefix(r.URL.Path, "/api/v1/events/"), "/")
@@ -900,8 +929,19 @@ func (h *Handler) eventsByID(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "bad_id", "event id required")
 		return
 	}
+	if action == "" && r.Method == http.MethodGet {
+		// single event (type + tags): notifications carry neither, so the
+		// "rule from this" / "silence this kind" actions resolve them here
+		ev, err := h.db.GetEvent(r.Context(), id)
+		if err != nil {
+			statusAndWrite(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, ev)
+		return
+	}
 	if action != "feedback" || r.Method != http.MethodPost {
-		writeErr(w, http.StatusMethodNotAllowed, "method", "POST /{id}/feedback only")
+		writeErr(w, http.StatusMethodNotAllowed, "method", "GET /{id} or POST /{id}/feedback only")
 		return
 	}
 	var req struct {

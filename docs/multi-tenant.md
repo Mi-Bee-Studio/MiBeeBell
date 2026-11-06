@@ -29,6 +29,21 @@
 - 单事件**只选一条**规则（最优匹配）——要双投递就在一条规则的 `channels` 里放多个渠道。
 - 兜底规则**必须存在**（否则未匹配事件静默丢弃——设计如此，兜底规则是运维责任）。
 
+### 条件表达式（跨团队维度路由）
+
+`match.expr` 让一条规则按标签/级别跨 source 收拢（语法见 [pipeline.md](pipeline.md) §1.1）。典型多团队用法：
+
+```yaml
+- name: lab-all-teams        # 两团队的 lab 区严重告警归同一条值班规则（优先级 50 < 各团队默认 100）
+  match: { expr: "zone = lab and severity >= error and source in (mibee-nvr, mibee-steward)" }
+  channels: [feishu-lab-duty]
+  priority: 50
+- name: nonprod-quiet        # 非生产区的 info 不打扰任何人：静默而非规则
+  # → 建静默 match.expr = "zone in (lab, dev) and severity <= info"
+```
+
+要点：表达式规则**收窄要显式**（`source in (...)` 列出团队，别无 source 条件地跨全量）；保存前用规则页「命中预览」核对接管范围（会显示从哪些团队默认规则接管多少条）；冷却按"规则 × 设备"记账，跨团队规则不会让 A 团队的设备压制 B 团队的首报。
+
 ## 闸门参数约定
 
 | 参数 | 建议值 | 说明 |

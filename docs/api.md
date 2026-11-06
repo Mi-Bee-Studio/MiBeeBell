@@ -26,10 +26,12 @@
 |---|---|---|
 | POST | `/api/v1/auth/login` | `{"password":"..."}` → `{"token":JWT,"stream_token":"..."}`（生态同款单管理员 admin） |
 | GET | `/api/v1/events` | `?since=&until=&source=&type=&severity=&dedup_key=&limit=` |
+| GET | `/api/v1/events/{id}` | 单事件（含 type/tags——通知对象不带这两个字段，「以此建规则 / 静默此类」由它取真实事件类型） |
 | GET | `/api/v1/notifications` | `?since=&severity=&limit=`；含聚合送达状态摘要 |
 | GET | `/api/v1/deliveries?notification_id=` | 投递审计明细 |
 | GET | `/api/v1/deliveries/stats?hours=N` | 渠道维度投递计数 `{"stats":[{"Channel","Sent","Failed","Skipped"}]}`（默认 24h，上限 30d；数据流图健康塔数据源） |
-| GET/POST/PUT/DELETE | `/api/v1/rules[/{id}]` | 规则 CRUD（match/channels/cooldown/escalate） |
+| GET/POST/PUT/DELETE | `/api/v1/rules[/{id}]` | 规则 CRUD（match 含可选 `expr` 条件表达式，语法见 [pipeline.md](pipeline.md) §1.1；保存时校验，非法 → 400） |
+| POST | `/api/v1/rules/preview` | 规则命中预览（干跑，见 §2.8） |
 | GET/POST/PUT/DELETE | `/api/v1/channels[/{id}]` | 渠道 CRUD；返回时凭证脱敏 `***` |
 | POST | `/api/v1/channels/{name}/test` | 发测试通知（渲染 "MiBeeBell 测试" + 当前时间） |
 | GET/POST/DELETE | `/api/v1/silences[/{id}]` | 静默窗口；POST 支持 `{"dedup_key":"...","duration":"1h"}` 快捷一键静默，或 `{"cron":"23:00-06:00"}` **每日时间窗**（支持跨午夜） |
@@ -168,6 +170,29 @@ render：`default_lang`（zh-CN|en-US）+ `timezone`。retention：`events`/`not
 > CLI 备选：`mibee-bell hash-password` 读 stdin（或 `-password`）打印 bcrypt 哈希，手工填 `auth.password_hash`——适合无 Web 可达的初始化场景。
 >
 > 登录限速：同一客户端连续 5 次失败锁定 15 分钟（锁定期间正确密码同样拒绝）——`password grant` 类客户端失败**勿自动重试**。
+
+### 2.8 规则命中预览（POST `/api/v1/rules/preview`）
+
+把一个选择器对近期事件干跑（只读，不发通知）。规则编辑器与静默表单的实时预览即此端点：
+
+```json
+{ "match": { "expr": "zone = lab" }, "priority": 40, "rule_id": 1, "limit": 500 }
+```
+
+- `match`：与规则/静默相同的 `match` 选择器（必填；非法表达式 → 400 `bad_expr`，见下）；
+- `priority`：给出才做优先级推演（`ranked:true`）——预演这条规则在 Pick 序下能"接管"多少事件、多少会被更高优先级规则接走；省略则为纯选择器计数（静默场景）；
+- `rule_id`：编辑既有规则时排除自身（否则它与自己竞争）；
+- `limit`：扫描最近 N 条事件（默认 500，上限 2000）；resolve 事件跳过。
+
+响应要点：`scanned` / `matched`；ranked 时 `wins` / `unrouted`（此前无规则路由）/ `taken_from`（从哪些规则接管，按规则计数）/ `shadowed` / `shadowed_by`；`samples` 最多 10 条（含 `current`——没有这条规则时事件归谁）。
+
+**选择器校验错误**（规则/静默保存与 preview 同款）：
+
+```json
+{ "error": { "code": "bad_expr", "expr_code": "unclosed_paren", "pos": 8, "detail": "(", "message": "expr: unclosed_paren at 8: (" } }
+```
+
+`expr_code` ∈ `unexpected_token|unterminated_string|expected_operator|expected_value|unclosed_paren|empty_list|unknown_severity|bad_regex|bad_number|too_long|too_deep`；`pos` 为 0 基**字符**偏移（CJK/emoji 按一个字符计，方便 UI 放光标）。`severity_gte` 值非法时为 `bad_match`（无 expr_* 字段）。
 
 ## 3. SSE 流
 
