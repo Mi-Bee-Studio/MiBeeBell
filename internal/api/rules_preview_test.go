@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"github.com/Mi-Bee-Studio/MiBeeBell/internal/rule"
-	"github.com/Mi-Bee-Studio/MiBeeBell/internal/store"
 	"github.com/Mi-Bee-Studio/MiBeeBell/pkg/bellapi"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -82,7 +81,7 @@ func TestEventGetByID(t *testing.T) {
 //
 //	e1 nvr/lab/error   e2 nvr/prod/warning   e3 steward/lab/critical
 //	e4 nvr/lab resolved (skipped)            e5 other/lab/error (no rule)
-func previewFixture(t *testing.T) (*store.DB, http.Handler, string, int64) {
+func previewFixture(t *testing.T) (http.Handler, string, int64) {
 	t.Helper()
 	db, h, token := newTestAPI(t)
 	ctx := context.Background()
@@ -107,11 +106,11 @@ func previewFixture(t *testing.T) (*store.DB, http.Handler, string, int64) {
 	add("e3", "mibee-steward", "lab", "critical", 3, false)
 	add("e4", "mibee-nvr", "lab", "error", 4, true)
 	add("e5", "other", "lab", "error", 5, false)
-	return db, h, token, team.ID
+	return h, token, team.ID
 }
 
 func TestRulesPreviewRanked(t *testing.T) {
-	_, h, token, _ := previewFixture(t)
+	h, token, _ := previewFixture(t)
 
 	// new rule, prio 100: e1 stays with team-nvr (50), e3 is taken from catch-all, e5 was unrouted
 	w, body := doJSON(t, h, http.MethodPost, "/api/v1/rules/preview", token,
@@ -143,7 +142,7 @@ func TestRulesPreviewRanked(t *testing.T) {
 }
 
 func TestRulesPreviewEditingExcludesSelf(t *testing.T) {
-	_, h, token, teamID := previewFixture(t)
+	h, token, teamID := previewFixture(t)
 	// previewing team-nvr itself: without excluding it, it would shadow itself
 	w, body := doJSON(t, h, http.MethodPost, "/api/v1/rules/preview", token,
 		`{"match":{"source":"mibee-nvr","tags":{"zone":"lab"}},"priority":50,"rule_id":`+itoa(teamID)+`}`)
@@ -154,7 +153,7 @@ func TestRulesPreviewEditingExcludesSelf(t *testing.T) {
 }
 
 func TestRulesPreviewSelectorOnlyAndGuards(t *testing.T) {
-	_, h, token, _ := previewFixture(t)
+	h, token, _ := previewFixture(t)
 
 	w, body := doJSON(t, h, http.MethodPost, "/api/v1/rules/preview", token,
 		`{"match":{"expr":"zone = lab"}}`)
