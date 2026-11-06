@@ -71,12 +71,17 @@ export async function request(method, path, body, token) {
   }
   if (!resp.ok) {
     let msg = `${resp.status}`;
+    let body = null;
     try {
       const data = await resp.json();
-      msg = data?.error?.message ?? msg;
+      body = data?.error ?? null;
+      msg = body?.message ?? msg;
     } catch { /* keep status */ }
     const err = new Error(msg);
     err.status = resp.status;
+    // structured error ({code, message, ...extras}) for callers that render
+    // more than the message — e.g. bad_expr carries expr_code/pos/detail
+    err.body = body;
     throw err;
   }
   return resp.json();
@@ -136,6 +141,7 @@ export async function setupStatus() {
 export const api = {
   mesh: () => request('GET', '/mesh'),
   events: (q = '') => request('GET', `/events${q}`),
+  getEvent: (id) => request('GET', `/events/${encodeURIComponent(id)}`),
   notifications: (q = '') => request('GET', `/notifications${q}`),
   deliveries: (id) => request('GET', `/deliveries?notification_id=${encodeURIComponent(id)}`),
   deliveryStats: (hours = 24) => request('GET', `/deliveries/stats?hours=${hours}`),
@@ -146,6 +152,8 @@ export const api = {
   createRule: (r) => request('POST', '/rules', r),
   updateRule: (id, r) => request('PUT', `/rules/${id}`, r),
   deleteRule: (id) => request('DELETE', `/rules/${id}`),
+  // dry-run a selector against recent events (rule editor / silence form)
+  previewRule: (body) => request('POST', '/rules/preview', body),
   listChannels: () => request('GET', '/channels'),
   createChannel: (c) => request('POST', '/channels', c),
   updateChannel: (id, c) => request('PUT', `/channels/${id}`, c),
@@ -178,8 +186,10 @@ export const api = {
   getRetentionSettings: () => request('GET', '/settings/retention'),
   putRetentionSettings: (body) => request('PUT', '/settings/retention', body),
   changePassword: (current, next) => request('POST', '/auth/password', { current_password: current, new_password: next }),
+  // 👍/👎 on a notification card map onto the endpoint's action vocabulary
+  // (confirm | false_positive | ack); it never accepted {useful}.
   feedback: (eventId, useful) =>
-    request('POST', `/events/${encodeURIComponent(eventId)}/feedback`, { useful }),
+    request('POST', `/events/${encodeURIComponent(eventId)}/feedback`, { action: useful ? 'confirm' : 'false_positive' }),
 };
 
 export function severityClass(sev) {

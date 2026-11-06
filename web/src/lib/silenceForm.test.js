@@ -19,6 +19,13 @@ describe('scopedMatchFrom', () => {
     expect(scopedMatchFrom({ Source: 'custom', SourceRef: 'cam-e2e' }))
       .toEqual({ source: 'custom', type: '', tags: {} });
   });
+  it('takes the real type from the fetched event', () => {
+    expect(scopedMatchFrom({ Source: 'custom', SourceRef: 'cam-e2e' }, { Source: 'custom', Type: 'health.lost' }))
+      .toEqual({ source: 'custom', type: 'health.lost', tags: {} });
+  });
+  it('a pruned event (null) leaves the source-only scope', () => {
+    expect(scopedMatchFrom({ source: 'mibee-nvr' }, null)).toEqual({ source: 'mibee-nvr', type: '', tags: {} });
+  });
 });
 
 describe('parseTags', () => {
@@ -44,6 +51,11 @@ describe('validateSilenceForm', () => {
     expect(errs).toEqual([]);
     const errs2 = validateSilenceForm({ ...ok, source: '', type: '', tagsText: '' });
     expect(errs2).toContain('selector');
+  });
+  it('an expression alone is a selector; a lone "*" is not', () => {
+    expect(validateSilenceForm({ ...ok, source: '', expr: 'zone = lab' })).toEqual([]);
+    expect(validateSilenceForm({ ...ok, source: '*', type: ' * ' })).toContain('selector');
+    expect(validateSilenceForm({ ...ok, source: '', expr: '   ' })).toContain('selector');
   });
   it('absolute window needs ends > starts', () => {
     expect(validateSilenceForm({ ...ok, ends: 1000 })).toContain('window');

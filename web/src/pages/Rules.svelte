@@ -1,8 +1,11 @@
 <script>
-  import { api } from '../lib/api.js';
-  import { t } from '../lib/i18n.js';
+  import { api, sevColor } from '../lib/api.js';
+  import { t, tf } from '../lib/i18n.js';
   import { toast } from '../lib/toast.js';
   import { ruleSnapshot } from '../lib/editSnap.js';
+  import {
+    formatTags, visibleTags, matchFromEditor, exprErrorView, isExprError, previewView, EXPR_EXAMPLES,
+  } from '../lib/ruleExpr.js';
   import Modal from '../components/Modal.svelte';
   import ConfirmDialog from '../components/ConfirmDialog.svelte';
   import EmptyState from '../components/EmptyState.svelte';
@@ -14,10 +17,19 @@
   let rules = $state([]);
   let channels = $state([]);   // available channel names for the picker
   let loaded = $state(false);  // first-load gate → skeleton, no empty flash
-  let editing = $state(null);  // rule object under edit
+  let editing = $state(null);  // rule object under edit (+ editor-only TagsText)
   let editSnap = '';           // snapshot at open → Modal discard guard
   let confirmDel = $state(null);
   let saving = $state(false);
+  let exprOpen = $state(false); // advanced expression section expanded
+
+  // hit preview: debounced dry-run of the current selector against recent
+  // events; previewErr holds an inline expression error (with caret).
+  let preview = $state(null);
+  let previewErr = $state(null);
+  let previewBusy = $state(false);
+  let previewSeq = 0;
+  let previewTimer;
 
   const SEVS = ['', 'info', 'warning', 'error', 'critical'];
 
@@ -32,35 +44,55 @@
 
   function blank() {
     return {
-      Name: '', Match: { source: '', type: '', severity_gte: '' },
+      Name: '', Match: { source: '', type: '', severity_gte: '', expr: '' }, TagsText: '',
       Channels: [], CooldownSeconds: 300, DedupSeconds: 60,
       EscalateAfterSeconds: 0, EscalateTo: [], EscalationChannels: [],
       PersistFilter: 0, NotifyResolved: false, Enabled: true, Priority: 100,
     };
   }
 
-  function startNew() { editing = blank(); editSnap = ruleSnapshot(editing); }
-
-  function edit(r) {
-    editing = JSON.parse(JSON.stringify(r));
-    if (!editing.Match) editing.Match = { source: '', type: '', severity_gte: '' };
-    editing.Channels = editing.Channels ?? [];
-    editing.EscalateTo = editing.EscalateTo ?? [];
+  function open(draft) {
+    preview = null;
+    previewErr = null;
+    exprOpen = !!draft.Match.expr;
+    editing = draft;
     editSnap = ruleSnapshot(editing);
   }
 
-  // notification card → "create rule from this": prefill source/type.
-  // Runs once at init (the parent clears `prefill` via the callback);
-  // wrapped in a closure so the init-scope read of props/state is an
-  // explicit "initial value" — silences state_referenced_locally.
-  function applyPrefill() {
+  function startNew() { open(blank()); }
+
+  function edit(r) {
+    const draft = JSON.parse(JSON.stringify(r));
+    draft.Match = { source: '', type: '', severity_gte: '', expr: '', ...(draft.Match ?? {}) };
+    draft.TagsText = formatTags(draft.Match.tags);
+    draft.Channels = draft.Channels ?? [];
+    draft.EscalateTo = draft.EscalateTo ?? [];
+    open(draft);
+  }
+
+  // notification card → "create rule from this": prefill source + the
+  // event's real type. Notifications carry neither type nor tags, so the
+  // event is fetched by id; a pruned event leaves a source-only draft. (The
+  // old prefill derived the type from source_ref — a device id — which
+  // produced a rule that could never match.) Runs once at init; the parent
+  // clears `prefill` via the callback.
+  async function applyPrefill() {
     if (!prefill) return;
     const p = JSON.parse(JSON.stringify(prefill));
-    editing = blank();
-    editing.Match.source = p.Source ?? '';
-    editing.Match.type = p.Type ?? p.SourceRef?.split('.').slice(0, 2).join('.') ?? '';
-    editSnap = ruleSnapshot(editing);
     onprefillconsumed?.();
+    const draft = blank();
+    draft.Match.source = p.Source ?? '';
+    if (p.EventID) {
+      try {
+        const ev = await api.getEvent(p.EventID);
+        draft.Match.source = ev.Source || draft.Match.source;
+        draft.Match.type = ev.Type ?? '';
+      } catch (e) {
+        if (e.status === 404) toast.info(t(lang, 'rulePrefillNoEvent'));
+        else toast.bad(e.message);
+      }
+    }
+    open(draft);
   }
   applyPrefill();
 
@@ -73,22 +105,64 @@
     editing = editing; // trigger reactivity for array mutation
   }
 
+  function currentMatch() {
+    return matchFromEditor({ ...editing.Match, tagsText: editing.TagsText });
+  }
+
+  // re-run the preview whenever the selector or priority changes
+  $effect(() => {
+    if (!editing) return;
+    const body = {
+      match: currentMatch(),
+      rule_id: editing.ID ?? 0,
+      priority: Number(editing.Priority ?? 100) || 0,
+    };
+    clearTimeout(previewTimer);
+    previewTimer = setTimeout(() => runPreview(body), 450);
+    return () => clearTimeout(previewTimer);
+  });
+
+  async function runPreview(body) {
+    const seq = ++previewSeq;
+    previewBusy = true;
+    try {
+      const res = await api.previewRule(body);
+      if (seq !== previewSeq) return;
+      preview = previewView(res);
+      previewErr = null;
+    } catch (e) {
+      if (seq !== previewSeq) return;
+      preview = null;
+      previewErr = isExprError(e) ? exprErrorView(e.body, body.match.expr) : null;
+    } finally {
+      if (seq === previewSeq) previewBusy = false;
+    }
+  }
+
   async function save() {
     if (!editing.Name.trim()) { toast.bad(t(lang, 'requiredMissing')); return; }
     saving = true;
+    const body = {
+      ...editing,
+      Match: currentMatch(),
+      Channels: editing.Channels ?? [],
+      EscalateTo: (editing.EscalateTo ?? []).filter(Boolean),
+    };
+    delete body.EscalationChannels;
+    delete body.TagsText;
     try {
-      const body = {
-        ...editing,
-        Channels: editing.Channels ?? [],
-        EscalateTo: (editing.EscalateTo ?? []).filter(Boolean),
-      };
-      delete body.EscalationChannels;
       if (editing.ID) await api.updateRule(editing.ID, body);
       else await api.createRule(body);
       editing = null;
       toast.ok(t(lang, 'ruleSaved'));
       await load();
-    } catch (e) { toast.bad(e.message); }
+    } catch (e) {
+      if (isExprError(e)) {
+        previewErr = exprErrorView(e.body, body.Match.expr);
+        exprOpen = exprOpen || !!body.Match.expr;
+        toast.bad(t(lang, 'exprErrGeneric'));
+      } else toast.bad(e.message);
+    }
     finally { saving = false; }
   }
 
@@ -110,11 +184,19 @@
     } catch (e) { toast.bad(e.message); }
   }
 
+  // card label: source · type · visible tags; "*" only when the rule truly
+  // matches everything (an expression-only rule shows its expression line).
   function matchLabel(r) {
     const parts = [];
     if (r.Match?.source) parts.push(`${r.Match.source}`);
     if (r.Match?.type) parts.push(`${r.Match.type}`);
-    return parts.length ? parts.join(' · ') : '*';
+    for (const [k, v] of Object.entries(visibleTags(r.Match?.tags))) parts.push(`${k}=${v}`);
+    if (parts.length) return parts.join(' · ');
+    return r.Match?.expr ? '' : '*';
+  }
+
+  function countList(list) {
+    return list.map((x) => `${x.rule} ×${x.count}`).join(lang === 'en-US' ? ', ' : '、');
   }
 
   load();
@@ -151,6 +233,7 @@
           <div class="ttl">
             <div class="nm">{r.Name}</div>
             <div class="ty">{matchLabel(r)}{r.Match?.severity_gte ? ` · ≥${r.Match.severity_gte}` : ''}</div>
+            {#if r.Match?.expr}<div class="ty mono expr-line" title={r.Match.expr}>ƒ {r.Match.expr}</div>{/if}
           </div>
           <label class="toggle" title={t(lang, r.Enabled ? 'enabled' : 'disabled')}>
             <input type="checkbox" checked={r.Enabled} onchange={() => toggleEnabled(r)} />
@@ -195,10 +278,10 @@
     <input id="lf4" bind:value={editing.Name} placeholder="night-duty" />
 
     <label class="lbl" for="lf5">{t(lang, 'matchSource')}</label>
-    <input id="lf5" bind:value={editing.Match.source} placeholder="mibee-nvr / * (all)" />
+    <input id="lf5" bind:value={editing.Match.source} placeholder={`mibee-nvr · ${t(lang, 'anyPlaceholder')}`} />
 
     <label class="lbl" for="lf6">{t(lang, 'matchType')}</label>
-    <input id="lf6" bind:value={editing.Match.type} placeholder="health.lost / * (all)" />
+    <input id="lf6" bind:value={editing.Match.type} placeholder={`health.lost · ${t(lang, 'anyPlaceholder')}`} />
 
     <div class="field-grid">
       <div>
@@ -213,6 +296,78 @@
         <label class="lbl" for="lf8">{t(lang, 'priority')}</label>
         <input id="lf8" type="number" bind:value={editing.Priority} />
       </div>
+    </div>
+
+    <label class="lbl" for="lf8t">{t(lang, 'matchTags')}</label>
+    <input id="lf8t" bind:value={editing.TagsText} placeholder="zone=lab, rack=3" aria-describedby="lf8t-hint" />
+    <p class="hint" id="lf8t-hint">{t(lang, 'matchTagsHint')}</p>
+
+    <details class="expr-box" bind:open={exprOpen}>
+      <summary>{t(lang, 'matchExpr')}</summary>
+      <textarea id="lf8x" rows="2" class="code" spellcheck="false" bind:value={editing.Match.expr}
+        aria-label={t(lang, 'matchExpr')} aria-invalid={previewErr ? 'true' : undefined}
+        aria-describedby="lf8x-hint" placeholder="zone = lab and severity >= warning"></textarea>
+      {#if previewErr}
+        <div class="expr-err" role="alert">
+          <Icon name="alert" size={12} />
+          {tf(lang, previewErr.key, { detail: previewErr.detail })} · {tf(lang, 'exprErrAt', { col: previewErr.col })}
+          <code class="caret">{previewErr.before}<mark>▸</mark>{previewErr.after}</code>
+        </div>
+      {/if}
+      <p class="hint" id="lf8x-hint">{t(lang, 'matchExprHint')}</p>
+      <div class="ex-row">
+        <span class="hint">{t(lang, 'matchExprExamples')}</span>
+        {#each EXPR_EXAMPLES as ex}
+          <button type="button" class="chip clickable mono" onclick={() => (editing.Match.expr = ex)}>{ex}</button>
+        {/each}
+      </div>
+    </details>
+
+    <div class="pv" aria-live="polite">
+      <div class="pv-head">
+        <Icon name="eye" size={13} /> {t(lang, 'previewTitle')}
+        {#if preview && preview.scanned}<span class="hint">· {tf(lang, 'previewScope', { n: preview.scanned })}</span>{/if}
+        {#if previewBusy}<span class="hint">· {t(lang, 'previewChecking')}</span>{/if}
+      </div>
+      {#if preview}
+        {#if preview.scanned === 0}
+          <p class="hint">{t(lang, 'previewEmpty')}</p>
+        {:else}
+          <div class="pv-stats">
+            <span class="chip">{tf(lang, 'previewMatched', { n: preview.matched })}</span>
+            {#if preview.ranked && preview.matched > 0}
+              <span class="chip pv-ok">{tf(lang, 'previewWins', { n: preview.wins })}</span>
+              {#if preview.unrouted}<span class="chip">{tf(lang, 'previewUnrouted', { n: preview.unrouted })}</span>{/if}
+              {#if preview.shadowed}<span class="chip pv-warn">{tf(lang, 'previewShadowed', { n: preview.shadowed })}</span>{/if}
+            {/if}
+          </div>
+          {#if preview.takenFrom.length}
+            <p class="hint">{t(lang, 'previewTakenFrom')} {countList(preview.takenFrom)}</p>
+          {/if}
+          {#if preview.shadowedBy.length}
+            <p class="hint">↳ {countList(preview.shadowedBy)}</p>
+          {/if}
+          {#if preview.dead}<p class="hint pv-warn-text">{t(lang, 'previewDead')}</p>{/if}
+          {#if preview.allShadowed}<p class="hint pv-warn-text">{t(lang, 'previewAllShadowed')}</p>{/if}
+          {#if preview.samples.length}
+            <ul class="pv-samples">
+              {#each preview.samples.slice(0, 5) as s (s.id)}
+                <li>
+                  <span class="pv-dot" style="background:{sevColor(s.severity)}"></span>
+                  <span class="mono">{s.source}</span>
+                  <span class="muted">· {s.type} ·</span>
+                  <span class="pv-title">{s.title}</span>
+                  {#if preview.ranked}
+                    <span class="pv-to" class:pv-ok-text={s.wins}>→ {s.wins ? t(lang, 'previewSampleWins') : tf(lang, 'previewSampleKept', { rule: s.current || '—' })}</span>
+                  {/if}
+                </li>
+              {/each}
+            </ul>
+          {/if}
+        {/if}
+      {:else if !previewBusy && !previewErr}
+        <p class="hint">{t(lang, 'previewChecking')}</p>
+      {/if}
     </div>
 
     <!-- group heading, not a control label — the checkboxes below are
@@ -273,3 +428,28 @@
     {/snippet}
   </Modal>
 {/if}
+
+<style>
+  .expr-line { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; color: var(--ai); }
+  .expr-box { margin-top: 12px; border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 8px 10px; background: var(--bg); }
+  .expr-box summary { cursor: pointer; font-size: var(--fs-sm); color: var(--text-2); font-weight: 600; }
+  .expr-box[open] summary { margin-bottom: 8px; }
+  .expr-err { margin-top: 6px; padding: 6px 8px; border-radius: var(--radius-sm); background: var(--bad-soft); color: var(--bad); font-size: var(--fs-sm); display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+  .caret { font-family: var(--mono); color: var(--text); background: var(--bg-raised); padding: 1px 6px; border-radius: var(--radius-sm); white-space: pre; }
+  .caret mark { background: none; color: var(--bad); font-weight: 700; }
+  .ex-row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 6px; }
+  .ex-row .chip { font-family: var(--mono); background: var(--bg-raised); }
+  .pv { margin-top: 12px; padding: 8px 10px; border: 1px dashed var(--border-strong); border-radius: var(--radius-sm); }
+  .pv-head { display: flex; align-items: center; gap: 6px; font-size: var(--fs-sm); font-weight: 600; color: var(--text-2); }
+  .pv-head .hint { margin: 0; font-weight: 400; }
+  .pv-stats { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+  .chip.pv-ok { color: var(--ok); background: var(--ok-soft); border-color: transparent; }
+  .chip.pv-warn { color: var(--warn); background: var(--warn-soft); border-color: transparent; }
+  .pv-warn-text { color: var(--warn); }
+  .pv-samples { list-style: none; margin: 6px 0 0; padding: 0; display: grid; gap: 3px; font-size: var(--fs-sm); }
+  .pv-samples li { display: flex; align-items: center; gap: 5px; min-width: 0; }
+  .pv-dot { width: 7px; height: 7px; border-radius: 50%; flex: none; }
+  .pv-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; flex: 1; }
+  .pv-to { color: var(--muted); white-space: nowrap; }
+  .pv-ok-text { color: var(--ok); }
+</style>

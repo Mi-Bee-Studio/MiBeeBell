@@ -138,6 +138,41 @@ describe('api paths', () => {
     const r = await api.deliveryStats(24);
     expect(r.stats).toEqual([]);
   });
+
+  it('feedback sends the endpoint action vocabulary, not {useful}', async () => {
+    const bodies = [];
+    mockFetch(async (url, opts) => {
+      expect(url).toBe('api/v1/events/ev%2F1/feedback');
+      bodies.push(JSON.parse(opts.body));
+      return { ok: true, status: 200, json: async () => ({ status: 'recorded' }) };
+    });
+    await api.feedback('ev/1', true);
+    await api.feedback('ev/1', false);
+    expect(bodies).toEqual([{ action: 'confirm' }, { action: 'false_positive' }]);
+  });
+
+  it('getEvent and previewRule hit their endpoints', async () => {
+    const seen = [];
+    mockFetch(async (url, opts) => {
+      seen.push(`${opts.method} ${url}`);
+      return { ok: true, status: 200, json: async () => ({}) };
+    });
+    await api.getEvent('e 1');
+    await api.previewRule({ match: { expr: 'zone = lab' } });
+    expect(seen).toEqual(['GET api/v1/events/e%201', 'POST api/v1/rules/preview']);
+  });
+
+  it('non-2xx errors carry the structured error body', async () => {
+    mockFetch(async () => ({
+      ok: false,
+      status: 400,
+      json: async () => ({ error: { code: 'bad_expr', message: 'expr: expected_value at 6', expr_code: 'expected_value', pos: 6 } }),
+    }));
+    const err = await api.previewRule({}).catch((e) => e);
+    expect(err.message).toBe('expr: expected_value at 6');
+    expect(err.status).toBe(400);
+    expect(err.body).toMatchObject({ code: 'bad_expr', expr_code: 'expected_value', pos: 6 });
+  });
 });
 
 describe('session-loss bus (401 → login)', () => {
