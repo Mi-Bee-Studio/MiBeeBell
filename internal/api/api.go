@@ -20,6 +20,7 @@ import (
 	"github.com/Mi-Bee-Studio/MiBeeBell/internal/auth"
 	"github.com/Mi-Bee-Studio/MiBeeBell/internal/channel"
 	"github.com/Mi-Bee-Studio/MiBeeBell/internal/config"
+	"github.com/Mi-Bee-Studio/MiBeeBell/internal/digest"
 	"github.com/Mi-Bee-Studio/MiBeeBell/internal/ingest/webhook"
 	"github.com/Mi-Bee-Studio/MiBeeBell/internal/pipeline"
 	"github.com/Mi-Bee-Studio/MiBeeBell/internal/rule"
@@ -40,10 +41,10 @@ type Handler struct {
 	aiStatusFn      func() pipeline.AIStatusSnapshot // /api/v1/ai/status source (may be nil)
 	aiQueryFn       func(ctx context.Context, q string, sources []string) (ai.QueryFilter, error)
 	aiCorrelateFn   func(ctx context.Context, clusters []ai.CorrelateCluster)
-	ingestTokensReg *webhook.Registry                      // hot ingest-token registry (may be nil)
-	digestTick      func(ctx context.Context, manual bool) // daily-digest trigger (settings test button; may be nil)
-	baseCfg         *config.Config                         // settings API source of truth
-	cfgPath         string                                 // yaml path the settings API persists to
+	ingestTokensReg *webhook.Registry                                        // hot ingest-token registry (may be nil)
+	digestTick      func(ctx context.Context, manual bool) digest.TickResult // daily-digest trigger (settings test button; may be nil)
+	baseCfg         *config.Config                                           // settings API source of truth
+	cfgPath         string                                                   // yaml path the settings API persists to
 }
 
 // Config assembles the handler.
@@ -58,10 +59,10 @@ type Config struct {
 	AIStatus        func() pipeline.AIStatusSnapshot // /api/v1/ai/status source
 	AIQuery         func(ctx context.Context, q string, sources []string) (ai.QueryFilter, error)
 	AICorrelate     func(ctx context.Context, clusters []ai.CorrelateCluster)
-	IngestTokens    *webhook.Registry                      // hot ingest-token registry
-	DigestTick      func(ctx context.Context, manual bool) // manual digest trigger for the settings test button
-	BaseCfg         *config.Config                         // settings API source of truth
-	CfgPath         string                                 // yaml path for settings persistence
+	IngestTokens    *webhook.Registry                                        // hot ingest-token registry
+	DigestTick      func(ctx context.Context, manual bool) digest.TickResult // manual digest trigger for the settings test button (reports sent/skipped)
+	BaseCfg         *config.Config                                           // settings API source of truth
+	CfgPath         string                                                   // yaml path for settings persistence
 }
 
 // New builds the handler.
