@@ -25,7 +25,7 @@ APP_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 APP_HOME=""
 for cand in "${APP_ROOT}/target" "${APP_ROOT}" "${APP_ROOT}/app"; do
     if [ -x "${cand}/bin/mibee-bell" ]; then
-        APP_HOME="$(readlink -f "${cand}") && break
+        APP_HOME="$(readlink -f "${cand}")" && break
     fi
 done
 APP_BIN="${APP_HOME}/bin/mibee-bell"

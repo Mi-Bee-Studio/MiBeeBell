@@ -39,6 +39,7 @@ sed -i -E "s/^platform[[:space:]]*=.*/platform              = ${FN_PLATFORM}/" "
 grep -E "^(version|platform)" "${OUT}/manifest"
 cp "${HERE}/cmd/main" "${OUT}/cmd/main"
 chmod +x "${OUT}/cmd/main"
+bash -n "${OUT}/cmd/main"   # never pack a broken start script
 for hook in install_init install_callback uninstall_init uninstall_callback \
             upgrade_init upgrade_callback config_init config_callback; do
   printf '#!/bin/bash\nexit 0\n' > "${OUT}/cmd/${hook}"
