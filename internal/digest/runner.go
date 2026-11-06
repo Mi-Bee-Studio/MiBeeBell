@@ -53,8 +53,8 @@ func (r *Runner) Run(ctx context.Context) {
 
 // Tick runs one due-check (manual = the settings test button: force-send
 // without consuming the day's delivery-once slot).
-// TickResult reports what one tick did — the settings test button surfaces
-// this instead of assuming "sent".
+// TickResult is what one tick did; the settings test button surfaces it
+// instead of assuming "sent".
 type TickResult struct {
 	Sent    bool
 	Skipped string // "" when delivered: "min_count" | "no_channel" | "not_due" | "error"
