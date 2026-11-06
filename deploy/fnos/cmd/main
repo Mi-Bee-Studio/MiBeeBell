@@ -1,9 +1,9 @@
 #!/bin/bash
 
 # MiBeeBell native start/stop script (fnpack native template).
-# Program: <app dir>/bin/mibee-bell — derived from this script's location
-#           (the app store can live on ANY volume, e.g. /vol1, /vol2, ...,
-#           so the install path must never be hardcoded).
+# Program: <app content root>/bin/mibee-bell — derived from this script's
+#           location (see the APP_HOME probe below): the store can live on
+#           any volume and the content root differs by install method.
 # Data:    ${TRIM_PKGVAR} (e.g. /vol1/@appdata/mibee-bell).
 #
 # First boot generates a minimal config (listen :9080, management password
@@ -14,8 +14,21 @@
 
 LOG_FILE="${TRIM_PKGVAR}/info.log"
 PID_FILE="${TRIM_PKGVAR}/app.pid"
-APP_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-APP_BIN="${APP_DIR}/bin/mibee-bell"
+# The install location must be derived, never hardcoded (the store can live
+# on any volume, and layouts differ by install method/version): the script
+# sits at <app root>/cmd/main; the fnpack app/ subtree is under target/
+# (CLI fpk installs — target may be a symlink into the @appcenter store),
+# directly at the root (older layouts), or under app/ (raw fnpack project).
+# The socket belongs at the same content root the gateway serves ui/config
+# from (ui/config declares gatewaySocket as a relative name).
+APP_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+APP_HOME=""
+for cand in "${APP_ROOT}/target" "${APP_ROOT}" "${APP_ROOT}/app"; do
+    if [ -x "${cand}/bin/mibee-bell" ]; then
+        APP_HOME="$(readlink -f "${cand}") && break
+    fi
+done
+APP_BIN="${APP_HOME}/bin/mibee-bell"
 CONFIG_FILE="${TRIM_PKGVAR}/bell.yaml"
 
 CMD="${APP_BIN} -config ${CONFIG_FILE}"
@@ -32,9 +45,9 @@ server:
   listen: ":9080"
   # fnOS unified gateway: desktop-embedded access goes through this socket
   # (login-free, gateway-verified identity); direct :9080 access still
-  # requires the management JWT password. The gateway expects it inside
-  # the app directory (gatewaySocket: "app.sock"), wherever that volume is.
-  unix_socket: "${APP_DIR}/app.sock"
+  # requires the management JWT password. It lives at the app content root
+  # the gateway serves (ui/config declares gatewaySocket as a relative name).
+  unix_socket: "${APP_HOME}/app.sock"
 storage:
   path: "${TRIM_PKGVAR}/bell.db"
 EOF
