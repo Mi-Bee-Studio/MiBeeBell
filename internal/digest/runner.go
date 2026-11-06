@@ -53,22 +53,32 @@ func (r *Runner) Run(ctx context.Context) {
 
 // Tick runs one due-check (manual = the settings test button: force-send
 // without consuming the day's delivery-once slot).
-func (r *Runner) Tick(ctx context.Context, manual bool) {
+// TickResult is what one tick did; the settings test button surfaces it
+// instead of assuming "sent".
+type TickResult struct {
+	Sent    bool
+	Skipped string // "" when delivered: "min_count" | "no_channel" | "not_due" | "error"
+	Count   int    // notifications in the window
+}
+
+// Tick runs one due-check (manual = the settings test button: force-send
+// without consuming the day's delivery-once slot).
+func (r *Runner) Tick(ctx context.Context, manual bool) TickResult {
 	cfg := r.cfgFn()
 	now := r.clock()
 	lastDay, err := r.db.GetDigestLastDay(ctx)
 	if err != nil {
 		r.log.Warn("digest state read failed", "err", err)
-		return
+		return TickResult{Skipped: "error"}
 	}
 	if !manual && !ShouldSend(cfg, now, r.loc, lastDay) {
-		return
+		return TickResult{Skipped: "not_due"}
 	}
 	fromMS, toMS := DayWindow(now, r.loc)
 	rows, err := r.db.ListNotifications(ctx, store.NotificationFilter{Since: fromMS, Before: toMS, Limit: 500})
 	if err != nil {
 		r.log.Warn("digest window query failed", "err", err)
-		return
+		return TickResult{Skipped: "error"}
 	}
 	msg := Build(cfg, rows, time.UnixMilli(fromMS), r.loc)
 	if msg == nil {
@@ -76,18 +86,22 @@ func (r *Runner) Tick(ctx context.Context, manual bool) {
 		if manual {
 			r.log.Info("digest test: nothing to send")
 		}
-		return
+		return TickResult{Skipped: "min_count", Count: len(rows)}
 	}
 	channels, err := r.db.ListChannels(ctx)
 	if err != nil {
 		r.log.Warn("digest channel list failed", "err", err)
-		return
+		return TickResult{Skipped: "error"}
 	}
 	sent := Send(ctx, channels, cfg.Channels, *msg)
 	r.log.Info("digest delivered", "notifications", len(rows), "channels", sent)
+	if sent == 0 {
+		return TickResult{Skipped: "no_channel", Count: len(rows)}
+	}
 	if !manual {
 		if err := r.db.MarkDigestSent(ctx, now.In(r.loc).Format("2006-01-02"), now.UnixMilli()); err != nil {
 			r.log.Warn("digest state write failed", "err", err)
 		}
 	}
+	return TickResult{Sent: true, Count: len(rows)}
 }

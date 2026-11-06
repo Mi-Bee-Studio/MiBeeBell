@@ -184,3 +184,40 @@ func TestEdgeBranches(t *testing.T) {
 		[]string{"weird"}, *msg)
 	assert.Equal(t, 0, sent)
 }
+
+// TestTickResultReporting pins the honest test-button contract: Tick must
+// report skipped+reason (not only log it) so the settings test endpoint can
+// answer what actually happened instead of an unconditional "sent".
+func TestTickResultReporting(t *testing.T) {
+	db := openDB(t)
+	ctx := context.Background()
+	loc := time.FixedZone("CST", 8*3600)
+	now := time.Date(2026, 11, 6, 20, 0, 0, 0, loc)
+	clk := now
+	r := NewRunner(db, "Asia/Shanghai", slog.Default(), func() Config {
+		return Config{Enabled: true, Hour: 8, MinCount: 0, Channels: []string{"sink"}}
+	}).WithClock(func() time.Time { return clk })
+
+	// empty yesterday window → min_count, never a silent "sent"
+	res := r.Tick(ctx, true)
+	assert.False(t, res.Sent)
+	assert.Equal(t, "min_count", res.Skipped)
+	assert.Zero(t, res.Count)
+
+	// window now has a notification but no channels exist → no_channel
+	yday := time.Date(2026, 11, 5, 10, 0, 0, 0, loc)
+	ev := &bellapi.Event{ID: "ev-tickres-1", Source: "mibee-nvr", Type: "health.lost",
+		Severity: "error", Title: "离线", DedupKey: "dk-tr", FiredAt: yday}
+	require.NoError(t, db.InsertEvent(ctx, ev))
+	require.NoError(t, db.InsertNotification(ctx, &store.Notification{
+		ID: "n-tr1", EventID: ev.ID, Severity: "error", Source: "mibee-nvr", Title: "离线", CreatedAt: yday}))
+	res = r.Tick(ctx, true)
+	assert.False(t, res.Sent)
+	assert.Equal(t, "no_channel", res.Skipped)
+	assert.Equal(t, 1, res.Count)
+
+	// scheduled (non-manual) run before the due hour → not_due
+	clk = time.Date(2026, 11, 6, 7, 0, 0, 0, loc)
+	res = r.Tick(ctx, false)
+	assert.Equal(t, "not_due", res.Skipped)
+}

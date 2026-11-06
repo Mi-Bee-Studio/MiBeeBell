@@ -1,15 +1,24 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/Mi-Bee-Studio/MiBeeBell/internal/auth"
+	"github.com/Mi-Bee-Studio/MiBeeBell/internal/config"
+	"github.com/Mi-Bee-Studio/MiBeeBell/internal/digest"
+	"github.com/Mi-Bee-Studio/MiBeeBell/internal/store"
+	"github.com/Mi-Bee-Studio/MiBeeBell/pkg/bellapi"
 )
 
 func sectionReq(t *testing.T, mux http.Handler, token, method, path, body string) (*httptest.ResponseRecorder, map[string]any) {
@@ -237,4 +246,40 @@ func TestSettingsDigest(t *testing.T) {
 
 	w5, _ := sectionReq(t, mux, token, http.MethodPost, "/api/v1/settings/digest/test", "")
 	assert.Equal(t, http.StatusServiceUnavailable, w5.Code, "测试实例未接 runner→503（装配态）")
+}
+
+// TestDigestTestEndpointReportsOutcome pins the honest test-button response:
+// {"status":"sent"} only when the tick really delivered, otherwise
+// {"status":"skipped","reason":...} for the UI to surface.
+func TestDigestTestEndpointReportsOutcome(t *testing.T) {
+	db, _, _ := newTestAPI(t) // full mux, but no digest runner wired yet
+	// one notification in yesterday's window, but no channels exist
+	yday := time.Now().Add(-26 * time.Hour)
+	require.NoError(t, db.InsertEvent(context.Background(), &bellapi.Event{
+		ID: "ev-dt1", Source: "mibee-nvr", Type: "t", Severity: "error",
+		Title: "t", DedupKey: "dk-dt", FiredAt: yday, CreatedAt: yday}))
+	require.NoError(t, db.InsertNotification(context.Background(), &store.Notification{
+		ID: "n-dt1", EventID: "ev-dt1", Severity: "error", Source: "mibee-nvr", Title: "t", Body: "b", CreatedAt: yday}))
+	hash, err := config.HashPassword("pw123")
+	require.NoError(t, err)
+	am := auth.New(hash, "test")
+	runner := digest.NewRunner(db, "Asia/Shanghai", slog.Default(),
+		func() digest.Config {
+			return digest.Config{Enabled: true, Hour: 8, Channels: []string{"sink"}, MinCount: 0}
+		})
+	h2 := New(Config{DB: db, Hub: NewHub(8), Password: hash, Auth: am, DigestTick: runner.Tick})
+	mux := http.NewServeMux()
+	h2.Register(mux)
+	login := httptest.NewRequest(http.MethodPost, "/api/v1/auth/login", strings.NewReader(`{"password":"pw123"}`))
+	lw := httptest.NewRecorder()
+	mux.ServeHTTP(lw, login)
+	require.Equal(t, http.StatusOK, lw.Code)
+	var lr struct{ Token string }
+	require.NoError(t, json.Unmarshal(lw.Body.Bytes(), &lr))
+
+	// no channels exist → the real runner reports no_channel, not "sent"
+	w, got := sectionReq(t, mux, lr.Token, http.MethodPost, "/api/v1/settings/digest/test", "")
+	require.Equal(t, http.StatusOK, w.Code)
+	assert.Equal(t, "skipped", got["status"])
+	assert.Equal(t, "no_channel", got["reason"])
 }
