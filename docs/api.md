@@ -207,6 +207,7 @@ GET /api/stream?token=<stream_token>&since=<unix-ms>
   - `silence` / `escalation` —— 窗口生效/升级触发（UI 实时徽标）
   - `ai_gate` —— ADR-036 AI 管道介入审计（shadow 或执行中的每次抑制/聚合/分发判断，数据流图 AI 节点实时消费）
 - 断线重连：客户端带 `Last-Event-ID` **请求头**（服务端按通知 id 续传）；服务端保留内存环形缓冲最近 512 条。`since=` 查询参数未实现。
+- 流上的注释行（以 `:` 开头，EventSource 自动忽略）：连接建立即刻写一行 `: connected`（让会缓冲到首个正文字节的反向代理——如 NAS 桌面网关——立刻放行响应头，客户端不必等到首个心跳才进入"实时"）；此后每 15 秒一行 `: ping` 保活。
 
 ## 3.1 通知对象（完整样例）
 

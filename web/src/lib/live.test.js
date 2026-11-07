@@ -1,5 +1,20 @@
 import { describe, it, expect } from 'vitest';
-import { streamURL, backoffMs } from './live.js';
+import { streamURL, backoffMs, liveChipState } from './live.js';
+
+describe('liveChipState', () => {
+  it('connected reads live — including a view mounted after the stream came up', () => {
+    // the regression: a page opened after connect got no status event and
+    // showed "offline" while live events kept arriving
+    expect(liveChipState({ connected: true, seen: false, lastEventId: 0 })).toBe('on');
+  });
+  it('before any status of this session: connecting, not an outage', () => {
+    expect(liveChipState({ connected: false, seen: false, lastEventId: 0 })).toBe('connecting');
+  });
+  it('dropped after events flowed: reconnecting; never got going: off', () => {
+    expect(liveChipState({ connected: false, seen: true, lastEventId: 42 })).toBe('reconnecting');
+    expect(liveChipState({ connected: false, seen: true, lastEventId: 0 })).toBe('off');
+  });
+});
 
 describe('streamURL', () => {
   it('builds a relative gateway-safe URL with encoded token', () => {

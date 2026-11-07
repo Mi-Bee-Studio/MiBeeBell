@@ -4,7 +4,7 @@
   import { t } from '../lib/i18n.js';
   import { relTime, absTime, parseTs } from '../lib/time.js';
   import { toast } from '../lib/toast.js';
-  import { live } from '../lib/live.js';
+  import { live, liveChipState } from '../lib/live.js';
   import { pascal, filterNotifications, overviewStats } from '../lib/notifFilter.js';
   import SeverityBadge from '../components/SeverityBadge.svelte';
   import EmptyState from '../components/EmptyState.svelte';
@@ -95,7 +95,11 @@
   let tested = new Set();          // feedback already sent (event ids)
   let pollTimer = null;
   let now = $state(Date.now());
-  let liveOn = $state(false);
+  // stream chip: seeded from the shared bus (this view may mount long after
+  // the stream connected — no new status event will come), then tracked
+  let liveOn = $state(live.connected);
+  let liveSeen = $state(live.connected);
+  let liveChip = $derived(liveChipState({ connected: liveOn, seen: liveSeen, lastEventId: live.lastEventId }));
 
   // Setup checklist (onboarding UX): the four milestones with jump
   // links, derived from the real lists. Loaded while incomplete — a
@@ -271,7 +275,8 @@
 
   // SSE: live insert + delivery refresh for the open card.
   const unsubLive = live.subscribe((ev) => {
-    if (ev.kind === "status") liveOn = ev.connected;
+    if (ev.kind === "status") { liveOn = ev.connected; liveSeen = true; }
+    if (ev.kind === 'reconnect') liveSeen = true;
     if (ev.kind === 'notification' && ev.data) {
       const d = ev.data;
       if (!notifications.some((n) => pascal(n, 'ID') === (d.ID ?? d.id))) {
@@ -301,13 +306,13 @@
   <div>
     <h1><Icon name="bell" size={19} /> {t(lang, 'navHistory')}</h1>
     <div class="sub">
-      {#if liveOn}<span class="chip accent"><Icon name="zap" size={12} /> {t(lang, 'liveOn')}</span>
-      {:else}<span class="chip">{t(lang, live.lastEventId ? 'liveReconnecting' : 'liveOff')}</span>{/if}
+      {#if liveChip === 'on'}<span class="chip accent"><Icon name="zap" size={12} /> {t(lang, 'liveOn')}</span>
+      {:else}<span class="chip">{t(lang, { connecting: 'liveConnecting', reconnecting: 'liveReconnecting', off: 'liveOff' }[liveChip])}</span>{/if}
     </div>
   </div>
   <div class="row">
     <button onclick={markAllRead} disabled={unreadCountStat === 0}>{t(lang, 'markAllRead')}</button>
-    <div class="seg">
+    <div class="seg seg-wrap">
       {#each [['30m','silence30m'],['1h','silence1h'],['6h','silence6h'],['24h','silence24h']] as [d, k]}
         <button onclick={() => askSilence(d)}>{t(lang, k)}</button>
       {/each}

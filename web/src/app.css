@@ -155,6 +155,10 @@ h1 svg.icon, .brand svg.icon { color: var(--accent); }
 .seg { display: inline-flex; background: var(--bg-raised); border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 2px; gap: 2px; }
 .seg button { border: none; background: transparent; padding: 5px 11px; border-radius: 6px; font-size: var(--fs-sm); }
 .seg button.on { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+/* a segment that may be wider than a phone row wraps inside its own box
+   instead of pushing the page into horizontal scroll */
+.seg.seg-wrap { flex-wrap: wrap; max-width: 100%; }
+.seg.seg-wrap button { flex: 1 1 auto; }
 
 /* ── notification list ──────────────────────────────────────────── */
 .notif-list { display: flex; flex-direction: column; gap: var(--sp-2); }
