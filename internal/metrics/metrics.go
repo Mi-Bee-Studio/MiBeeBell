@@ -26,6 +26,14 @@ var (
 		Name: "bell_notifications_total", Help: "Notifications created, by severity.",
 	}, []string{"severity"})
 
+	// CooldownDeferrals counts firings that re-opened an alert inside a
+	// cooldown window, by outcome: deferred (held until the window end),
+	// delivered, cancelled (a resolve came first) or discarded (silenced,
+	// no matching rule any more, or dropped by a later stage at delivery).
+	CooldownDeferrals = promauto.NewCounterVec(prometheus.CounterOpts{
+		Name: "bell_cooldown_deferrals_total", Help: "Re-opened alerts held by a cooldown window, by outcome (deferred|delivered|cancelled|discarded).",
+	}, []string{"outcome"})
+
 	// Deliveries counts delivery attempts, by channel and status.
 	Deliveries = promauto.NewCounterVec(prometheus.CounterOpts{
 		Name: "bell_deliveries_total", Help: "Delivery attempts, by channel and status.",

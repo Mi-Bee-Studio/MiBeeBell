@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/Mi-Bee-Studio/MiBeeBell/internal/config"
+	"github.com/Mi-Bee-Studio/MiBeeBell/internal/metrics"
 	"github.com/Mi-Bee-Studio/MiBeeBell/internal/render"
 	"github.com/Mi-Bee-Studio/MiBeeBell/internal/rule"
 	"github.com/Mi-Bee-Studio/MiBeeBell/internal/store"
@@ -48,6 +49,13 @@ type Runner struct {
 	preDispt  []string
 	procs     map[string]bellapi.Processor
 	cooldown  *cooldownGate
+	dedup     *dedupGate
+	budget    time.Duration // per deferred delivery (Config.EventBudget)
+
+	// runMu serializes Handle and deferred deliveries: the gates share the
+	// per-run State (the current rule), so two pipeline runs must never
+	// interleave — the bus consumer and the deferral sweep both take it.
+	runMu sync.Mutex
 }
 
 // Config assembles the Runner.
@@ -73,6 +81,9 @@ type Config struct {
 	GateAnalyzer bellapi.Analyzer
 	GateMinConf  float64 // 0 = ADR-036 default 0.8
 	GateHub      GateHub
+	// EventBudget caps one deferred delivery (main passes the same
+	// per-event ceiling the bus sink applies to Handle); 0 = unbounded.
+	EventBudget time.Duration
 }
 
 // NewRunner builds a Runner with the default chain.
@@ -116,11 +127,12 @@ func NewRunner(cfg Config) *Runner {
 	// multiple runners with different clocks coexist in tests).
 	silenceGate := newSilenceGate(silences, logger, clock)
 	cooldownGate := newCooldownGate(cfg.Store, logger, clock)
+	dedupGate := newDedupGate(cfg.Store, time.Minute, clock)
 	procs := map[string]bellapi.Processor{
 		"ewma_tagger":         newEWMATagger(0.3, clock),
 		"silence":             silenceGate,
 		"persist_filter":      newPersistFilter(10*time.Minute, 3, clock),
-		"dedup":               newDedupGate(cfg.Store, time.Minute, clock),
+		"dedup":               dedupGate,
 		"cooldown":            cooldownGate,
 		"simagg":              newSimAgg(time.Minute, 0.85),
 		"common_cause":        newCommonCause(time.Minute, 3),
@@ -159,7 +171,7 @@ func NewRunner(cfg Config) *Runner {
 		state: NewState(clock), esc: cfg.Esc, onNotify: cfg.OnNotify,
 		rulesTTL: ttl, silences: silences, gates: runnerGates,
 		preRoute: pre, postRoute: post, preDispt: pred,
-		procs: procs, cooldown: cooldownGate,
+		procs: procs, cooldown: cooldownGate, dedup: dedupGate, budget: cfg.EventBudget,
 	}
 }
 
@@ -220,6 +232,9 @@ func (r *Runner) GatesConfig() config.AIGates {
 // Handle processes one event. It must not panic: recovery falls back to a
 // degraded-mode notification (pipeline failure must not swallow alerts).
 func (r *Runner) Handle(ctx context.Context, ev *bellapi.Event) {
+	r.runMu.Lock()
+	defer r.runMu.Unlock()
+
 	// one span per event (ADR-033): the whole gate chain + notify/dispatch
 	// tree hangs off it; noop when OTel is disabled.
 	ctx, span := otel.Tracer("mibee-bell/pipeline").Start(ctx, "bell.pipeline",
@@ -273,13 +288,20 @@ func (r *Runner) Handle(ctx context.Context, ev *bellapi.Event) {
 		}
 	}
 
+	r.pass(ctx, ev, rl)
+}
+
+// pass is the tail every surviving event shares: record the cooldown pass
+// (persisted rule-level anchor + in-process per-key memory), then create
+// the notification.
+func (r *Runner) pass(ctx context.Context, ev *bellapi.Event, rl *rule.Rule) {
 	if r.store != nil {
 		if err := r.store.UpdateRuleLastTriggered(ctx, rl.ID, r.clock()); err != nil {
 			r.logger.Warn("cooldown anchor persist failed", "rule", rl.Name, "err", err)
 		}
 	}
 	if r.cooldown != nil {
-		r.cooldown.MarkPassed(rl.ID, ev.SourceRef, r.clock())
+		r.cooldown.MarkPassed(rl.ID, ev, r.clock())
 	}
 
 	r.notify(ctx, ev, rl, false)
@@ -347,13 +369,23 @@ func (r *Runner) pickRule(ctx context.Context, ev *bellapi.Event) *rule.Rule {
 }
 
 // handleResolved: resolved events bypass dedup/cooldown (design §2.3),
-// cancel pending escalations, and only pass the silence gate.
+// close the dedup occurrence, cancel pending escalations and any held
+// re-opening of the same key, and only pass the silence gate.
 func (r *Runner) handleResolved(ctx context.Context, ev *bellapi.Event, rl *rule.Rule) {
+	if r.dedup != nil {
+		r.dedup.Forget(ev.DedupKey)
+	}
 	if r.store != nil {
 		if n, err := r.store.CancelEscalationsByKey(ctx, ev.DedupKey); err != nil {
 			r.logger.Warn("cancel escalations failed", "dedup_key", ev.DedupKey, "err", err)
 		} else if n > 0 {
 			r.logger.Info("escalations cancelled by resolve", "dedup_key", ev.DedupKey, "count", n)
+		}
+		if ok, err := r.store.CancelCooldownDeferral(ctx, ev.DedupKey); err != nil {
+			r.logger.Warn("cancel cooldown deferral failed", "dedup_key", ev.DedupKey, "err", err)
+		} else if ok {
+			metrics.CooldownDeferrals.WithLabelValues("cancelled").Inc()
+			r.logger.Info("deferred re-opening cancelled by resolve", "dedup_key", ev.DedupKey)
 		}
 	}
 	if !rl.NotifyResolved {
@@ -363,6 +395,147 @@ func (r *Runner) handleResolved(ctx context.Context, ev *bellapi.Event, rl *rule
 		return
 	}
 	r.notify(ctx, ev, rl, false)
+}
+
+// ── cooldown deferrals (re-opened alerts held until the window ends) ───
+
+// DeferredSweepInterval is how often RunDeferred looks for due cooldown
+// deferrals: a held re-opening reaches the channels at most this long
+// after its window ends.
+const DeferredSweepInterval = 15 * time.Second
+
+// deferredBatch bounds one sweep; the next tick picks up the rest.
+const deferredBatch = 50
+
+// RunDeferred sweeps due cooldown deferrals every interval until ctx is
+// done (main runs it next to the escalation sweeper).
+func (r *Runner) RunDeferred(ctx context.Context, interval time.Duration) {
+	if interval <= 0 {
+		interval = DeferredSweepInterval
+	}
+	t := time.NewTicker(interval)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+			if err := r.SweepDeferred(ctx); err != nil {
+				r.logger.Warn("cooldown deferral sweep failed", "err", err)
+			}
+		}
+	}
+}
+
+// SweepDeferred delivers every cooldown deferral that is due once.
+func (r *Runner) SweepDeferred(ctx context.Context) error {
+	if r.store == nil {
+		return nil
+	}
+	due, err := r.store.DueCooldownDeferrals(ctx, r.clock(), deferredBatch)
+	if err != nil {
+		return err
+	}
+	for _, d := range due {
+		r.deliverDeferred(ctx, d)
+	}
+	return nil
+}
+
+// deliverDeferred resumes a held re-opening where the cooldown stopped it:
+// the silence gate is consulted again (a maintenance window may have begun
+// meanwhile), then the stages chained after the cooldown and pre-dispatch
+// run exactly as for a live event. The rule is picked afresh — edits made
+// during the window apply. Serialized with Handle (runMu). The delivery is
+// detached from the sweep's cancellation: once claimed (row deleted) it
+// must finish even if shutdown begins, bounded only by the event budget.
+func (r *Runner) deliverDeferred(ctx context.Context, d store.CooldownDeferral) {
+	r.runMu.Lock()
+	defer r.runMu.Unlock()
+
+	ctx = context.WithoutCancel(ctx)
+	if r.budget > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, r.budget)
+		defer cancel()
+	}
+	ctx, span := otel.Tracer("mibee-bell/pipeline").Start(ctx, "bell.pipeline.deferred",
+		trace.WithAttributes(
+			attribute.String("bell.event_id", d.EventID),
+			attribute.String("bell.dedup_key", d.DedupKey),
+		))
+	defer span.End()
+
+	// claim first: a resolve may have cancelled it, or a newer firing of the
+	// key replaced the event (the next sweep delivers that one instead)
+	claimed, err := r.store.ClaimCooldownDeferral(ctx, d.DedupKey, d.EventID)
+	if err != nil {
+		r.logger.Warn("claim cooldown deferral failed, retrying next sweep", "dedup_key", d.DedupKey, "err", err)
+		return
+	}
+	if !claimed {
+		return
+	}
+	discard := func(why string) {
+		metrics.CooldownDeferrals.WithLabelValues("discarded").Inc()
+		r.logger.Info("deferred re-opening discarded", "dedup_key", d.DedupKey, "event_id", d.EventID, "reason", why)
+	}
+	ev, err := r.store.GetEvent(ctx, d.EventID)
+	if err != nil {
+		discard("event gone: " + err.Error())
+		return
+	}
+
+	defer func() {
+		if p := recover(); p != nil {
+			r.logger.Error("deferred delivery panic, falling back to degraded notify",
+				"event_id", ev.ID, "panic", p)
+			r.degradedNotify(ctx, ev)
+		}
+	}()
+
+	if seen, err := r.store.LastNotifiedState(ctx, d.DedupKey); err == nil && seen == store.NotifiedFiring {
+		discard("already shown firing")
+		return
+	}
+	rl := r.pickRule(ctx, ev)
+	if rl == nil {
+		discard("no rule matches any more")
+		return
+	}
+	r.state.SetRule(rl)
+	span.SetAttributes(attribute.String("bell.rule", rl.Name))
+	if r.runProcessor(ctx, "silence", ev) {
+		discard("silenced")
+		return
+	}
+	for _, name := range r.stagesAfterCooldown() {
+		if r.runProcessor(ctx, name, ev) {
+			discard("dropped by " + name)
+			return
+		}
+	}
+	for _, name := range r.preDispt {
+		if r.runProcessor(ctx, name, ev) {
+			discard("dropped by " + name)
+			return
+		}
+	}
+	metrics.CooldownDeferrals.WithLabelValues("delivered").Inc()
+	r.logger.Info("deferred re-opening delivered", "dedup_key", d.DedupKey, "event_id", ev.ID, "rule", rl.Name)
+	r.pass(ctx, ev, rl)
+}
+
+// stagesAfterCooldown are the post-route stages a deferred event still
+// owes: whatever is chained after the cooldown gate (ADR-028 appends — AI
+// suppress, post_route http_enrich instances).
+func (r *Runner) stagesAfterCooldown() []string {
+	for i, name := range r.postRoute {
+		if name == "cooldown" {
+			return r.postRoute[i+1:]
+		}
+	}
+	return nil
 }
 
 // notifyLang resolves the notification language: the sender's envelope
@@ -382,8 +555,9 @@ func (r *Runner) notify(ctx context.Context, ev *bellapi.Event, rl *rule.Rule, e
 		Severity: ev.Severity, Title: ev.Title, Body: ev.Body,
 		Lang: notifyLang(ev.Lang, r.lang), Escalated: escalated,
 		SnapshotURL: ev.SnapshotURL, Source: ev.Source, SourceRef: ev.SourceRef,
-		AIStatus: ev.Tags["ai_degraded"], // ADR-032 annotation, "" when healthy
-		TraceID:  telemetry.TraceID(ctx), // ADR-033 trace correlation
+		AIStatus:  ev.Tags["ai_degraded"], // ADR-032 annotation, "" when healthy
+		TraceID:   telemetry.TraceID(ctx), // ADR-033 trace correlation
+		CreatedAt: r.clock(),              // pipeline clock: same timeline as the gate windows
 	}
 	if rl != nil {
 		n.RuleID = rl.ID
@@ -415,6 +589,7 @@ func (r *Runner) degradedNotify(ctx context.Context, ev *bellapi.Event) {
 		Body:        fmt.Sprintf("%s\n(pipeline degraded: notification bypassed all gates)\n%s", ev.Body, ev.Source),
 		Lang:        r.lang,
 		SnapshotURL: ev.SnapshotURL, Source: ev.Source, SourceRef: ev.SourceRef,
+		CreatedAt: r.clock(),
 	}
 	if r.store != nil {
 		if err := r.store.InsertNotification(ctx, n); err != nil {

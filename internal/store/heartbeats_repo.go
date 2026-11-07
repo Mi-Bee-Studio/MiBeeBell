@@ -89,18 +89,26 @@ func (d *DB) GetHeartbeatWatch(ctx context.Context, tokenID int64) (*HeartbeatWa
 }
 
 // TouchHeartbeat records a beat (state → ok) and reports whether this beat
-// RECOVERED a previously alerted watch. The pre-state read and the upsert
-// are not one transaction: a same-token race can at worst double-report a
-// recovery, and both resolved events share the dedup key so the pipeline's
-// dedup gate absorbs the duplicate — cheap insurance for a cold path.
+// RECOVERED a previously alerted watch. The recovery claim is a single
+// conditional UPDATE (alerted → ok): concurrent beats of a recovering
+// source race on it and exactly one wins, so one outage publishes exactly
+// one resolved event — resolves bypass the dedup gate, so a duplicate
+// would reach the channels as a second "recovered" message.
 func (d *DB) TouchHeartbeat(ctx context.Context, tokenID int64) (recovered bool, err error) {
-	var pre string
-	err = d.QueryRowContext(ctx, d.Rebind(
-		`SELECT COALESCE(state, 'ok') FROM heartbeat_state WHERE token_id = ?`), tokenID).Scan(&pre)
-	if err != nil && !errors.Is(err, sql.ErrNoRows) {
-		return false, fmt.Errorf("touch heartbeat pre-read: %w", err)
+	now := nowMS()
+	res, err := d.ExecContext(ctx, d.Rebind(`
+		UPDATE heartbeat_state SET last_beat_ms = ?, state = 'ok', alerted_at_ms = 0
+		WHERE token_id = ? AND state = 'alerted'`), now, tokenID)
+	if err != nil {
+		return false, fmt.Errorf("touch heartbeat recovery claim: %w", err)
 	}
-	recovered = pre == string(HeartbeatAlerted)
+	n, err := res.RowsAffected()
+	if err != nil {
+		return false, fmt.Errorf("touch heartbeat recovery claim: %w", err)
+	}
+	if n == 1 {
+		return true, nil
+	}
 
 	_, err = d.ExecContext(ctx, d.Rebind(`
 		INSERT INTO heartbeat_state (token_id, last_beat_ms, state, alerted_at_ms)
@@ -109,11 +117,11 @@ func (d *DB) TouchHeartbeat(ctx context.Context, tokenID int64) (recovered bool,
 			last_beat_ms = excluded.last_beat_ms,
 			state = 'ok',
 			alerted_at_ms = 0`),
-		tokenID, nowMS())
+		tokenID, now)
 	if err != nil {
 		return false, fmt.Errorf("touch heartbeat: %w", err)
 	}
-	return recovered, nil
+	return false, nil
 }
 
 // SetHeartbeatState flips the watchdog state (ok → alerted) and stamps
