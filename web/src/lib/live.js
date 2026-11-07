@@ -25,6 +25,18 @@ export function backoffMs(attempt) {
   return Math.min(1000 * 2 ** Math.max(0, attempt), 30000);
 }
 
+// liveChipState is the stream chip a page shows: 'on' while connected,
+// 'connecting' until the view has seen any status/reconnect (a fresh load
+// is not an outage), then 'reconnecting' if events had flowed or 'off'.
+// Views seed `connected` from the shared bus: one mounted after the stream
+// came up receives no new status event — it used to sit on "offline" while
+// live updates kept arriving.
+export function liveChipState({ connected, seen, lastEventId }) {
+  if (connected) return 'on';
+  if (!seen) return 'connecting';
+  return lastEventId ? 'reconnecting' : 'off';
+}
+
 let es = null;
 let attempt = 0;
 let retryTimer = null;
