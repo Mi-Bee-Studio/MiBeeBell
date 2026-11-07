@@ -221,3 +221,14 @@ export function sevIcon(sev) {
     critical: 'octagonAlert',
   }[sev] || 'bell';
 }
+
+// noteColor / noteIcon tint a notification: a recovery wears the ok tone
+// and a check glyph whatever severity it carries (the severity only says
+// what recovered) — a "心跳恢复" must never look like a fresh fault.
+export function noteColor(sev, resolved) {
+  return resolved ? 'var(--ok)' : sevColor(sev);
+}
+
+export function noteIcon(sev, resolved) {
+  return resolved ? 'check' : sevIcon(sev);
+}

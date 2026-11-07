@@ -19,6 +19,7 @@
   import {
     buildFlow, scopeFlow, collapseTiers, layoutFlow, pulsesFor, remapId, focusSet,
     shortLabel, createPulseBus, pulseColor, TIERS, pick, ruleId, AI_ID, aiNode, withAINode,
+    noteTone,
   } from '../lib/flowModel.js';
   import { nodeTipParts } from '../lib/flowView.js';
   import { sceneFor, pipelineScene, switchyardScene, towerScene } from '../lib/flowScene.js';
@@ -261,10 +262,9 @@
   // Pulses reach the bus already folded into whatever is drawn (tier
   // aggregates when collapsed); `raw` keeps the real names for the footer.
   const bare = (id) => (id ?? '').replace(/^\w+:/, '');
-  const SEV_TONE = { info: 'info', warning: 'warn', error: 'bad', critical: 'bad' };
   function toneOf(p) {
     if (p.kind === 'esc') return 'accent';
-    if (p.kind === 's2r') return SEV_TONE[p.sev] ?? 'info';
+    if (p.kind === 's2r') return noteTone(p.sev, p.resolved);
     return pulseColor(p); // ok / bad / muted by delivery outcome
   }
   function setLast(p, fromOverride) {
@@ -355,7 +355,7 @@
     const rid = Number(pick(n, 'RuleID') ?? 0);
     const rule = rid ? flow.rules.find((r) => r.id === ruleId(rid)) : null;
     lastEvent = {
-      kind: 's2r', status: '', tone: SEV_TONE[pick(n, 'Severity')] ?? 'info',
+      kind: 's2r', status: '', tone: noteTone(pick(n, 'Severity'), pick(n, 'Resolved')),
       at: Date.parse(pick(n, 'CreatedAt') ?? '') || Date.now(),
       from: String(pick(n, 'Source') ?? '?'), to: rule ? rule.label : '',
     };

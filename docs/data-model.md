@@ -100,6 +100,7 @@ CREATE TABLE notifications (
 CREATE INDEX idx_notifications_time ON notifications(created_at DESC);
 -- 迁移 002 追加：snapshot_url / source / source_ref / read_at（Scout 通知中心）
 -- 迁移 003 追加：ai_status（ADR-032 降级标注，空=健康）/ trace_id（ADR-033 管道 trace，索引 idx_notifications_trace）
+-- 迁移 008 追加：resolved INTEGER NOT NULL DEFAULT 0（1 = 恢复通知：渠道按恢复渲染/事故类关单，UI/日报不计入告警；迁移时按配对事件 resolved_at 回填历史）
 -- 迁移 004 新表 ingest_tokens（ADR-034：webhook 摄取令牌 DB 化，web 增删热生效；yaml 仅首启种子）：
 --   id / name / token UNIQUE / default_source / created_at / updated_at
 

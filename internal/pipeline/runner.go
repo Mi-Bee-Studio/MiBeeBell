@@ -558,6 +558,7 @@ func (r *Runner) notify(ctx context.Context, ev *bellapi.Event, rl *rule.Rule, e
 		AIStatus:  ev.Tags["ai_degraded"], // ADR-032 annotation, "" when healthy
 		TraceID:   telemetry.TraceID(ctx), // ADR-033 trace correlation
 		CreatedAt: r.clock(),              // pipeline clock: same timeline as the gate windows
+		Resolved:  ev.IsResolved(),
 	}
 	if rl != nil {
 		n.RuleID = rl.ID
@@ -590,6 +591,7 @@ func (r *Runner) degradedNotify(ctx context.Context, ev *bellapi.Event) {
 		Lang:        r.lang,
 		SnapshotURL: ev.SnapshotURL, Source: ev.Source, SourceRef: ev.SourceRef,
 		CreatedAt: r.clock(),
+		Resolved:  ev.IsResolved(),
 	}
 	if r.store != nil {
 		if err := r.store.InsertNotification(ctx, n); err != nil {
@@ -599,6 +601,36 @@ func (r *Runner) degradedNotify(ctx context.Context, ev *bellapi.Event) {
 	if r.onNotify != nil {
 		r.onNotify(ctx, n, ev, nil)
 	}
+}
+
+// DeliveryTargets is the channel list a notification goes to: the rule's
+// channels, plus its escalate_to channels when a recovery closes an
+// episode that was escalated — whoever was paged must hear the all-clear
+// too (an incident channel opened by the escalation would otherwise never
+// be resolved). A failed lookup degrades to the rule's channels only.
+func DeliveryTargets(ctx context.Context, db *store.DB, ev *bellapi.Event, rl *rule.Rule) []string {
+	if rl == nil {
+		return nil
+	}
+	if ev == nil || !ev.IsResolved() || len(rl.EscalateTo) == 0 || db == nil {
+		return rl.Channels
+	}
+	escalated, err := db.LastFiringEscalated(ctx, ev.DedupKey)
+	if err != nil || !escalated {
+		return rl.Channels
+	}
+	out := append([]string(nil), rl.Channels...)
+	seen := make(map[string]bool, len(out))
+	for _, c := range out {
+		seen[c] = true
+	}
+	for _, c := range rl.EscalateTo {
+		if !seen[c] {
+			seen[c] = true
+			out = append(out, c)
+		}
+	}
+	return out
 }
 
 // DefaultChains returns copies of the built-in stage orders. main appends

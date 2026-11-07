@@ -202,6 +202,7 @@ h1 svg.icon, .brand svg.icon { color: var(--accent); }
 .badge.sev-warning { color: var(--warn); background: var(--warn-soft); }
 .badge.sev-error { color: var(--err); background: var(--err-soft); }
 .badge.sev-critical { color: var(--bad); background: var(--bad-soft); }
+.badge.resolved { color: var(--ok); background: var(--ok-soft); }
 .badge.ai-degraded { color: var(--warn); background: var(--warn-soft); cursor: help; }
 .badge.esc { color: var(--warn); background: var(--warn-soft); }
 /* SSE-down badge in the topbar — shown only while the stream is down */

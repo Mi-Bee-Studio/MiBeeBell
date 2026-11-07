@@ -80,6 +80,8 @@ per `(rule × source × source_ref)` 的 anti-flap 窗口：窗口内重复事�
 
 实现：`escalations` 表（`due_at`、`fired`、`cancelled`）+ 单 goroutine 每 30s 扫描；**进程重启后计时继续**（与 §2.3 的冷却延期并列为两项持久化的管道状态）。resolved 配对 → `cancelled=1`。
 
+**恢复也要通知到被升级惊动的人**：若该去重键当前这次发作的通知已升级（`escalate_to` 已被呼叫），它的恢复通知除规则渠道外**也投递到 `escalate_to`**——否则升级时在 PagerDuty/Opsgenie 开出的事故永远收不到关闭（事故类渠道按 `dedup_key` resolve/close，见 [channels.md](channels.md) §4）。未升级的发作，恢复只走规则渠道。升级重发同样携带源事件上下文（去重键/来源/快照），网格模式下的投递租约因此对升级也生效。
+
 ## 3. L0 算法层（纯 Go，永远在线）
 
 > 定位：不依赖任何模型/网络的"动态管理"。v0.1 全量内置（调研 §4.11），参数全部 rule 级可覆盖。

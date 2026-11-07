@@ -77,6 +77,61 @@ func TestBuild(t *testing.T) {
 	assert.Contains(t, quiet.Body, "安心的一天")
 }
 
+// Recoveries are not alerts: they leave the alert / severity / source
+// counts and the severe list, and are reported on their own — before the
+// fix a fault and its recovery read "2 条告警（2 严重）" with the recovery
+// listed under 严重条目.
+func TestBuildExcludesRecoveries(t *testing.T) {
+	loc := time.FixedZone("CST", 8*3600)
+	day := time.Date(2026, 11, 6, 0, 0, 0, 0, loc)
+	rec := mkNotif("error", "mibee-nvr", "心跳恢复", time.Date(2026, 11, 6, 19, 43, 0, 0, loc))
+	rec.Resolved = true
+	rows := []store.Notification{
+		rec,
+		mkNotif("error", "mibee-nvr", "心跳超时", time.Date(2026, 11, 6, 19, 41, 0, 0, loc)),
+		mkNotif("info", "backup", "任务完成", time.Date(2026, 11, 6, 8, 0, 0, 0, loc)),
+	}
+	msg := Build(Config{}, rows, day, loc)
+	require.NotNil(t, msg)
+	assert.Contains(t, msg.Title, "日报 11-06：2 条告警（1 严重）")
+	assert.Contains(t, msg.Body, "共 3 条通知（2 条告警、1 条恢复）")
+	assert.Contains(t, msg.Body, "error 1 / info 1", "the recovery is not a severity count")
+	assert.Contains(t, msg.Body, "19:41 心跳超时")
+	assert.NotContains(t, msg.Body, "心跳恢复", "a recovery is not a severe item")
+
+	// a day of recoveries only is still a notification day, but a quiet one
+	onlyRec := Build(Config{}, []store.Notification{rec}, day, loc)
+	require.NotNil(t, onlyRec)
+	assert.Contains(t, onlyRec.Title, "0 条告警")
+	assert.Contains(t, onlyRec.Body, "安心的一天")
+}
+
+// The digest speaks the deployment's language (render.default_lang)
+// instead of always Chinese.
+func TestBuildEnglish(t *testing.T) {
+	loc := time.FixedZone("CST", 8*3600)
+	day := time.Date(2026, 11, 6, 0, 0, 0, 0, loc)
+	rec := mkNotif("error", "mibee-nvr", "heartbeat back", time.Date(2026, 11, 6, 19, 43, 0, 0, loc))
+	rec.Resolved = true
+	rows := []store.Notification{rec,
+		mkNotif("critical", "mibee-nvr", "camera offline", time.Date(2026, 11, 6, 23, 0, 0, 0, loc))}
+
+	msg := Build(Config{Lang: "en-US"}, rows, day, loc)
+	require.NotNil(t, msg)
+	assert.Equal(t, "en-US", msg.Lang)
+	assert.Contains(t, msg.Title, "MiBeeBell digest 11-06 — alerts: 1 (severe: 1)")
+	assert.Contains(t, msg.Body, "Yesterday (2026-11-06) — notifications: 2 (alerts: 1, recovered: 1).")
+	assert.Contains(t, msg.Body, "Severe items:")
+	assert.Contains(t, msg.Body, "23:00 camera offline (mibee-nvr)")
+	assert.NotContains(t, msg.Body, "严重")
+
+	quiet := Build(Config{Lang: "en-US"}, []store.Notification{mkNotif("info", "x", "ok", day)}, day, loc)
+	require.NotNil(t, quiet)
+	assert.Contains(t, quiet.Body, "No severe items")
+
+	assert.Equal(t, "zh-CN", Build(Config{Lang: "fr-FR"}, rows, day, loc).Lang, "unknown → product default")
+}
+
 func TestSend(t *testing.T) {
 	var bodies []string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

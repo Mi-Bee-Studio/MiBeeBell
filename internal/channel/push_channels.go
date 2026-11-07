@@ -60,8 +60,8 @@ func (b *barkChannel) Send(ctx context.Context, msg bellapi.RenderedMessage) err
 	if b.sound != "" {
 		payload["sound"] = b.sound
 	}
-	if msg.Severity == bellapi.SeverityCritical {
-		payload["level"] = "timeSensitive" // critical 穿透专注模式
+	if msg.Severity == bellapi.SeverityCritical && !msg.Resolved {
+		payload["level"] = "timeSensitive" // critical 穿透专注模式（恢复不穿透）
 	}
 	// Bark 的成功信封是 code==200，与 postJSON 的“非零 code 即错”不兼容，自判。
 	raw, err := doPostJSON(ctx, b.client, b.server+"/push", payload, nil)
@@ -129,10 +129,13 @@ func (n *ntfyChannel) Send(ctx context.Context, msg bellapi.RenderedMessage) err
 		"message":  msg.Body,
 		"priority": ntfyPriority(msg.Severity),
 	}
-	switch msg.Severity {
-	case bellapi.SeverityCritical, bellapi.SeverityError:
+	switch {
+	case msg.Resolved: // 恢复：默认优先级 + ✅，无论原告警多严重
+		payload["priority"] = 3
+		payload["tags"] = []string{"white_check_mark"}
+	case msg.Severity == bellapi.SeverityCritical, msg.Severity == bellapi.SeverityError:
 		payload["tags"] = []string{"rotating_light"}
-	case bellapi.SeverityWarning:
+	case msg.Severity == bellapi.SeverityWarning:
 		payload["tags"] = []string{"warning"}
 	default:
 		payload["tags"] = []string{"information_source"}
@@ -215,6 +218,9 @@ func (p *pushoverChannel) Send(ctx context.Context, msg bellapi.RenderedMessage)
 		form.Set("sound", p.sound)
 	}
 	prio := pushoverPriority(msg.Severity)
+	if msg.Resolved {
+		prio = 0 // 恢复按普通优先级：绝不 emergency（需确认重推）
+	}
 	form.Set("priority", fmt.Sprint(prio))
 	if prio == 2 { // emergency 级别 API 强制要求 retry/expire
 		form.Set("retry", "60")
