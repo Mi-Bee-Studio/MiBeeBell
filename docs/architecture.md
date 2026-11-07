@@ -23,7 +23,7 @@ flowchart LR
     subgraph pipeline[管道四闸 + L0]
         P1[enrich 规则打标] --> P2[silence 静默]
         P2 --> P3[dedup 去抖聚合<br/>×N 合并]
-        P3 --> P4[cooldown 冷却窗口<br/>rule × source_ref]
+        P3 --> P4[cooldown 冷却窗口<br/>rule × source × source_ref<br/>恢复后复发 → 期满补发]
         P4 --> P5[escalation 升级计时<br/>持久化 · 可被 resolved 取消]
         P5 -.L0 增强.-> P6[EWMA 基线 · simagg 签名聚合<br/>共因归并 · 依赖抑制]
     end
@@ -41,7 +41,7 @@ flowchart LR
 关键不变量（来自生态先例，见 decisions.md ADR-007）：
 
 1. **发布者永不阻塞**：MQTT 回调 / webhook handler 只做 normalize + 非阻塞投递，超时即丢并计数（`bell_events_dropped_total`）。
-2. **恢复事件立即放行**：`resolved` 事件配对成功后跳过冷却/去抖（只走静默闸），并取消对应 escalation 计时。
+2. **恢复事件立即放行**：`resolved` 事件配对成功后跳过冷却/去抖（只走静默闸），并取消对应 escalation 计时与冷却延期补发（[pipeline.md](pipeline.md) §2.3）。
 3. **任何管道环节故障 ≠ 事件丢失**：管道 panic recovery 兜底直发默认渠道组（降级为无管道模式，记审计事件）。
 
 ## 3. 事件生命周期（时序）
@@ -57,7 +57,7 @@ sequenceDiagram
     SRC->>ING: publish mibee/health/cam-01 {status:"lost"}
     ING->>BUS: Event{type:health.lost, severity:error, dedup_key:"mibee-nvr/health.lost/cam-01"}
     BUS->>PL: 取事件
-    PL->>PL: 静默检查 → 去抖窗口 → 冷却检查(rule×cam-01)
+    PL->>PL: 静默检查 → 去抖窗口 → 冷却检查(rule×mibee-nvr×cam-01)
     PL->>DSP: Notification（渲染后）→ 渠道组 [wecom-ops, scout]
     DSP->>CH: 企微机器人 send（限速 18/60s，指数退避重试×5）
     CH-->>DSP: 200 OK
@@ -107,7 +107,8 @@ MiBeeBell/
 |---|---|---|
 | eventbus（ingest→pipeline） | 1024 | 丢最旧 + `bell_events_dropped_total{stage=bus}` |
 | dispatch queue（pipeline→渠道） | per-channel 256 | 丢最旧 + 计数 + 通知管理员（可选） |
-| escalation 定时器 | 持久化表 `escalations`，进程重启后扫描恢复 | 不丢（唯一持久化队列） |
+| escalation 定时器 | 持久化表 `escalations`，进程重启后扫描恢复 | 不丢（持久化队列） |
+| 冷却延期补发 | 持久化表 `cooldown_deferrals`（按去重键一行），runner 每 15s 扫描到期项 | 不丢（持久化队列；同键 resolved 取消） |
 
 - SQLite：WAL 模式、`busy_timeout=5s`、单写连接（写路径串行化），读多连接；百条/天量级富余（调研 §7 结论）。
 - **数据库可迁移（ADR-026）**：仓储只依赖 `database/sql`，SQL 全 ANSI（unix-ms 整数、TEXT JSON 应用侧编解码、`RETURNING id`），占位符统一写 `?` 由 rebind 层按方言转 `$n`；SQLite 方言特性（WAL/busy_timeout pragma）只出现在 sqlite 连接器内。迁移到 PostgreSQL = 实现一个 pg 连接器 + 同步 postgres 迁移目录，仓储与管道零改动。
@@ -148,7 +149,7 @@ flowchart TB
 
 详见 **[observability.md](observability.md)**（ADR-032 AI 降级契约 + ADR-033 OpenTelemetry 接入）。
 
-- `/metrics`（Prometheus）：`bell_events_ingested_total{source}`、`bell_notifications_total{channel,status}`、`bell_events_dropped_total{stage}`、`bell_ai_calls_total{analyzer,result}`（result 含 timeout/panic/breaker_skipped）、`bell_ai_breaker_state{analyzer,state}`、`bell_escalation_pending`。
+- `/metrics`（Prometheus）：`bell_events_ingested_total{source}`、`bell_notifications_total{channel,status}`、`bell_events_dropped_total{stage}`、`bell_ai_calls_total{analyzer,result}`（result 含 timeout/panic/breaker_skipped）、`bell_ai_breaker_state{analyzer,state}`、`bell_escalation_pending`、`bell_cooldown_deferrals_total{outcome}`（冷却窗口内"恢复后复发"的暂存/补发/取消/作废计数）。
 - **OTel traces**（`otel:` 配置段）：span 树 `bell.http → bell.pipeline → bell.gate / bell.ai.analyzer`，异步渠道投递 `bell.channel` 经 remote span context 挂回原 trace；W3C traceparent 全入口透传；span 内日志行自动携带 trace_id/span_id；`notifications.trace_id` 打通通知↔trace。
 - **AI 降级契约**：analyzer 错误/超时/panic 不阻塞管道；连败熔断（快速失败+半开试探）；每次降级标注在事件标签、通知正文与 `notifications.ai_status`；发现面 = 指标 + `GET /api/v1/ai/status` + UI 健康卡片/徽章 + `ai.analyzer_degraded` 自告警事件。
 - 结构化日志 slog（JSON 可选），关键决策（丢弃/升级/静默命中/渠道降级）全部带 event_id。

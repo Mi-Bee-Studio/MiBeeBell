@@ -37,7 +37,7 @@ curl -X POST "http://192.0.2.10:9080/api/ingest/webhook/<你的token>" \
 | `body` | 否 | 正文 |
 | `source_ref` | 否 | 事件主体标识（冷却维度之一） |
 | `tags` | 否 | 任意 k/v，规则可按子集匹配路由 |
-| `resolved` | 否 | `true` = 恢复事件（跳过去抖/冷却、取消升级链） |
+| `resolved` | 否 | `true` = 恢复事件（跳过去抖/冷却、取消升级链与冷却延期补发） |
 | `dedup_key` | 否 | 缺省自动 `source/type/source_ref`；**firing 与 resolved 用同一 key 即可配对关单**（Alertmanager groupKey 语义） |
 | `lang` | 否 | 通知语言：`zh-CN`（缺省）/ `en-US`。**按发送方声明**——多团队共用一个 Bell 时各团队可各要各的语言；未声明则用全局 `render.default_lang`，未知值回落 `zh-CN` |
 
