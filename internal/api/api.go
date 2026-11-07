@@ -845,6 +845,11 @@ func (h *Handler) stream(w http.ResponseWriter, r *http.Request) {
 	if v, err := strconv.ParseUint(r.Header.Get("Last-Event-ID"), 10, 64); err == nil {
 		after = v
 	}
+	// a comment first puts body bytes on the wire at once: a buffering
+	// reverse proxy (the NAS desktop gateway holds the headers until the
+	// first body byte) then opens the browser's EventSource immediately
+	// instead of at the first heartbeat 15s later
+	_, _ = io.WriteString(w, ": connected\n\n")
 	for _, ev := range h.hub.Replay(after) {
 		writeSSE(w, ev)
 	}
