@@ -107,11 +107,15 @@ type RenderedMessage struct {
 	Title       string
 	Body        string
 	Markdown    bool
-	Severity    string
+	Severity    string // the alert's severity — kept on recoveries too (what recovered)
 	SnapshotURL string
 	Lang        string
 	EventID     string
-	DedupKey    string
+	DedupKey    string // pairs a fault with its recovery (incident channels resolve by it)
+	// Resolved marks a recovery: channels must not deliver it as a fresh
+	// fault (no urgent priority, incident channels resolve/close by
+	// DedupKey instead of triggering).
+	Resolved bool
 }
 
 // Channel is a notification sink plugin (dispatch owns retry/rate/audit).

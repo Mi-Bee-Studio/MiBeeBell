@@ -222,7 +222,35 @@ func TestRetryable(t *testing.T) {
 	assert.True(t, retryable(assert.AnError), "network errors retry")
 }
 
-func TestStripRenderedTitle(t *testing.T) {
-	assert.Equal(t, "cam-1 离线", stripRenderedTitle("❌【错误】cam-1 离线"))
-	assert.Equal(t, "plain title", stripRenderedTitle("plain title"))
+// The message a channel receives carries the pairing key and the recovery
+// flag — before the fix DedupKey was never copied into the rendered message
+// (every webhook body had "dedup_key":"" and PagerDuty could never pair a
+// resolve), and a recovery was indistinguishable from a fault.
+func TestChannelReceivesDedupKeyAndResolved(t *testing.T) {
+	db := newTestDB(t)
+	seedChannel(t, db, "cap", "test_capture")
+	d := New(Config{Store: db, RetryBase: time.Millisecond})
+	require.NoError(t, d.Reload(context.Background()))
+	defer d.Close()
+
+	captured.mu.Lock()
+	captured.last = nil
+	captured.mu.Unlock()
+	n := notif()
+	n.Title = "【生产】cam-1 恢复"
+	n.Resolved = true
+	persistNotif(t, db, n)
+	d.Notify(n, []string{"cap"}, &bellapi.Event{ID: n.EventID, Source: "mibee-nvr", SourceRef: "cam-1",
+		DedupKey: "mibee-nvr/health.lost/cam-1"})
+
+	require.Eventually(t, func() bool {
+		captured.mu.Lock()
+		defer captured.mu.Unlock()
+		return captured.last != nil
+	}, 3*time.Second, 20*time.Millisecond)
+	captured.mu.Lock()
+	defer captured.mu.Unlock()
+	assert.Equal(t, "mibee-nvr/health.lost/cam-1", captured.last.DedupKey)
+	assert.True(t, captured.last.Resolved)
+	assert.Equal(t, "✅【已恢复】【生产】cam-1 恢复", captured.last.Title, "source tag survives, recovery labelled")
 }

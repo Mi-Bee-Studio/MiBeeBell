@@ -27,7 +27,9 @@ type Input struct {
 	SnapshotURL string
 	DedupCount  int // >1 appends "×N"
 	EventID     string
+	DedupKey    string // fault ↔ recovery pairing key, carried to channels
 	Escalated   bool
+	Resolved    bool // a recovery: announced as resolved, never as a fault
 }
 
 var severityLabels = map[string]map[string]string{
@@ -40,6 +42,12 @@ var severityIcons = map[string]string{
 	bellapi.SeverityError: "❌", bellapi.SeverityCritical: "🚨",
 }
 
+// resolvedLabels name a recovery in the title slot the severity label uses
+// for faults (the icon is resolvedIcon in every language).
+var resolvedLabels = map[string]string{"zh-CN": "已恢复", "en-US": "RESOLVED"}
+
+const resolvedIcon = "✅"
+
 // NormalizeLang falls back to zh-CN (the product default) for unknown codes.
 func NormalizeLang(lang string) string {
 	if lang == "en-US" {
@@ -48,8 +56,59 @@ func NormalizeLang(lang string) string {
 	return "zh-CN"
 }
 
+// StripPrefix removes a prefix the renderer itself produced — an optional
+// renderer icon followed by 【label】 where label is one of the renderer's
+// severity or resolved labels — so re-rendering a stored title never doubles
+// it. Anything else in brackets is the source's own content (【生产】, 【P1】…)
+// and stays.
+func StripPrefix(title string) string {
+	rest := title
+	for _, icon := range renderIcons {
+		if strings.HasPrefix(rest, icon) {
+			rest = strings.TrimPrefix(rest, icon)
+			break
+		}
+	}
+	if !strings.HasPrefix(rest, "【") {
+		return title
+	}
+	end := strings.Index(rest, "】")
+	if end < 0 || !isRenderLabel(rest[len("【"):end]) {
+		return title
+	}
+	return rest[end+len("】"):]
+}
+
+// renderIcons is every icon the renderer may put in front of a title.
+var renderIcons = func() []string {
+	out := make([]string, 0, 1+len(severityIcons))
+	out = append(out, resolvedIcon)
+	for _, icon := range severityIcons {
+		out = append(out, icon)
+	}
+	return out
+}()
+
+func isRenderLabel(s string) bool {
+	for _, labels := range severityLabels {
+		for _, l := range labels {
+			if l == s {
+				return true
+			}
+		}
+	}
+	for _, l := range resolvedLabels {
+		if l == s {
+			return true
+		}
+	}
+	return false
+}
+
 // Render builds the final message for a language. Markdown controls whether
 // title/body carry IM markdown sugar (SMTP callers pass false and wrap HTML).
+// A recovery takes the resolved icon/label instead of the severity's (the
+// severity itself still rides on the message: it says what recovered).
 func (r *Renderer) Render(lang string, in Input, markdown bool) bellapi.RenderedMessage {
 	lang = NormalizeLang(lang)
 	sev := severityLabels[lang][in.Severity]
@@ -57,9 +116,12 @@ func (r *Renderer) Render(lang string, in Input, markdown bool) bellapi.Rendered
 		sev = strings.ToUpper(in.Severity)
 	}
 	icon := severityIcons[in.Severity]
+	if in.Resolved {
+		icon, sev = resolvedIcon, resolvedLabels[lang]
+	}
 
 	title := fmt.Sprintf("%s【%s】%s", icon, sev, in.Title)
-	if in.Escalated {
+	if in.Escalated && !in.Resolved {
 		if lang == "en-US" {
 			title = "⏫ " + title + " (escalated)"
 		} else {
@@ -100,6 +162,8 @@ func (r *Renderer) Render(lang string, in Input, markdown bool) bellapi.Rendered
 		SnapshotURL: in.SnapshotURL,
 		Lang:        lang,
 		EventID:     in.EventID,
+		DedupKey:    in.DedupKey,
+		Resolved:    in.Resolved,
 	}
 }
 

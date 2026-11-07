@@ -227,12 +227,14 @@ GET /api/stream?token=<stream_token>&since=<unix-ms>
   "Source": "server-monitor",
   "SourceRef": "nvr-host",
   "ReadAt": null,
+  "Resolved": false,
   "AIStatus": "",
   "TraceID": "4bf92f3577b34da6a3ce929d0e0e4736"
 }
 ```
 
 - `ReadAt`：`null`=未读（`POST /api/v1/notifications/{id}/read` 标记后落时间戳，蜂探未读列表即按此过滤）；
+- `Resolved`：`true` = 恢复通知（其事件带 `resolved_at`）。`Severity` 仍是原告警级别（说明"什么恢复了"），客户端应按恢复样式展示、不计入告警/严重统计；SSE `notification` 事件同样携带该字段。迁移 008 已把升级前的历史恢复通知回填为 `true`；
 - `AIStatus`：AI 降级标注，**空串 = 健康**（非空说明该通知发出时 AI 层处于熔断/降级，摘要缺失）；
 - `TraceID`：OTel 管道 trace（未开启 telemetry 时为空），与日志 trace_id 对应，用于端到端排障。
 

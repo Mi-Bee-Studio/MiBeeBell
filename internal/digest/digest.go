@@ -20,6 +20,7 @@ import (
 
 	"github.com/Mi-Bee-Studio/MiBeeBell/internal/channel"
 	"github.com/Mi-Bee-Studio/MiBeeBell/internal/metrics"
+	"github.com/Mi-Bee-Studio/MiBeeBell/internal/render"
 	"github.com/Mi-Bee-Studio/MiBeeBell/internal/store"
 	"github.com/Mi-Bee-Studio/MiBeeBell/pkg/bellapi"
 )
@@ -30,6 +31,30 @@ type Config struct {
 	Hour     int      // 0..23, local time (render.timezone)
 	Channels []string // delivery targets (channel names)
 	MinCount int      // skip when the day had fewer notifications
+	Lang     string   // render.default_lang; "" or unknown = zh-CN
+}
+
+// digestText is one language's digest wording (format verbs in order of use).
+type digestText struct {
+	title, severe                 string // date, alerts | severe
+	summary, summaryRecovered     string // date, total [, alerts, recovered]
+	severity, sources             string // joined lists
+	notableHead, quiet, sourceFmt string
+}
+
+var digestTexts = map[string]digestText{
+	"zh-CN": {
+		title: "MiBeeBell 日报 %s：%d 条告警", severe: "（%d 严重）",
+		summary: "昨日（%s）共 %d 条通知。", summaryRecovered: "昨日（%s）共 %d 条通知（%d 条告警、%d 条恢复）。",
+		severity: " 严重度：%s。", sources: " 主要来源：%s。",
+		notableHead: "\n严重条目：\n", quiet: "\n无严重条目，安心的一天。", sourceFmt: "（%s）",
+	},
+	"en-US": { // "label: N" form — no singular/plural pitfalls
+		title: "MiBeeBell digest %s — alerts: %d", severe: " (severe: %d)",
+		summary: "Yesterday (%s) — notifications: %d.", summaryRecovered: "Yesterday (%s) — notifications: %d (alerts: %d, recovered: %d).",
+		severity: " Severity: %s.", sources: " Top sources: %s.",
+		notableHead: "\nSevere items:\n", quiet: "\nNo severe items — a quiet day.", sourceFmt: " (%s)",
+	},
 }
 
 // DayWindow returns the [from, to) unix-ms window of the FULL DAY BEFORE
@@ -61,8 +86,10 @@ func ShouldSend(cfg Config, now time.Time, loc *time.Location, lastSentDay strin
 	return local.Format("2006-01-02") != lastSentDay
 }
 
-// Build renders the digest message from the window's notifications.
-// Returns nil when the digest should be skipped (below MinCount).
+// Build renders the digest message from the window's notifications in the
+// configured language. Recoveries are reported on their own and never
+// counted as alerts. Returns nil when the digest should be skipped (fewer
+// notifications than MinCount).
 func Build(cfg Config, rows []store.Notification, day time.Time, loc *time.Location) *bellapi.RenderedMessage {
 	if loc == nil {
 		loc = time.UTC
@@ -74,9 +101,21 @@ func Build(cfg Config, rows []store.Notification, day time.Time, loc *time.Locat
 	if len(rows) < min {
 		return nil
 	}
+	lang := render.NormalizeLang(cfg.Lang)
+	tx := digestTexts[lang]
+
+	var alerts []store.Notification
+	recovered := 0
+	for _, n := range rows {
+		if n.Resolved {
+			recovered++
+			continue
+		}
+		alerts = append(alerts, n)
+	}
 	sevCount := map[string]int{}
 	srcCount := map[string]int{}
-	for _, n := range rows {
+	for _, n := range alerts {
 		sevCount[n.Severity]++
 		if n.Source != "" {
 			srcCount[n.Source]++
@@ -84,13 +123,18 @@ func Build(cfg Config, rows []store.Notification, day time.Time, loc *time.Locat
 	}
 	critical := sevCount["error"] + sevCount["critical"]
 
-	title := fmt.Sprintf("MiBeeBell 日报 %s：%d 条告警", day.In(loc).Format("01-02"), len(rows))
+	title := fmt.Sprintf(tx.title, day.In(loc).Format("01-02"), len(alerts))
 	if critical > 0 {
-		title += fmt.Sprintf("（%d 严重）", critical)
+		title += fmt.Sprintf(tx.severe, critical)
 	}
 
 	var b strings.Builder
-	fmt.Fprintf(&b, "昨日（%s）共 %d 条通知。", day.In(loc).Format("2006-01-02"), len(rows))
+	date := day.In(loc).Format("2006-01-02")
+	if recovered > 0 {
+		fmt.Fprintf(&b, tx.summaryRecovered, date, len(rows), len(alerts), recovered)
+	} else {
+		fmt.Fprintf(&b, tx.summary, date, len(rows))
+	}
 	var sevs []string
 	for _, s := range []string{"critical", "error", "warning", "info"} {
 		if sevCount[s] > 0 {
@@ -98,7 +142,7 @@ func Build(cfg Config, rows []store.Notification, day time.Time, loc *time.Locat
 		}
 	}
 	if len(sevs) > 0 {
-		fmt.Fprintf(&b, " 严重度：%s。", strings.Join(sevs, " / "))
+		fmt.Fprintf(&b, tx.severity, strings.Join(sevs, " / "))
 	}
 	type kv struct {
 		k string
@@ -122,15 +166,15 @@ func Build(cfg Config, rows []store.Notification, day time.Time, loc *time.Locat
 		for i, s := range srcs {
 			parts[i] = fmt.Sprintf("%s %d", s.k, s.v)
 		}
-		fmt.Fprintf(&b, " 主要来源：%s。", strings.Join(parts, " / "))
+		fmt.Fprintf(&b, tx.sources, strings.Join(parts, " / "))
 	}
-	// notable titles: error+critical, newest first (store order), ≤10
+	// notable titles: error+critical alerts, newest first (store order), ≤10
 	var notable []string
-	for _, n := range rows {
+	for _, n := range alerts {
 		if n.Severity == "error" || n.Severity == "critical" {
 			note := fmt.Sprintf("· %s %s", n.CreatedAt.In(loc).Format("15:04"), n.Title)
 			if n.Source != "" {
-				note += "（" + n.Source + "）"
+				note += fmt.Sprintf(tx.sourceFmt, n.Source)
 			}
 			notable = append(notable, note)
 			if len(notable) >= 10 {
@@ -139,17 +183,17 @@ func Build(cfg Config, rows []store.Notification, day time.Time, loc *time.Locat
 		}
 	}
 	if len(notable) > 0 {
-		b.WriteString("\n严重条目：\n")
+		b.WriteString(tx.notableHead)
 		b.WriteString(strings.Join(notable, "\n"))
 	} else {
-		b.WriteString("\n无严重条目，安心的一天。")
+		b.WriteString(tx.quiet)
 	}
 
 	return &bellapi.RenderedMessage{
 		Title:    title,
 		Body:     b.String(),
 		Severity: bellapi.SeverityInfo,
-		Lang:     "zh-CN",
+		Lang:     lang,
 	}
 }
 

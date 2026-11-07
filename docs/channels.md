@@ -43,9 +43,9 @@ func Register(typeName string, f Factory)
 
 | type | 渠道 | 限速声明（默认） | 备注 |
 |---|---|---|---|
-| `bark` | Bark（iOS 推送） | 20 / 60s | JSON `/push`；`server` 可自建；critical → timeSensitive 级别穿透专注模式；成功信封 `code==200` 自判 |
-| `ntfy` | ntfy（ntfy.sh / 自建） | 12 / 60s | JSON 发布打根路径；severity→priority（info/warning→3、error→4、critical→5）+ 标签映射；`token` 支持 Bearer 鉴权（受保护主题/自建鉴权） |
-| `pushover` | Pushover | 60 / 60s | form-encoded `messages.json`；severity→priority（info→-1、warning→0、error→1、critical→2 emergency 附带 retry=60/expire=3600）；title 50 / message 1024 截断 |
+| `bark` | Bark（iOS 推送） | 20 / 60s | JSON `/push`；`server` 可自建；critical → timeSensitive 级别穿透专注模式（**恢复不穿透**）；成功信封 `code==200` 自判 |
+| `ntfy` | ntfy（ntfy.sh / 自建） | 12 / 60s | JSON 发布打根路径；severity→priority（info/warning→3、error→4、critical→5）+ 标签映射；**恢复恒为 priority 3 + `white_check_mark` 标签**；`token` 支持 Bearer 鉴权（受保护主题/自建鉴权） |
+| `pushover` | Pushover | 60 / 60s | form-encoded `messages.json`；severity→priority（info→-1、warning→0、error→1、critical→2 emergency 附带 retry=60/expire=3600）；**恢复恒为 priority 0（绝不 emergency）**；title 50 / message 1024 截断 |
 
 三者均支持 `proxy` 出站代理与自建服务端覆盖。
 
@@ -55,8 +55,8 @@ func Register(typeName string, f Factory)
 |---|---|---|---|
 | `wecom_app` | 企微应用消息 | 100 / 60s | 自建应用推送成员（含微信插件）；access_token 缓存 + 40014/42001 自动刷新重试一次；`corpid`+`agentid`+`secret`，`to_user` 默认 `@all`（竖线分隔多人） |
 | `twilio` | Twilio 短信 | 30 / 60s | Basic auth + form-encoded `Messages.json`；E.164 号码；**付费，建议只挂 `escalate_to`** |
-| `pagerduty` | PagerDuty Events v2 | 60 / 60s | `routing_key` 走请求体；`dedup_key` 透传（PD 侧自动关联去重）；severity 直传（PD 四级与 Bell 同名）；**建议只挂 `escalate_to`** |
-| `opsgenie` | Opsgenie | 60 / 60s | `GenieKey` 头；severity→P1（critical）/P2（error）/P3（warning）/P4（info）；**建议只挂 `escalate_to`** |
+| `pagerduty` | PagerDuty Events v2 | 60 / 60s | `routing_key` 走请求体；`dedup_key` 透传（PD 侧自动关联去重）；severity 直传（PD 四级与 Bell 同名）；**恢复 = `event_action: resolve`（按同一 dedup_key 关闭事故）**，无 dedup_key 的恢复无可关联→不发；**建议只挂 `escalate_to`** |
+| `opsgenie` | Opsgenie | 60 / 60s | `GenieKey` 头；severity→P1（critical）/P2（error）/P3（warning）/P4（info）；告警以 `alias` = dedup_key 创建（同一告警未关闭时重复通知在 Opsgenie 侧合并计数）；**恢复 = 按 alias 关闭**（`POST /v2/alerts/{alias}/close?identifierType=alias`）；**建议只挂 `escalate_to`** |
 | `line` | LINE Messaging API | 60 / 60s | Bearer token 文本 push（5000 字截断）；`to` = 用户/群组 ID |
 
 五者均支持 `proxy` 出站代理与 `api_base` 覆盖。至此 v0.1–v0.3 路线图渠道（8+1+3+5 = 17 类）全部接线；长尾经 nikoksr/notify 兜底适配器另行扩展（外包其 Send，自控重试/审计，见调研 §2.3）。
@@ -71,9 +71,22 @@ func Register(typeName string, f Factory)
 
 ## 4. 消息渲染（render 包）
 
-- 模板矩阵：`(severity × channel_family × lang)`；内嵌 zh-CN / en-US 两套，缺省回落 en-US。
-- 渠道家族差异：IM 类用各自 Markdown 方言（企微 markdown / 钉钉 markdown / 飞书 post / TG HTML）；SMTP 用 HTML；webhook 用结构化 JSON（含全部 Event 字段）。
+- 模板矩阵：`(severity × channel_family × lang)`；内嵌 zh-CN / en-US 两套，缺省回落 zh-CN。
+- 渠道家族差异：IM 类用各自 Markdown 方言（企微 markdown / 钉钉 markdown / 飞书 post / TG HTML）；SMTP 用 HTML；webhook 用结构化 JSON。
 - 通知必含：标题（severity 图标 + camera_name/zone + 事件摘要）、正文、快照缩略图（`snapshot_url` 存在且渠道支持时）、时间戳（RFC 3339 + 本地时区）、来源标识（MiBeeBell footer + rule 名）。
+- **标题前缀**：故障 = `<图标>【<级别>】<原标题>`（如 `❌【错误】`、`🚨【CRITICAL】`）；**恢复 = `✅【已恢复】` / `✅【RESOLVED】`**——不再沿用故障的级别图标（以前"心跳恢复"会以 `❌【错误】` 发出，Alertmanager 的 resolved 与 firing 标题完全相同，推送端无法区分）。来源标题自带的 `【…】` 标签（`【生产】`、`【P1】`）是内容，原样保留；只有渲染器自己的级别/恢复前缀在重渲染时会被识别去重。
+- **恢复的投递约定**（`RenderedMessage.Resolved`）：severity 字段保留原告警级别（说明"什么恢复了"），但渠道不得按故障处理——推送类恒为普通优先级（不 emergency、不穿透专注模式），事故类按 `dedup_key` 关闭（PagerDuty resolve / Opsgenie close），见 §2a/§2b 表。
+- **webhook 载荷**（`POST` JSON，可选 `X-MiBeeBell-Signature: sha256=<HMAC>`）：
+
+  | 字段 | 说明 |
+  |---|---|
+  | `title` / `body` | 渲染后的标题与正文 |
+  | `severity` | 原告警级别（恢复也保留） |
+  | `resolved` | `true` = 恢复通知 |
+  | `dedup_key` | 故障↔恢复配对键（与摄取侧同一去重键） |
+  | `event_id` | 触发该通知的事件 id |
+  | `lang` / `snapshot_url` | 渲染语言 / 快照地址 |
+
 - v0.1 模板固定内置；模板市场（自定义模板）v0.3。
 
 ## 5. 新增渠道流程（贡献者视角）

@@ -48,7 +48,7 @@ func (w *webhookChannel) RateLimit() (int, time.Duration) {
 }
 
 func (w *webhookChannel) Send(ctx context.Context, msg bellapi.RenderedMessage) error {
-	body, err := json.Marshal(map[string]string{
+	body, err := json.Marshal(map[string]any{
 		"title":        msg.Title,
 		"body":         msg.Body,
 		"severity":     msg.Severity,
@@ -56,6 +56,7 @@ func (w *webhookChannel) Send(ctx context.Context, msg bellapi.RenderedMessage) 
 		"lang":         msg.Lang,
 		"event_id":     msg.EventID,
 		"dedup_key":    msg.DedupKey,
+		"resolved":     msg.Resolved,
 	})
 	if err != nil {
 		return err

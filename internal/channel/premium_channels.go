@@ -260,7 +260,20 @@ func pdSeverity(sev string) string {
 	}
 }
 
+// Send triggers an incident, or — for a recovery — resolves the incident
+// its dedup_key opened (PagerDuty pairs by dedup_key only, so a recovery
+// that carries none has nothing to resolve and is a no-op here).
 func (p *pagerdutyChannel) Send(ctx context.Context, msg bellapi.RenderedMessage) error {
+	if msg.Resolved {
+		if msg.DedupKey == "" {
+			return nil
+		}
+		return postJSON(ctx, p.client, p.apiBase+"/v2/enqueue", map[string]any{
+			"routing_key":  p.routingKey,
+			"event_action": "resolve",
+			"dedup_key":    msg.DedupKey,
+		})
+	}
 	payload := map[string]any{
 		"routing_key":  p.routingKey,
 		"event_action": "trigger",
@@ -320,13 +333,32 @@ func ogPriority(sev string) string {
 	}
 }
 
+// ogAliasMax is Opsgenie's alias length limit (characters).
+const ogAliasMax = 512
+
+// Send creates an alert keyed by alias = dedup key (repeats of an open
+// alert de-duplicate onto it), or — for a recovery — closes the alert that
+// alias identifies (no key = nothing to close, a no-op).
 func (o *opsgenieChannel) Send(ctx context.Context, msg bellapi.RenderedMessage) error {
+	hdr := map[string]string{"Authorization": "GenieKey " + o.apiKey}
+	alias := runeTruncate(msg.DedupKey, ogAliasMax)
+	if msg.Resolved {
+		if alias == "" {
+			return nil
+		}
+		_, err := doPostJSON(ctx, o.client,
+			o.apiBase+"/v2/alerts/"+url.PathEscape(alias)+"/close?identifierType=alias",
+			map[string]any{"source": "MiBeeBell", "note": runeTruncate(msg.Title, 25000)}, hdr)
+		return err
+	}
 	payload := map[string]any{
 		"message":     runeTruncate(msg.Title, 130),
 		"description": runeTruncate(msg.Body, 15000),
 		"priority":    ogPriority(msg.Severity),
 	}
-	hdr := map[string]string{"Authorization": "GenieKey " + o.apiKey}
+	if alias != "" {
+		payload["alias"] = alias
+	}
 	_, err := doPostJSON(ctx, o.client, o.apiBase+"/v2/alerts", payload, hdr)
 	return err
 }

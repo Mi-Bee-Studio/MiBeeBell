@@ -27,6 +27,10 @@ type Notification struct {
 	Source      string
 	SourceRef   string
 	ReadAt      *time.Time
+	// Resolved marks a recovery notification (its event carries resolved_at):
+	// channels render it as resolved, incident channels close instead of
+	// re-trigger, and alert counts (UI stats, daily digest) leave it out.
+	Resolved bool
 	// AIStatus carries the ADR-032 degradation annotation ("name:reason,…")
 	// when any analyzer degraded while this notification was built; empty =
 	// fully healthy enrichment. TraceID links the notification to its OTel
