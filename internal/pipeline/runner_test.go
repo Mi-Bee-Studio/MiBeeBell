@@ -481,3 +481,67 @@ func TestCooldownNeverSpansSources(t *testing.T) {
 	rig.handle(t, second)
 	assert.True(t, hasNotificationFor(rig.notifs(t), second.ID), "another source's outage is never throttled")
 }
+
+// ── recoveries: flagged, and heard by whoever was paged ────────────────
+
+// A recovery notification is stored flagged; a fault never is.
+func TestRecoveryNotificationIsFlagged(t *testing.T) {
+	rig := newRig(t, offlineRule())
+	fault := offlineEvent(rig.now)
+	rig.handle(t, fault)
+	rig.now = rig.now.Add(30 * time.Second)
+	rec := offlineEvent(rig.now)
+	rt := rig.now
+	rec.ResolvedAt = &rt
+	rig.handle(t, rec)
+
+	for _, n := range rig.notifs(t) {
+		assert.Equal(t, n.EventID == rec.ID, n.Resolved, "only the recovery is flagged (%s)", n.EventID)
+	}
+}
+
+// A recovery goes to the escalate_to channels too when its episode was
+// escalated — before the fix the paged incident channel never heard the
+// all-clear. Unescalated episodes and faults keep the rule's channels.
+func TestRecoveryReachesPagedEscalationTargets(t *testing.T) {
+	rl := offlineRule() // channels wecom-ops, escalate_to dingtalk-oncall
+	rl.EscalateAfterSeconds = 1
+	rig := newRig(t, rl)
+	ctx := context.Background()
+	stored, err := rig.db.ListRules(ctx)
+	require.NoError(t, err)
+	require.Len(t, stored, 1)
+	rule0 := &stored[0]
+
+	cam := func(ref string, resolved bool) *bellapi.Event {
+		ev := offlineEvent(rig.now)
+		ev.SourceRef = ref
+		ev.DedupKey = bellapi.AutoDedupKey("mibee-nvr", "health.lost", ref)
+		if resolved {
+			rt := rig.now
+			ev.ResolvedAt = &rt
+		}
+		return ev
+	}
+
+	paged := cam("cam-1", false)
+	rig.handle(t, paged)
+	assert.Equal(t, []string{"wecom-ops"}, DeliveryTargets(ctx, rig.db, paged, rule0), "a fault: rule channels")
+	rig.now = rig.now.Add(2 * time.Second)
+	require.NoError(t, rig.esc.Sweep(ctx)) // cam-1 escalates
+
+	quiet := cam("cam-2", false)
+	rig.handle(t, quiet)
+
+	rig.now = rig.now.Add(10 * time.Second)
+	assert.Equal(t, []string{"wecom-ops", "dingtalk-oncall"},
+		DeliveryTargets(ctx, rig.db, cam("cam-1", true), rule0), "escalated episode: the paged channel hears it")
+	assert.Equal(t, []string{"wecom-ops"},
+		DeliveryTargets(ctx, rig.db, cam("cam-2", true), rule0), "never escalated: rule channels only")
+
+	dup := *rule0
+	dup.EscalateTo = []string{"wecom-ops", "dingtalk-oncall"}
+	assert.Equal(t, []string{"wecom-ops", "dingtalk-oncall"},
+		DeliveryTargets(ctx, rig.db, cam("cam-1", true), &dup), "no duplicate when a channel is in both lists")
+	assert.Nil(t, DeliveryTargets(ctx, rig.db, paged, nil), "no rule, no targets")
+}

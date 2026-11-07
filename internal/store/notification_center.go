@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"time"
 )
@@ -40,9 +41,28 @@ func (d *DB) MarkNotificationRead(ctx context.Context, id string) error {
 // an event (feedback endpoint resolves event id → notification id).
 func (d *DB) LatestNotificationForEvent(ctx context.Context, eventID string) (*Notification, error) {
 	row := d.QueryRowContext(ctx, d.Rebind(
-		`SELECT id, event_id, rule_id, severity, title, body, lang, escalated, created_at, snapshot_url, source, source_ref, read_at, ai_status, trace_id
-		 FROM notifications WHERE event_id = ? ORDER BY created_at DESC`), eventID)
+		`SELECT `+notificationColumns+` FROM notifications WHERE event_id = ? ORDER BY created_at DESC`), eventID)
 	return scanNotification(row)
+}
+
+// LastFiringEscalated reports whether the newest firing (non-recovery)
+// notification of a dedup key was escalated — i.e. whether the episode a
+// resolve is closing paged the rule's escalate_to channels, which must
+// then hear the recovery too. No firing notification at all = false.
+func (d *DB) LastFiringEscalated(ctx context.Context, dedupKey string) (bool, error) {
+	var escalated bool
+	err := d.QueryRowContext(ctx, d.Rebind(`
+		SELECT n.escalated FROM notifications n
+		JOIN events e ON e.id = n.event_id
+		WHERE e.dedup_key = ? AND n.resolved = 0
+		ORDER BY n.created_at DESC LIMIT 1`), dedupKey).Scan(&escalated)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("last firing escalated: %w", err)
+	}
+	return escalated, nil
 }
 
 // ListFeedback returns the reactions recorded for one notification.

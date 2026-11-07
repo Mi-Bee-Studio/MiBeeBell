@@ -52,7 +52,8 @@ export function overviewStats(list, now = Date.now()) {
     if (!start) continue;
     if (parseTs(pascal(n, 'CreatedAt')) < start) continue;
     today += 1;
-    if (pascal(n, 'Severity') === 'critical') critical += 1;
+    // a recovery carries the severity of what recovered — not an alert
+    if (pascal(n, 'Severity') === 'critical' && !pascal(n, 'Resolved')) critical += 1;
   }
   return { today, critical, unread };
 }

@@ -267,7 +267,15 @@ func run(args []string) int {
 			}
 		}
 		logger.Warn("escalation dispatching", "notification_id", n.ID, "channels", channelsTo)
-		disp.Notify(n, channelsTo, nil)
+		// the source event gives the delivery its pairing key (incident
+		// channels resolve by it later, the mesh claim gate needs it) and
+		// source/snapshot context; a purged event degrades to none
+		ev, err := db.GetEvent(fctx, n.EventID)
+		if err != nil {
+			logger.Warn("escalation event missing, dispatching without event context", "event_id", n.EventID, "err", err)
+			ev = nil
+		}
+		disp.Notify(n, channelsTo, ev)
 		hub.Publish("escalation", map[string]any{"notification_id": n.ID, "dedup_key": e.DedupKey})
 	}
 	escDone := make(chan struct{})
@@ -430,8 +438,9 @@ func run(args []string) int {
 			metrics.NotificationsTotal.WithLabelValues(n.Severity).Inc()
 			hub.Publish("notification", n)
 			if rl != nil {
-				// traced dispatch: channel spans join this notification's trace
-				disp.NotifyWithContext(nctx, n, rl.Channels, ev)
+				// traced dispatch: channel spans join this notification's trace;
+				// a recovery of an escalated episode also reaches escalate_to
+				disp.NotifyWithContext(nctx, n, pipeline.DeliveryTargets(nctx, db, ev, rl), ev)
 			}
 		},
 	})
@@ -511,6 +520,7 @@ func run(args []string) int {
 		return digest.Config{
 			Enabled: cfg.Digest.Enabled, Hour: cfg.Digest.Hour,
 			Channels: cfg.Digest.Channels, MinCount: cfg.Digest.MinCount,
+			Lang: cfg.Render.DefaultLang,
 		}
 	})
 	go digestRun.Run(ctx)

@@ -103,4 +103,9 @@ describe('overviewStats', () => {
     const list = [mk(1, at(2026, 10, 3), 'info', null), mk(2, at(2026, 10, 3), 'info', '2026-11-03T01:00:00Z')];
     expect(overviewStats(list, NOW).unread).toBe(1);
   });
+  it('a recovery of a critical alert is not a critical alert', () => {
+    const recovered = { ...mk(1, at(2026, 10, 3), 'critical'), Resolved: true };
+    const firing = mk(2, at(2026, 10, 3), 'critical');
+    expect(overviewStats([recovered, firing], NOW)).toEqual({ today: 2, critical: 1, unread: 0 });
+  });
 });

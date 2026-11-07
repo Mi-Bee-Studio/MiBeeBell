@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest';
 import {
   buildFlow, scopeFlow, collapseTiers, pulsesFor, indexNotification, remapId,
   layoutFlow, focusSet, edgeWidth, tierOf, pick, createPulseBus, pulseColor,
-  AI_ID, aiNode, withAINode,
+  AI_ID, aiNode, withAINode, noteTone,
 } from './flowModel.js';
 
 const RULES = [
@@ -165,6 +165,18 @@ describe('pulsesFor', () => {
     expect(idx.get('n9')).toEqual({ source: 's', ruleID: 4 });
     const warned = pulsesFor({ kind: 'notification', data: { ID: 'n10', Source: 's', RuleID: 4, Severity: 'critical' } }, idx);
     expect(warned[0].sev).toBe('critical');
+    expect(warned[0].resolved).toBeUndefined();
+    const back = pulsesFor({ kind: 'notification', data: { ID: 'n11', Source: 's', RuleID: 4, Severity: 'critical', Resolved: true } }, idx);
+    expect(back[0].resolved).toBe(true);
+  });
+
+  it('noteTone: a recovery reads ok whatever its severity; faults by severity', () => {
+    expect(noteTone('critical', true)).toBe('ok');
+    expect(noteTone('critical', false)).toBe('bad');
+    expect(noteTone('error')).toBe('bad');
+    expect(noteTone('warning')).toBe('warn');
+    expect(noteTone('info')).toBe('info');
+    expect(noteTone('weird')).toBe('info');
   });
 
   it('delivery → r2c pulse with status via the index', () => {

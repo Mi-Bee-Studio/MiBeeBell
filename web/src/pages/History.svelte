@@ -1,6 +1,6 @@
 <script>
   import { onDestroy } from 'svelte';
-  import { api, sevColor, sevIcon } from '../lib/api.js';
+  import { api, noteColor, noteIcon } from '../lib/api.js';
   import { t } from '../lib/i18n.js';
   import { relTime, absTime, parseTs } from '../lib/time.js';
   import { toast } from '../lib/toast.js';
@@ -279,7 +279,9 @@
         freshIds = [...freshIds, d.ID ?? d.id];
         markAlertArrived();
         setTimeout(() => { freshIds = freshIds.filter((x) => x !== (d.ID ?? d.id)); }, 1200);
-        if (d.Severity === 'critical' || d.Severity === 'error') {
+        if (d.Resolved) {
+          toast.ok(d.Title ?? t(lang, 'appTitle')); // a recovery is good news, never a red alarm
+        } else if (d.Severity === 'critical' || d.Severity === 'error') {
           toast.bad(d.Title ?? t(lang, 'appTitle'));
         }
       }
@@ -401,7 +403,7 @@
       <div
         class="notif {expanded === pascal(n, 'ID') ? 'open' : ''} {freshIds.includes(pascal(n, 'ID')) ? 'fresh' : ''}"
         class:unread={!pascal(n, 'ReadAt')}
-        style="--sev:{sevColor(pascal(n, 'Severity'))}"
+        style="--sev:{noteColor(pascal(n, 'Severity'), pascal(n, 'Resolved'))}"
         role="button"
         tabindex="0"
         aria-expanded={expanded === pascal(n, 'ID')}
@@ -414,11 +416,15 @@
           if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggle(n); }
         }}
       >
-        <div class="sev-ico" style="background:color-mix(in srgb, {sevColor(pascal(n, 'Severity'))} 16%, transparent);color:{sevColor(pascal(n, 'Severity'))}"><Icon name={sevIcon(pascal(n, 'Severity'))} size={17} /></div>
+        <div class="sev-ico" style="background:color-mix(in srgb, {noteColor(pascal(n, 'Severity'), pascal(n, 'Resolved'))} 16%, transparent);color:{noteColor(pascal(n, 'Severity'), pascal(n, 'Resolved'))}"><Icon name={noteIcon(pascal(n, 'Severity'), pascal(n, 'Resolved'))} size={17} /></div>
         <div class="main">
           <div class="t1">
             <span class="title">{pascal(n, 'Title')}</span>
-            <SeverityBadge sev={pascal(n, 'Severity')} />
+            {#if pascal(n, 'Resolved')}
+              <span class="badge resolved"><Icon name="check" size={11} /> {t(lang, 'resolvedBadge')}</span>
+            {:else}
+              <SeverityBadge sev={pascal(n, 'Severity')} />
+            {/if}
             {#if pascal(n, 'Escalated')}<span class="badge esc"><Icon name="chevronsUp" size={11} /> {t(lang, 'escalated')}</span>{/if}
             {#if pascal(n, 'AIStatus')}<span class="badge ai-degraded" title={pascal(n, 'AIStatus')}><Icon name="bot" size={11} /> {t(lang, 'aiDegraded')}</span>{/if}
           </div>

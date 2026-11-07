@@ -1,5 +1,16 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { api, getToken, setToken, clearToken, severityClass, login, setupPassword, setupStatus, onAuthLost, endSession } from './api.js';
+import { api, getToken, setToken, clearToken, severityClass, login, setupPassword, setupStatus, onAuthLost, endSession, noteColor, noteIcon, sevColor, sevIcon } from './api.js';
+
+describe('noteColor / noteIcon', () => {
+  it('a recovery wears the ok tone and a check, whatever its severity', () => {
+    expect(noteColor('critical', true)).toBe('var(--ok)');
+    expect(noteIcon('critical', true)).toBe('check');
+  });
+  it('a fault keeps its severity tone', () => {
+    expect(noteColor('critical', false)).toBe(sevColor('critical'));
+    expect(noteIcon('error', undefined)).toBe(sevIcon('error'));
+  });
+});
 
 const store = new Map();
 globalThis.localStorage = {

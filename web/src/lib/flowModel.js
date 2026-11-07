@@ -232,7 +232,21 @@ export function indexNotification(index, n) {
   const id = pick(n, 'ID');
   if (id !== undefined) index.set(String(id), { source, ruleID: rid });
   if (!rid) return null;
-  return { kind: 's2r', from: srcId(source), to: ruleId(rid), status: 'sent', sev: String(pick(n, 'Severity') ?? 'info'), noteId: id !== undefined ? String(id) : '' };
+  return {
+    kind: 's2r', from: srcId(source), to: ruleId(rid), status: 'sent',
+    sev: String(pick(n, 'Severity') ?? 'info'), noteId: id !== undefined ? String(id) : '',
+    ...(pick(n, 'Resolved') ? { resolved: true } : {}),
+  };
+}
+
+// SEV_TONE maps a fault severity to its ticker / flash tone.
+const SEV_TONE = { info: 'info', warning: 'warn', error: 'bad', critical: 'bad' };
+
+// noteTone is the tone a notification shows in the flow ticker: a recovery
+// reads ok whatever severity it carries (the severity says what recovered).
+export function noteTone(sev, resolved) {
+  if (resolved) return 'ok';
+  return SEV_TONE[sev] ?? 'info';
 }
 
 // pulsesFor maps one live bus event to zero or more edge pulses.

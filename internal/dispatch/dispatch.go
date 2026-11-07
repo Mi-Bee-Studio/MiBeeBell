@@ -9,7 +9,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
-	"strings"
 	"sync"
 	"time"
 
@@ -272,7 +271,7 @@ func (d *Dispatcher) deliver(name string, j job) {
 	}
 
 	msg := d.renderer.Render(j.notification.Lang, render.Input{
-		Title:       stripRenderedTitle(j.notification.Title),
+		Title:       render.StripPrefix(j.notification.Title),
 		Body:        j.notification.Body,
 		Severity:    j.notification.Severity,
 		Source:      j.source,
@@ -280,7 +279,9 @@ func (d *Dispatcher) deliver(name string, j job) {
 		SnapshotURL: j.snapshotURL,
 		DedupCount:  j.dedupCount,
 		EventID:     j.notification.EventID,
+		DedupKey:    j.dedupKey,
 		Escalated:   j.notification.Escalated,
+		Resolved:    j.notification.Resolved,
 	}, true)
 
 	// optional AI style rewrite: text only, best-effort. The original
@@ -298,6 +299,7 @@ func (d *Dispatcher) deliver(name string, j job) {
 			rw.Lang = msg.Lang
 			rw.EventID = msg.EventID
 			rw.DedupKey = msg.DedupKey
+			rw.Resolved = msg.Resolved // structure, not text: never the rewriter's call
 			msg = rw
 		}
 		rcancel()
@@ -404,13 +406,4 @@ func retryable(err error) bool {
 		}
 	}
 	return true // network / platform errors retry
-}
-
-// stripRenderedTitle removes an existing severity prefix when re-rendering
-// an escalated notification (the renderer adds a fresh one).
-func stripRenderedTitle(title string) string {
-	if i := strings.Index(title, "】"); i >= 0 && i < 24 {
-		return title[i+len("】"):]
-	}
-	return title
 }
