@@ -119,7 +119,7 @@ CREATE TABLE deliveries (
 CREATE INDEX idx_deliveries_notif ON deliveries(notification_id);
 CREATE INDEX idx_deliveries_status ON deliveries(status, updated_at);
 
--- 升级计时（唯一持久化的管道状态，重启恢复）
+-- 升级计时（持久化的管道状态之一，重启恢复；另一张见下方 cooldown_deferrals）
 CREATE TABLE escalations (
     id              INTEGER PRIMARY KEY AUTOINCREMENT,
     notification_id TEXT NOT NULL REFERENCES notifications(id),
@@ -130,6 +130,19 @@ CREATE TABLE escalations (
     created_at      INTEGER NOT NULL
 );
 CREATE INDEX idx_escalations_due ON escalations(fired, cancelled, due_at);
+
+-- 冷却延期（迁移 007，重启恢复）：冷却窗口内"恢复后又复发"的告警（用户最后看到的是已恢复）
+-- 不丢弃，按去重键暂存到窗口结束时补发；同键 resolved 到达即删除（取消）。
+-- 同键再次复发只替换 event_id（投递最新内容），due_at 不后延。
+CREATE TABLE cooldown_deferrals (
+    dedup_key  TEXT PRIMARY KEY,
+    event_id   TEXT NOT NULL,                 -- 待补发的事件（events.id）
+    rule_id    INTEGER NOT NULL,              -- 暂存时命中的规则（补发时按当前规则重新选路）
+    due_at     INTEGER NOT NULL,              -- 冷却窗口结束时刻（unix ms）
+    created_at INTEGER NOT NULL
+);
+CREATE INDEX idx_cooldown_deferrals_due ON cooldown_deferrals(due_at);
+CREATE INDEX idx_notifications_event ON notifications(event_id);  -- "用户最后看到什么"按去重键回查
 
 -- 反馈（v0.2 Scout 按钮 / UI 确认；v0.1 建表预留）
 CREATE TABLE feedback (

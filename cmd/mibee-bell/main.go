@@ -384,9 +384,15 @@ func run(args []string) int {
 			break
 		}
 	}
+	// Per-event pipeline ceiling = base 5s + declared analyzer timeouts
+	// (pipeline.Budget) — a cloud L2 analyzer legitimately taking 10-30s
+	// must not be clamped. It bounds every run: bus events (sink below) and
+	// deferred deliveries (the runner's own sweep).
+	evtBudget := pipeline.Budget(5*time.Second, analyzers)
 
 	runner := pipeline.NewRunner(pipeline.Config{
 		Store: db, Logger: logger, Lang: cfg.Render.DefaultLang, Esc: esc,
+		EventBudget: evtBudget,
 		AI: pipeline.AIConfig{
 			Analyzers: analyzers, DailyBudget: cfg.AI.DailyBudget,
 			CacheTTL:         time.Duration(cfg.AI.CacheTTLSeconds) * time.Second,
@@ -430,11 +436,16 @@ func run(args []string) int {
 		},
 	})
 
-	// Event bus → sink: persist every event, then run the pipeline.
-	// Per-event ceiling = base 5s + declared analyzer timeouts (pipeline.Budget)
-	// — a cloud L2 analyzer legitimately taking 10-30s must not be clamped
-	// here. Queue (1024, drop-oldest) absorbs the stall; budget caps burn.
-	evtBudget := pipeline.Budget(5*time.Second, analyzers)
+	// Cooldown deferral sweeper: a firing that re-opened an alert inside a
+	// cooldown window is held (persisted) and delivered when the window ends.
+	deferDone := make(chan struct{})
+	go func() {
+		runner.RunDeferred(ctx, pipeline.DeferredSweepInterval)
+		close(deferDone)
+	}()
+
+	// Event bus → sink: persist every event, then run the pipeline under
+	// evtBudget. Queue (1024, drop-oldest) absorbs a stall; the budget caps burn.
 	sinkDone := make(chan struct{})
 	go func() {
 		bus.Consume(ctx, func(ev *bellapi.Event) {
@@ -664,6 +675,7 @@ func run(args []string) int {
 	}
 	disp.Close()
 	<-escDone
+	<-deferDone
 	<-retentionDone
 	// flush remaining spans before exit (ADR-033; noop when OTel is off)
 	if cfg.Otel.Enabled && otelShutdown != nil {

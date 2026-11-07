@@ -9,6 +9,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/Mi-Bee-Studio/MiBeeBell/internal/metrics"
+	"github.com/Mi-Bee-Studio/MiBeeBell/internal/rule"
 	"github.com/Mi-Bee-Studio/MiBeeBell/internal/store"
 	"github.com/Mi-Bee-Studio/MiBeeBell/pkg/bellapi"
 )
@@ -113,7 +115,9 @@ func parseHM(s string) (int, error) {
 
 // dedupGate merges repeated events with the same dedup key within the rule's
 // window: the first passes, repeats drop while the merged count is written
-// back onto the newest events row (×N history). Resolved events bypass.
+// back onto the newest events row (×N history). Resolved events pass and
+// close the occurrence (Forget): a firing after a recovery is a new
+// occurrence, never a duplicate of the fault before it.
 type dedupGate struct {
 	window time.Duration // fallback when the rule has no override
 	db     *store.DB
@@ -139,6 +143,7 @@ func (g *dedupGate) Stage() bellapi.Stage { return bellapi.StagePostRoute }
 
 func (g *dedupGate) Process(ctx context.Context, ev *bellapi.Event, st bellapi.PipelineState) (bellapi.Decision, error) {
 	if ev.IsResolved() {
+		g.Forget(ev.DedupKey)
 		return bellapi.Decision{}, nil
 	}
 	window := g.window
@@ -170,21 +175,37 @@ func (g *dedupGate) Process(ctx context.Context, ev *bellapi.Event, st bellapi.P
 	return bellapi.Decision{}, nil
 }
 
+// Forget drops the merge window of a dedup key — a resolve closed the
+// occurrence (the runner calls it for every resolved event).
+func (g *dedupGate) Forget(dedupKey string) {
+	g.mu.Lock()
+	delete(g.seen, dedupKey)
+	delete(g.counts, dedupKey)
+	g.mu.Unlock()
+}
+
 // ── gate 3: cooldown ───────────────────────────────────────────────────
 
 // cooldownGate throttles re-occurring alerts (anti-flap). Semantics:
-//   - in-process: per (rule × source_ref) precise window — different
-//     cameras under one rule never throttle each other;
+//   - in-process: per (rule × source × source_ref) precise window —
+//     different cameras, and different sources (ref-less events such as
+//     heartbeats included), under one rule never throttle each other;
 //   - after restart: the persisted rule-level anchor (rules.last_triggered_at,
 //     written by the runner on every pass) throttles the whole rule for the
 //     remaining window — same recovery semantics as Steward's
 //     notification_rules.cooldown_minutes.
 //
 // The rule-level anchor is consulted only when it predates this gate
-// (started): a pass made by this process is already tracked per ref, and
-// reading its anchor for a ref with no history would let one camera — or,
+// (started): a pass made by this process is already tracked per key, and
+// reading its anchor for a key with no history would let one camera — or,
 // under a rule spanning several sources, one team — swallow every other
-// ref's first alert for the whole window.
+// key's first alert for the whole window.
+//
+// A drop is never the end of a state change the user has not seen: a firing
+// whose dedup key the user last saw RESOLVED re-opens the alert, so it is
+// deferred to the window end (cooldown_deferrals, delivered by the runner's
+// sweep unless a resolve cancels it). Repeats of an alert still shown firing,
+// and keys never shown, keep the plain anti-flap drop.
 //
 // Resolved events bypass (they must never be throttled).
 type cooldownGate struct {
@@ -194,7 +215,7 @@ type cooldownGate struct {
 	started time.Time // ms precision, like the stored anchor; older anchors = previous run
 
 	mu   sync.Mutex
-	last map[string]time.Time // "ruleID|sourceRef" → last pass
+	last map[string]time.Time // cooldownKey → last pass
 }
 
 func newCooldownGate(db *store.DB, logger *slog.Logger, clock func() time.Time) *cooldownGate {
@@ -225,12 +246,13 @@ func (g *cooldownGate) Process(ctx context.Context, ev *bellapi.Event, st bellap
 	}
 	window := time.Duration(rl.CooldownSeconds) * time.Second
 	now := g.clock()
-	key := fmt.Sprintf("%d|%s", rl.ID, ev.SourceRef)
+	key := cooldownKey(rl.ID, ev)
 
 	g.mu.Lock()
 	if t, seen := g.last[key]; seen && now.Sub(t) < window {
 		g.mu.Unlock()
-		return bellapi.Decision{Drop: true, Reason: fmt.Sprintf("cooldown %s of %s (ref)", now.Sub(t).Truncate(time.Second), window)}, nil
+		return g.dropOrDefer(ctx, ev, rl, t.Add(window),
+			fmt.Sprintf("cooldown %s of %s (ref)", now.Sub(t).Truncate(time.Second), window))
 	}
 	g.mu.Unlock()
 
@@ -240,18 +262,54 @@ func (g *cooldownGate) Process(ctx context.Context, ev *bellapi.Event, st bellap
 		if err != nil {
 			g.logger.Warn("cooldown anchor read failed, failing open", "rule", rl.Name, "err", err)
 		} else if !anchor.IsZero() && anchor.Before(g.started) && now.Sub(anchor) < window {
-			return bellapi.Decision{Drop: true, Reason: fmt.Sprintf("cooldown %s of %s (restart anchor)", now.Sub(anchor).Truncate(time.Second), window)}, nil
+			return g.dropOrDefer(ctx, ev, rl, anchor.Add(window),
+				fmt.Sprintf("cooldown %s of %s (restart anchor)", now.Sub(anchor).Truncate(time.Second), window))
 		}
 	}
 	return bellapi.Decision{}, nil
 }
 
-// MarkPassed records a pass so subsequent events of the same rule×ref are
-// throttled without touching the database (the runner also persists the
-// rule-level anchor separately).
-func (g *cooldownGate) MarkPassed(ruleID int64, sourceRef string, at time.Time) {
+// dropOrDefer settles a firing that landed inside a cooldown window; what
+// the user last saw for its dedup key decides. Last seen RESOLVED: this
+// firing re-opens the alert — a state change nobody has been told about —
+// so it is held until windowEnd instead of eaten. Last seen firing (a
+// repeat) or never shown (anti-flap across keys): a plain drop. Lookup or
+// persist failures fail open — the event passes now (a broken gate must
+// not silently eat alerts).
+func (g *cooldownGate) dropOrDefer(ctx context.Context, ev *bellapi.Event, rl *rule.Rule, windowEnd time.Time, reason string) (bellapi.Decision, error) {
+	if g.db == nil {
+		return bellapi.Decision{Drop: true, Reason: reason}, nil
+	}
+	seen, err := g.db.LastNotifiedState(ctx, ev.DedupKey)
+	if err != nil {
+		g.logger.Warn("cooldown state lookup failed, failing open", "dedup_key", ev.DedupKey, "err", err)
+		return bellapi.Decision{}, nil
+	}
+	if seen != store.NotifiedResolved {
+		return bellapi.Decision{Drop: true, Reason: reason}, nil
+	}
+	if err := g.db.UpsertCooldownDeferral(ctx, store.CooldownDeferral{
+		DedupKey: ev.DedupKey, EventID: ev.ID, RuleID: rl.ID, DueAt: windowEnd,
+	}); err != nil {
+		g.logger.Warn("cooldown deferral persist failed, failing open", "dedup_key", ev.DedupKey, "err", err)
+		return bellapi.Decision{}, nil
+	}
+	metrics.CooldownDeferrals.WithLabelValues("deferred").Inc()
+	return bellapi.Decision{Drop: true,
+		Reason: reason + ", re-opened after resolve: deferred until " + windowEnd.Format(time.TimeOnly)}, nil
+}
+
+// cooldownKey is the in-process accounting unit: rule × source × ref.
+func cooldownKey(ruleID int64, ev *bellapi.Event) string {
+	return fmt.Sprintf("%d|%s|%s", ruleID, ev.Source, ev.SourceRef)
+}
+
+// MarkPassed records a pass so subsequent events of the same rule ×
+// source × ref are throttled without touching the database (the runner
+// also persists the rule-level anchor separately).
+func (g *cooldownGate) MarkPassed(ruleID int64, ev *bellapi.Event, at time.Time) {
 	g.mu.Lock()
-	g.last[fmt.Sprintf("%d|%s", ruleID, sourceRef)] = at
+	g.last[cooldownKey(ruleID, ev)] = at
 	g.mu.Unlock()
 }
 

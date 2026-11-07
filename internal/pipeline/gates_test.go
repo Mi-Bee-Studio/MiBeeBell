@@ -169,7 +169,7 @@ func TestCooldownGatePerRefAndRestart(t *testing.T) {
 
 	// anchor expired → in-memory per-ref map applies
 	require.NoError(t, db.UpdateRuleLastTriggered(ctx, rl.ID, base.Add(-10*time.Minute)))
-	g.MarkPassed(rl.ID, "cam-1", base.Add(-time.Minute))
+	g.MarkPassed(rl.ID, evOf("k1", base), base.Add(-time.Minute)) // evOf = mibee-nvr / cam-1
 	ev := evOf("k1", base)
 	ev.SourceRef = "cam-1"
 	d, err = g.Process(ctx, ev, st)
@@ -219,7 +219,7 @@ func TestCooldownAnchorFromThisProcessDoesNotCrossRefs(t *testing.T) {
 		return ev
 	}
 	pass := func(ref string) { // what the runner does after the gates pass
-		g.MarkPassed(rl.ID, ref, now)
+		g.MarkPassed(rl.ID, refEv(ref), now)
 		require.NoError(t, db.UpdateRuleLastTriggered(ctx, rl.ID, now))
 	}
 
@@ -246,6 +246,143 @@ func TestCooldownAnchorFromThisProcessDoesNotCrossRefs(t *testing.T) {
 	require.NoError(t, err)
 	assert.True(t, d.Drop, "anchor from the previous run throttles the whole rule")
 	assert.Contains(t, d.Reason, "restart anchor")
+}
+
+// A resolve closes the occurrence: a firing right after it is a new
+// occurrence, not a duplicate — before the fix a fault→recovery→fault flap
+// inside the dedup window lost the second fault here, before it could even
+// reach the cooldown's deferral.
+func TestDedupGateForgetsKeyOnResolve(t *testing.T) {
+	base := time.Now()
+	now := base
+	clock := func() time.Time { return now }
+	g := newDedupGate(newTestStore(t), time.Minute, clock)
+	st := NewState(clock)
+	st.SetRule(&rule.Rule{ID: 1, DedupSeconds: 60})
+	ctx := context.Background()
+
+	d, err := g.Process(ctx, evOf("dk", now), st)
+	require.NoError(t, err)
+	require.False(t, d.Drop)
+
+	now = base.Add(10 * time.Second)
+	rt := now
+	resolved := evOf("dk", now)
+	resolved.ResolvedAt = &rt
+	d, err = g.Process(ctx, resolved, st)
+	require.NoError(t, err)
+	require.False(t, d.Drop, "resolves always pass dedup")
+
+	now = base.Add(20 * time.Second)
+	d, err = g.Process(ctx, evOf("dk", now), st)
+	require.NoError(t, err)
+	assert.False(t, d.Drop, "a fault after the recovery is a new occurrence: %s", d.Reason)
+
+	now = base.Add(25 * time.Second)
+	d, err = g.Process(ctx, evOf("dk", now), st)
+	require.NoError(t, err)
+	assert.True(t, d.Drop, "repeats of the new occurrence still merge")
+}
+
+// Cooldown accounting is per (rule × source × source_ref): ref-less events
+// of two different sources under one catch-all rule never throttle each
+// other (docs/pipeline.md §2.3 "不同设备/来源互不压制") — before the fix two
+// heartbeat sources timing out together lost the second outage.
+func TestCooldownKeyIncludesSource(t *testing.T) {
+	base := time.Now()
+	db := newTestStore(t)
+	ctx := context.Background()
+	rl := &rule.Rule{Name: "catch-all", Channels: []string{"c"}, CooldownSeconds: 300, Enabled: true}
+	require.NoError(t, db.InsertRule(ctx, rl))
+	g := newCooldownGate(db, nil, frozenClock(base))
+	st := NewState(frozenClock(base))
+	st.SetRule(&rule.Rule{ID: rl.ID, CooldownSeconds: 300})
+
+	refless := func(source string) *bellapi.Event {
+		ev := evOf(source+"/heartbeat.timeout", base)
+		ev.Source, ev.SourceRef = source, ""
+		return ev
+	}
+	g.MarkPassed(rl.ID, refless("nvr"), base.Add(-time.Minute))
+
+	d, err := g.Process(ctx, refless("backup"), st)
+	require.NoError(t, err)
+	assert.False(t, d.Drop, "another source is never throttled by this one: %s", d.Reason)
+
+	d, err = g.Process(ctx, refless("nvr"), st)
+	require.NoError(t, err)
+	assert.True(t, d.Drop, "the same source+ref is throttled")
+}
+
+// notified records an event plus its notification, i.e. something the user
+// has seen (newest notification of a key = what the user last saw).
+func notified(t *testing.T, db *store.DB, ev *bellapi.Event) {
+	t.Helper()
+	ctx := context.Background()
+	require.NoError(t, db.InsertEvent(ctx, ev))
+	require.NoError(t, db.InsertNotification(ctx, &store.Notification{
+		ID: bellapi.NewEventID(), EventID: ev.ID, Severity: ev.Severity, Title: ev.Title, CreatedAt: ev.CreatedAt}))
+}
+
+// What the user last saw decides what a cooldown drop means: a key last
+// seen RESOLVED is re-opening (a state change the user has not seen) →
+// deferred to the window end; a key last seen firing is a repeat → dropped;
+// a key never seen keeps the anti-flap drop across keys.
+func TestCooldownDefersReopenedAlertOnly(t *testing.T) {
+	base := time.Now().Truncate(time.Millisecond)
+	db := newTestStore(t)
+	ctx := context.Background()
+	rl := &rule.Rule{Name: "r", Channels: []string{"c"}, CooldownSeconds: 300, Enabled: true}
+	require.NoError(t, db.InsertRule(ctx, rl))
+	now := base
+	clock := func() time.Time { return now }
+	g := newCooldownGate(db, nil, clock)
+	st := NewState(clock)
+	st.SetRule(&rule.Rule{ID: rl.ID, CooldownSeconds: 300})
+
+	// key "reopen": fired and recovered, both shown to the user
+	fired := evOf("reopen", base)
+	notified(t, db, fired)
+	g.MarkPassed(rl.ID, fired, base)
+	rec := evOf("reopen", base.Add(40*time.Second))
+	rt := rec.FiredAt
+	rec.ResolvedAt = &rt
+	rec.CreatedAt = rt
+	notified(t, db, rec)
+
+	now = base.Add(90 * time.Second)
+	again := evOf("reopen", now)
+	require.NoError(t, db.InsertEvent(ctx, again))
+	d, err := g.Process(ctx, again, st)
+	require.NoError(t, err)
+	assert.True(t, d.Drop, "still inside the window")
+	assert.Contains(t, d.Reason, "deferred")
+	due, err := db.DueCooldownDeferrals(ctx, base.Add(300*time.Second), 10)
+	require.NoError(t, err)
+	require.Len(t, due, 1, "re-opening is held, not eaten")
+	assert.Equal(t, again.ID, due[0].EventID)
+	assert.True(t, due[0].DueAt.Equal(base.Add(300*time.Second)), "due when the window ends: %s", due[0].DueAt)
+	notYet, err := db.DueCooldownDeferrals(ctx, base.Add(299*time.Second), 10)
+	require.NoError(t, err)
+	assert.Empty(t, notYet)
+
+	// key "repeat": last seen firing → a repeat, dropped for good
+	rep := evOf("repeat", base)
+	notified(t, db, rep)
+	d, err = g.Process(ctx, evOf("repeat", now), st)
+	require.NoError(t, err)
+	assert.True(t, d.Drop)
+	assert.NotContains(t, d.Reason, "deferred")
+
+	// key "fresh": never shown → the documented anti-flap drop across keys
+	d, err = g.Process(ctx, evOf("fresh", now), st)
+	require.NoError(t, err)
+	assert.True(t, d.Drop)
+	assert.NotContains(t, d.Reason, "deferred")
+
+	due, err = db.DueCooldownDeferrals(ctx, base.Add(time.Hour), 10)
+	require.NoError(t, err)
+	assert.Len(t, due, 1, "only the re-opened key was deferred")
 }
 
 func TestPersistFilterGate(t *testing.T) {

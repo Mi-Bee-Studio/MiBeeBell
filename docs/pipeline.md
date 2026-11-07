@@ -51,14 +51,24 @@ disk_pct > 90
 
 - 窗口默认 60s（rule 可覆盖）；窗口状态在内存（进程重启丢失 = 最多重发一条，可接受，不落库）。
 - 聚合计数落 `events.dedup_count`，供 UI 显示"该摄像头 1 小时内离线 12 次"。
+- **恢复事件关闭本次发生**：同去重键的 `resolved` 到达即清掉该键的合并窗口——"故障→恢复→再故障"中的第二次故障是**新的发生**而不是重复，即使三者都落在 60s 窗口内也不会被合并吞掉（随后照常进入冷却判定，见 §2.3）。
 
 ### 2.3 cooldown（冷却）
 
-per `(rule × source_ref)` 的 anti-flap 窗口：窗口内重复事件**只更新计数不重发**（与 dedup 的区别：cooldown 作用于"已发过通知后的复发"，窗口默认 5m，NVR `health.alerts.cooldown=5m` 与 Steward `notification_rules.cooldown_minutes` 同语义）。
+per `(rule × source × source_ref)` 的 anti-flap 窗口：窗口内重复事件**只更新计数不重发**（与 dedup 的区别：cooldown 作用于"已发过通知后的复发"，窗口默认 5m，NVR `health.alerts.cooldown=5m` 与 Steward `notification_rules.cooldown_minutes` 同语义）。
 
-- 进程内按 `(rule × source_ref)` 精确记账：同一规则下**不同设备/来源互不压制**（一条规则跨多个团队时，A 团队的第一条告警不会被 B 团队刚发过的告警吞掉）；
-- `last_triggered_at` 落 rules 关联状态表：**只有前一进程留下的锚点**在重启后继续生效（防重启刷屏）；本进程内的通过只更新各自的 per-ref 记账，不回压其他来源的首次告警；
-- 恢复事件**永不冷却**，立即放行（与 NVR/Steward 先例一致）。
+- 进程内按 `(rule × source × source_ref)` 精确记账：同一规则下**不同设备/来源互不压制**（一条规则跨多个团队时，A 团队的第一条告警不会被 B 团队刚发过的告警吞掉；心跳超时这类不带 `source_ref` 的事件按来源区分——两个源同时掉线，两条都会到）；
+- `last_triggered_at` 落 rules 关联状态表：**只有前一进程留下的锚点**在重启后继续生效（防重启刷屏）；本进程内的通过只更新各自的记账，不回压其他来源的首次告警；
+- 恢复事件**永不冷却**，立即放行（与 NVR/Steward 先例一致）；
+- **冷却只压重复，不吞状态变化**——窗口内被拦下的告警按"用户最后看到的状态"（该去重键最新一条通知是故障还是恢复）分三种：
+
+| 用户最后看到 | 含义 | 处理 |
+|---|---|---|
+| 故障（firing） | 用户已知它在告警 → 重复 | 丢弃（只更新计数） |
+| 从未通知过 | 同规则同主体的另一类告警 → 抖动 | 丢弃（anti-flap，同上） |
+| **已恢复（resolved）** | **恢复后又复发**——用户以为好了，实际又坏了 | **延期到窗口结束时补发**（不丢） |
+
+延期补发的实现：暂存到 `cooldown_deferrals` 表（按去重键一行，持久化，**重启不丢**）；同键 `resolved` 先到 → 取消（这次复发在被展示前就结束了）；到期由 runner 每 15s 扫描一次投递——补发前**重新检查静默**（窗口期间新建的维护窗口照样生效）、按当前规则重新选路，再走冷却之后的各级闸与 pre_dispatch，与实时事件同一条路。日志 `deferred re-opening delivered / cancelled / discarded`，指标 `bell_cooldown_deferrals_total{outcome=deferred|delivered|cancelled|discarded}`。典型场景：心跳源 13:29 超时 → 13:29:46 恢复 → 13:30:36 再次超时（距首报不足 5 分钟）——旧版本这条被冷却永久丢弃（看门狗每次掉线只报一次，再无补发），通知中心最后一句停在"心跳恢复"；现在它会在 13:34 前后（首报 + 5m）补发。
 
 ### 2.4 escalation（升级）
 
@@ -68,7 +78,7 @@ per `(rule × source_ref)` 的 anti-flap 窗口：窗口内重复事件**只更�
 2. 追加发送 `escalate_to` 渠道组（付费渠道只允许出现在这里，见调研 §5.3）；
 3. 升级链最多 1 跳（v0.1 不做多级升级）。
 
-实现：`escalations` 表（`due_at`、`fired`、`cancelled`）+ 单 goroutine 每 30s 扫描；**进程重启后计时继续**（唯一持久化的管道状态）。resolved 配对 → `cancelled=1`。
+实现：`escalations` 表（`due_at`、`fired`、`cancelled`）+ 单 goroutine 每 30s 扫描；**进程重启后计时继续**（与 §2.3 的冷却延期并列为两项持久化的管道状态）。resolved 配对 → `cancelled=1`。
 
 ## 3. L0 算法层（纯 Go，永远在线）
 
