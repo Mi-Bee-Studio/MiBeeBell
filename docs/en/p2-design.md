@@ -168,9 +168,11 @@ All three obey the standing red lines: ADR-004 (zero cloud dependency; PWA's bou
 
 ## 5. Review checklist (the owner ticks item by item)
 
-- [ ] Per-person subscription takes Option B (subscription layer, fan-out after the gates)?
-- [ ] Quiet hours default to "warning and below accumulate into the next morning's digest; critical exempt"?
-- [ ] Federation M0 forwards "post-notification events" + full-selector filtering?
-- [ ] Cross-site silences (M1): build or not? Is off-by-default acceptable?
-- [ ] Does the prerequisite for PWA M1 (an HTTPS deployment profile) currently hold?
-- [ ] Order: subscriptions → federation M0 → PWA M1?
+> **Review outcome (owner, 2026-11-09): all six items adopted as recommended** — subscription Option B first, federation M0 in parallel, PWA M1 deferred until an HTTPS deployment profile exists; implementation order "subscriptions → federation M0 → PWA M1".
+
+- [x] Per-person subscription takes Option B (subscription layer, fan-out after the gates)?
+- [x] Quiet hours default to "warning and below accumulate into the next morning's digest; critical exempt"?
+- [x] Federation M0 forwards "post-notification events" + full-selector filtering?
+- [x] Cross-site silences (M1): build or not? Is off-by-default acceptable?
+- [x] Does the prerequisite for PWA M1 (an HTTPS deployment profile) currently hold?
+- [x] Order: subscriptions → federation M0 → PWA M1?
