@@ -34,30 +34,63 @@ MiBeeBell（蜂铃）是自托管的统一告警通知中心：你的各类系�
 
 ### 1.1 飞牛（fnOS）应用安装（推荐）
 
-1. 下载对应架构的安装包：`mibee-bell-fnos-<版本>-arm64.fpk`（aarch64 机型）或 `mibee-bell-fnos-<版本>-x86.fpk`（Intel/AMD 机型）；
+1. 下载对应架构的安装包：`mibee-bell-fnos-<版本>-arm64.fpk`（aarch64 机型）或 `mibee-bell-fnos-<版本>-amd64.fpk`（Intel/AMD 机型）；
 2. 飞牛桌面 → **应用中心** → 手动安装 → 选择 fpk 文件；
 3. 安装完成后桌面出现「蜂铃」图标，点击进入 Web 界面（飞牛管理员经桌面单点进入，无需二次登录）。
 
-### 1.2 二进制直装
+### 1.2 Linux 一键安装（install.sh）
 
-从 Release 页下载对应平台可执行文件，放到任意目录执行：
+systemd 主机（Debian/Ubuntu/树莓派 OS/Armbian 等）推荐用安装脚本——自动识别架构（x86_64 / aarch64 / ARMv6·v7）、从发布页下载、**按 checksums.txt 校验 SHA-256**、装到 `/opt/mibee-bell`（专用系统用户 `mibee`）、写最小配置与加固的 systemd 单元并启动：
+
+```bash
+curl -fsSL <install.sh 地址> | sudo sh                        # 最新稳定版（install.sh 随每个 Release 附带）
+curl -fsSL <install.sh 地址> | sudo sh -s -- --version 0.2.0  # 指定版本
+sudo sh install.sh --local mibee-bell_linux_arm64.tar.gz       # 离线：用已下载的包（自行比对 checksums.txt）
+```
+
+| 参数 | 说明 |
+|---|---|
+| `--version X.Y.Z` | 指定版本（默认最新稳定版，不含 rc/beta） |
+| `--port N` | 新装时写入配置的监听端口（默认 9080；已有配置不改） |
+| `--dir PATH` | 安装目录（默认 `/opt/mibee-bell`） |
+| `--no-start` | 只装不启动 |
+| `--uninstall` | 停服并移除服务与二进制，**保留配置和数据库**；加 `--purge` 连目录和 `mibee` 用户一起删 |
+
+- **升级 = 再跑一遍**：配置与数据库原样保留，旧二进制留作 `mibee-bell.bak`，迁移在启动时自动执行；
+- 下载源可用 `BELL_DOWNLOAD_BASE` 环境变量指向镜像站；
+- 非 systemd 系统脚本会打印手动启动命令。
+
+也可以手动直装——从 Release 页下载对应平台的包，解压后执行：
 
 ```bash
 ./mibee-bell -listen :9080        # 配置文件默认读同目录 config.yaml
 ./mibee-bell -config /etc/bell.yaml -listen 127.0.0.1:9080
 ```
 
-- 没有 config.yaml 也能启动（零配置默认值：监听 `:9080`、SQLite 落同目录 `bell.db`）；
+- 没有 config.yaml 也能启动（零配置默认值：监听 `:9080`、SQLite 落工作目录 `mibee-bell.db`）；
 - 设好管理员密码后（见下一节），其余配置都能在 Web 设置页完成，配置会自动写回 yaml；
-- 常驻运行建议用 systemd，unit 文件见仓库 `deploy/mibee-bell.service`。
+- 常驻运行建议用 systemd，unit 文件见仓库 `deploy/mibee-bell.service`（与 install.sh 写入的完全一致）。
 
-### 1.3 Docker Compose
+### 1.3 Docker / Docker Compose
 
-仓库 `deploy/` 提供国内（镜像加速）与海外两套 compose 示例：
+官方镜像 `ghcr.io/mi-bee-studio/mibee-bell`（linux/amd64 · arm64 · armv6，随发版推送；标签 `X.Y.Z` / `X.Y` / `latest`）：
+
+```bash
+docker run -d --name mibee-bell --restart unless-stopped \
+  -p 9080:9080 -v bell-data:/data -e TZ=Asia/Shanghai \
+  ghcr.io/mi-bee-studio/mibee-bell:latest
+```
+
+或用仓库 `deploy/` 下的 compose 示例（国内 / 海外两套，区别只在时区与渠道代理说明）：
 
 ```bash
 docker compose -f deploy/compose.cn.yml up -d
 ```
+
+- 数据（`config.yaml` + `mibee-bell.db`）在卷 `/data` 里；容器以 uid 1000 运行。用**命名卷**开箱即可写；改用目录挂载（`./data:/data`）必须先 `mkdir -p data && sudo chown 1000:1000 data`，否则 Docker 以 root 建出的目录不可写、首启即失败；
+- 镜像内置时区库与 CA 证书，`TZ` 决定日志时间，日报时刻取设置页的「时区」；
+- 镜像自带健康检查（容器内探 `/healthz`），`docker ps` 可见 healthy；
+- 国内拉取 ghcr.io 慢时，可用镜像加速域名替换镜像名前缀，或从源码构建：`docker build --build-arg GOPROXY=https://goproxy.cn,direct -t mibee-bell .`（构建只需 Go 工具链镜像，Web 界面使用仓库内已构建的产物）。
 
 ### 1.4 系统要求
 
@@ -333,7 +366,7 @@ curl -X POST http://<bell>:9080/api/ingest/webhook/<令牌> \
 
 ### 8.1 数据在哪、怎么备份
 
-一切数据都在两个地方：**配置文件**（config.yaml，渠道/规则等由设置页自动写回）与 **SQLite 数据库**（默认 `bell.db`，事件/通知/投递记录）。备份 = 拷走这两样。飞牛应用形态下两样都在应用数据目录，升级自动保留。
+一切数据都在两个地方：**配置文件**（config.yaml，渠道/规则等由设置页自动写回）与 **SQLite 数据库**（默认 `mibee-bell.db`，事件/通知/投递记录）。备份 = 拷走这两样。飞牛应用形态下两样都在应用数据目录，升级自动保留。
 
 建议低峰期用文件级快照备份（SQLite 单文件，直接 cp 即可；长时间运行的实例建议先停服务或用 `sqlite3 .backup`）。保留期（事件 30 天 / 通知 90 天 / 投递 30 天，均可改，"0"=永久）到期自动清理。
 

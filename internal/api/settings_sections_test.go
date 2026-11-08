@@ -253,8 +253,14 @@ func TestSettingsDigest(t *testing.T) {
 // {"status":"skipped","reason":...} for the UI to surface.
 func TestDigestTestEndpointReportsOutcome(t *testing.T) {
 	db, _, _ := newTestAPI(t) // full mux, but no digest runner wired yet
-	// one notification in yesterday's window, but no channels exist
-	yday := time.Now().Add(-26 * time.Hour)
+	// one notification in yesterday's window, but no channels exist.
+	// Anchor to the digest's calendar (Asia/Shanghai), not a fixed offset:
+	// the window is [yesterday 00:00, today 00:00) local, and "now − 26h"
+	// falls two days back whenever the local time is before 02:00 — the row
+	// then leaves the window and the runner reports min_count (CI failed at
+	// 00:22 local). Yesterday noon is inside the window at any time of day.
+	yday := time.Now().In(time.FixedZone("CST", 8*3600))
+	yday = time.Date(yday.Year(), yday.Month(), yday.Day(), 12, 0, 0, 0, yday.Location()).AddDate(0, 0, -1)
 	require.NoError(t, db.InsertEvent(context.Background(), &bellapi.Event{
 		ID: "ev-dt1", Source: "mibee-nvr", Type: "t", Severity: "error",
 		Title: "t", DedupKey: "dk-dt", FiredAt: yday, CreatedAt: yday}))

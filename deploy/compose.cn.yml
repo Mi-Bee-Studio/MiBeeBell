@@ -1,14 +1,23 @@
 # 国内拓扑：全部国内渠道直连；Telegram 等海外渠道经渠道级代理（config.yaml 每渠道 proxy 字段）。
+# 镜像：ghcr.io/mi-bee-studio/mibee-bell（发版时随 v* tag 自动构建推送；amd64/arm64/armv6）。
 services:
   mibee-bell:
-    build: ..
-    # image: ghcr.io/mi-bee-studio/mibee-bell:latest
+    image: ghcr.io/mi-bee-studio/mibee-bell:latest
+    # build: ..                                 # 从源码自建（可加 GOPROXY 构建参数走国内代理）
     container_name: mibee-bell
     restart: unless-stopped
     ports:
       - "9080:9080"
     volumes:
-      - ./data:/data
+      # 命名卷：首启由镜像初始化属主（容器内以 uid 1000 运行），开箱即可写。
+      - bell-data:/data
+      # 想直接在宿主机看 config.yaml / 备份 db，可改用目录挂载——但必须先
+      #   mkdir -p data && sudo chown 1000:1000 data
+      # 否则 Docker 以 root 建出的目录不可写，首启即失败：
+      # - ./data:/data
       # MQTT broker 若也在本机：host.docker.internal
     environment:
       TZ: Asia/Shanghai
+
+volumes:
+  bell-data:

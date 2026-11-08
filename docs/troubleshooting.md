@@ -58,7 +58,7 @@
 ## 7. 性能与存储
 
 - **磁盘涨太快**：保留期（事件 30d/通知 90d/投递 30d）按天清理；把「系统与留存」里各项调小立即生效（清理逐夜推进，不一次删爆）；
-- **SQLite 变慢**：确认 WAL 生效（数据目录有 `bell.db-wal`）；百条/天量级远未到瓶颈（设计余量见 architecture.md §5）；
+- **SQLite 变慢**：确认 WAL 生效（数据目录有 `mibee-bell.db-wal`）；百条/天量级远未到瓶颈（设计余量见 architecture.md §5）；
 - **内存超预期**：eventbus/dispatch 队列有界（满丢最旧），常驻应 < 100MB；持续上涨提交 issue 附 `metrics` 快照。
 
 ## 8. 集群（Mesh）
