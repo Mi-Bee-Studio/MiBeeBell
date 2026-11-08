@@ -8,7 +8,7 @@
   import { toast } from '../lib/toast.js';
   import { api } from '../lib/api.js';
   import { validateSilenceForm } from '../lib/silenceForm.js';
-  import { matchFromEditor, visibleTags, exprErrorView, isExprError } from '../lib/ruleExpr.js';
+  import { matchFromEditor, visibleTags, exprErrorView, exprBlocksSave, isExprError } from '../lib/ruleExpr.js';
   import Modal from './Modal.svelte';
   import Icon from './Icon.svelte';
 
@@ -186,7 +186,8 @@
   <input id="sm-comment" bind:value={form.comment} placeholder={t(lang, 'silenceCommentPh')} />
 
   <div class="row" style="margin-top:10px">
-    <button class="primary" onclick={create} disabled={saving}>
+    <button class="primary" onclick={create} disabled={saving || exprBlocksSave(exprErr, form.expr)}
+      title={exprBlocksSave(exprErr, form.expr) ? t(lang, 'exprFixToSave') : undefined}>
       {saving ? t(lang, 'loading') : t(lang, 'silenceCreate')}
     </button>
   </div>

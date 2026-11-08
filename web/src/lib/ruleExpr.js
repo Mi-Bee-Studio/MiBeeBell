@@ -86,7 +86,16 @@ export function exprErrorView(body, text) {
     col: pos + 1,
     before: chars.slice(Math.max(0, pos - 24), pos).join(''),
     after: chars.slice(pos, pos + 24).join(''),
+    text: String(text ?? ''), // the expression this error was computed for
   };
+}
+
+// exprBlocksSave reports whether a known expression error still applies to
+// what is being edited: the save button stays disabled until the text
+// changes (the server re-validates on save either way, so a not-yet-checked
+// edit is never blocked).
+export function exprBlocksSave(err, expr) {
+  return !!err && err.text === String(expr ?? '');
 }
 
 // isExprError tells a selector validation failure (render inline, keep

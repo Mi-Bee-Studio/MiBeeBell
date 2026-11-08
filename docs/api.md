@@ -1,5 +1,7 @@
 # HTTP / SSE API 契约（v0.1）
 
+**中文** | [English](en/api.md)
+
 > 约定：除摄取端点与管理登录外，全部 `/api/v1/*` 需 `Authorization: Bearer <JWT>`。
 > 错误响应统一 `{"error":{"code":"...","message":"..."}}`；时间戳 unix ms；分页 `?limit=`（`before=` 游标未实现，列表按时间倒序取最近 N 条）。
 

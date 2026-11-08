@@ -1,5 +1,7 @@
 # MiBeeNvr 集成指南
 
+**中文** | [English](../en/integrations/mibeenvr.md)
+
 MiBeeNvr（开源 NVR）内置「告警通知」外发能力：把相机离线/画面冻结、存储健康、移动侦测、AI 事件、门铃、GB28181 告警等以 `mibee-alert/1` JSON 报文 POST 到 webhook 接收端。MiBeeBell 是它开箱即用的接收端——零转换直连。
 
 ```

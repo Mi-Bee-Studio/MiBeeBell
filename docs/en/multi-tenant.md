@@ -1,0 +1,69 @@
+# Multi-team ingest and routing conventions (v1, 2026-11-02)
+
+[中文](../multi-tenant.md) | **English**
+
+> One Bell instance serves multiple teams: each team gets its own ingest token, its own routing domain, and optionally its own notification language.
+> The isolation boundary is `source` — events, silences, rule matching and escalation chains are all scoped by source.
+
+## Five onboarding steps (once per team)
+
+1. **Create an ingest token**: admin API `POST /api/v1/ingest-tokens` (or the "Ingest tokens" settings page) —
+   `name` = team name, `default_source` = `mibee-<team>` (**lowercase with hyphens, mibee- prefix**).
+   The token takes effect immediately; hand it to that team's senders.
+2. **Wire up the senders**: POST `/api/ingest/webhook/<token>`; the envelope is documented in
+   [ingest-guide.md](ingest-guide.md). Teams wanting non-Chinese notifications include `"lang": "en-US"` in the envelope.
+3. **Create channels** (if the team wants its own): channel names `<type>-<owner>` (e.g. `feishu-ops`,
+   `ntfy-infra`). When multiple teams share one notification group, **do not create a new channel** — reuse the existing one.
+4. **Create routing rules**: rule names `<team>-<purpose>`, with `match.source` binding the team;
+   when language isolation is needed, the sender carries lang itself (rules do not manage language).
+5. **Acceptance**: send one real event → visible in notification history + delivered to the channel (deliveries audit).
+
+## Routing priority conventions (smaller number matches first)
+
+| Band | Purpose | Example |
+|---|---|---|
+| 40 | System self-alerts (Bell itself) | `bell-self-alert` |
+| 50–90 | Team fine-grained rules (narrowed by type/tags) | `steward-device-lost-flap` |
+| 100 | Team default rule (gathers all of the team's events by source) | `<team>-default` |
+| 200 | Global catch-all (traffic that matches no rule at all) | `feishu-default` |
+
+- **Specific beats broad**: the narrower the `match`, the smaller the priority value, ensuring fine-grained rules are not shadowed by team defaults or the catch-all.
+- A single event **picks exactly one** rule (best match) — for dual delivery, put multiple channels in one rule's `channels`.
+- A catch-all rule **must exist** (otherwise unmatched events are dropped silently — this is by design; the catch-all rule is an ops responsibility).
+
+### Condition expressions (routing across team dimensions)
+
+`match.expr` lets one rule gather across sources by tags/severity (syntax in [pipeline.md](pipeline.md) §1.1). Typical multi-team usage:
+
+```yaml
+- name: lab-all-teams        # both teams' lab-zone severe alerts go to one on-call rule (priority 50 < each team's default 100)
+  match: { expr: "zone = lab and severity >= error and source in (mibee-nvr, mibee-steward)" }
+  channels: [feishu-lab-duty]
+  priority: 50
+- name: nonprod-quiet        # non-prod info bothers nobody: a silence, not a rule
+  # → create a silence with match.expr = "zone in (lab, dev) and severity <= info"
+```
+
+Essentials: expression rules must **narrow explicitly** (list the teams in `source in (...)`; never span everything with no source condition); before saving, use the rules page's "Hit preview" to verify what the rule takes over (it shows how many events it takes over from which team default rules); cooldown is accounted per "rule × source × device", so a cross-team rule never lets team A's devices suppress team B's first report.
+
+## Gate parameter conventions
+
+| Parameter | Recommended | Notes |
+|---|---|---|
+| `cooldown_seconds` | 300 fine-grained / 600 default | Anchored at the rule level; survives restarts (persisted last_triggered_at) |
+| `dedup_seconds` | 60 | Repeats of one dedup_key inside the window merge into a single ×N notification |
+| `persist_filter` | 1 | **warning and below** must hold for N consecutive points before passing; error/critical bypass this gate. 0 = the default of 3 (short bursts get swallowed) |
+| `notify_resolved` | 1 | firing/resolved with the same dedup_key auto-pair into one closed incident |
+
+## Naming conventions summary
+
+- source: `mibee-<team>` (in-ecosystem) / `<org>-<team>` (external)
+- Rules: `<team>-<purpose>`
+- Channels: `<type>-<owner>`
+- Silences: keep them short-windowed per zone/source; avoid long global silences that mask other teams' alerts
+
+## Ops notes
+
+- Rule/channel/token changes via the admin API or Web UI take effect immediately (no restart); editing the DB directly requires a restart.
+- Each team's token can be revoked independently (deleting the token cuts off its inflow), without affecting other teams.
+- Filter notification history by source for a single team's view (`GET /api/v1/events?source=`).

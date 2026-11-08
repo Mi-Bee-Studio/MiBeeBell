@@ -1,5 +1,7 @@
 # 数据模型与配置模型（v0.1 设计稿）
 
+**中文** | [English](en/data-model.md)
+
 > SQLite（modernc.org/sqlite，纯 Go）· WAL 模式 · 内嵌迁移（embed `migrations/sqlite/*.sql`，生态同款）· 单写连接。
 
 ## 1a. 方言可移植性约束（ADR-026：预留 PostgreSQL 迁移）
