@@ -1,13 +1,20 @@
 # 海外拓扑：VPS 全渠道可达（TG/Slack/Discord 直连），国内渠道（企微/钉钉/飞书 API）海外同样可达。
+# 镜像：ghcr.io/mi-bee-studio/mibee-bell（发版时随 v* tag 自动构建推送；amd64/arm64/armv6）。
 services:
   mibee-bell:
-    build: ..
-    # image: ghcr.io/mi-bee-studio/mibee-bell:latest
+    image: ghcr.io/mi-bee-studio/mibee-bell:latest
+    # build: ..                                 # 从源码自建
     container_name: mibee-bell
     restart: unless-stopped
     ports:
       - "9080:9080"
     volumes:
-      - ./data:/data
+      # 命名卷：首启由镜像初始化属主（容器内以 uid 1000 运行），开箱即可写。
+      - bell-data:/data
+      # 目录挂载须先 mkdir -p data && sudo chown 1000:1000 data：
+      # - ./data:/data
     environment:
       TZ: UTC
+
+volumes:
+  bell-data:
