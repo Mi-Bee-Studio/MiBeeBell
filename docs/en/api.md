@@ -1,0 +1,256 @@
+# HTTP / SSE API contract (v0.1)
+
+[中文](../api.md) | **English**
+
+> Conventions: except for the ingest endpoints and admin login, every `/api/v1/*` route requires `Authorization: Bearer <JWT>`.
+> Error responses are uniformly `{"error":{"code":"...","message":"..."}}`; timestamps are unix ms; pagination is `?limit=` (the `before=` cursor is not implemented — lists return the most recent N entries in reverse chronological order).
+
+## 1. Ingest endpoints (no JWT, token-based)
+
+| Method | Path | Notes |
+|---|---|---|
+| POST | `/api/ingest/webhook/{token}` | General events: `{"type","severity","title","body","source_ref","tags":{},"resolved":false,"dedup_key":"","snapshot_url":""}`; the token is registered in `ingest.webhook_tokens` and `source` takes the token's bound value. `dedup_key` overrides the default dedup key (`source/type/source_ref`) — both sides of a paired alert (fault ↔ recovery) must use the same key; `snapshot_url` goes into the notification verbatim (including `?api_key=`-style query strings, so channels/Scout can fetch it directly). Both are fields implemented as of v0.1 (code-verified and back-filled to this doc, 2026-10) |
+| POST | `/api/ingest/alertmanager` | Native Alertmanager webhook JSON (Prometheus/Grafana work unmodified); **no separate authentication** (only the `ingest.alertmanager` switch — should be deployed on an intranet or behind a reverse proxy); `firing→error\|warning` (mapped from the label severity), `resolved` pairs on `groupKey` |
+| POST | `/api/ingest/pagerduty` | PagerDuty Events API v2 compatible (`ingest.pagerduty` switch) |
+| POST | `/api/ingest/grafana` | Grafana native alerting format (`ingest.grafana` switch) |
+| POST | `/api/ingest/simple` | Simple JSON shape (ntfy/Gotify-style clients, `ingest.simple` switch) |
+| POST | `/{key}/{title}/{body}`<br>POST `/{key}` (JSON body) | Bark-compatible route: the `key` is **not resolved into a channel** — it goes into `tags.bark_key` and is routed by the normal rules (no matching rule = stored only); parameters are Bark-compatible (sound/group/copy/autoCopy etc. pass through verbatim into tags; unknown parameters are ignored without error) — **rides the existing Bark ecosystem for free** (NAS/Docker scripts migrate in with zero changes); `ingest.bark_compat` switch |
+| POST | `/api/ingest/heartbeat/{token}` | **Source heartbeat (dead man's switch, migration 005)**: empty body; token authentication same as the webhook. Once a token sets `heartbeat_timeout_s > 0`, the source must beat periodically within that window; on timeout the watchdog generates one `heartbeat.timeout` (error severity, `source` = the token's bound source, dedup key `<source>/heartbeat.timeout`) that goes through the normal pipeline, and a returning heartbeat auto-pairs a resolved. **No alert before the first beat** (no baseline). Response `{"status":"ok","source":"...","timeout_s":300,"recovered":false}`; unknown token 404, over-frequency 429 |
+| GET | `/healthz` | Liveness + version |
+
+> `server.base_url` is currently a reserved key (not used in snapshot/deep-link assembly); setting it has no side effects.
+
+Response semantics: a successful ingest means the event has entered the bus (`202 {"event_id":"..."}`); it does **not** mean it has been notified (notification outcomes are in notifications/deliveries) — ingest and dispatch are asynchronous, and the API never 5xx's because of a channel failure.
+
+## 2. Admin endpoints
+
+| Method | Path | Notes |
+|---|---|---|
+| POST | `/api/v1/auth/login` | `{"password":"..."}` → `{"token":JWT,"stream_token":"..."}` (single-admin admin, same model as the rest of the ecosystem) |
+| GET | `/api/v1/events` | `?since=&until=&source=&type=&severity=&dedup_key=&limit=` |
+| GET | `/api/v1/events/{id}` | Single event (includes type/tags — the notification object does not carry these two fields; "Create rule from this" / "Silence this kind" fetches the real event type from it) |
+| GET | `/api/v1/notifications` | `?since=&severity=&limit=`; includes an aggregated delivery-status summary |
+| GET | `/api/v1/deliveries?notification_id=` | Delivery audit detail |
+| GET | `/api/v1/deliveries/stats?hours=N` | Per-channel delivery counts `{"stats":[{"Channel","Sent","Failed","Skipped"}]}` (default 24h, cap 30d; data source of the data-flow graph health towers) |
+| GET/POST/PUT/DELETE | `/api/v1/rules[/{id}]` | Rule CRUD (`match` includes the optional `expr` condition expression; syntax in [pipeline.md](pipeline.md) §1.1; validated on save, invalid → 400) |
+| POST | `/api/v1/rules/preview` | Rule match preview (dry run, see §2.8) |
+| GET/POST/PUT/DELETE | `/api/v1/channels[/{id}]` | Channel CRUD; credentials masked `***` in responses |
+| POST | `/api/v1/channels/{name}/test` | Sends a test notification (renders "MiBeeBell 测试" — Chinese for "MiBeeBell test" — plus the current time) |
+| GET/POST/DELETE | `/api/v1/silences[/{id}]` | Silence windows; POST supports the `{"dedup_key":"...","duration":"1h"}` quick one-click silence, or `{"cron":"23:00-06:00"}` for a **daily time window** (midnight wrapping supported) |
+| POST | `/api/v1/events/{id}/feedback` | `{"action":"confirm|false_positive|ack"}` (implemented in M8: event → latest-notification resolution, actor optional) |
+| GET/PUT | `/api/v1/settings/ai` | AI settings read/write (see §2.1); persisted back into the `ai:`/`enrich:` sections of bell.yaml, effective after restart |
+| GET | `/api/v1/auth/session` | Session probe: `{"via":"jwt"}`, or via the gateway `{"via":"gateway","username":...,"admin":...}` |
+| GET | `/api/v1/auth/stream-token` | Refresh the SSE short-lived ticket |
+| GET | `/api/v1/mesh` | Mesh cluster view (`{"enabled":false}` when not enabled) |
+| GET | `/metrics` | Prometheus (no JWT, intranet-facing listener) |
+
+### 2.1 AI settings (GET/PUT `/api/v1/settings/ai`)
+
+```json
+{
+  "ai": {
+    "daily_budget": 100,
+    "cache_ttl_seconds": 600,
+    "decision": {
+      "enabled": true, "embedded": true,
+      "name": "", "base_url": "", "model": "",
+      "timeout_seconds": 0, "instructions": "", "criteria": {},
+      "downgrade_choices": [], "min_confidence": 0.7
+    },
+    "providers": [ { "name": "...", "base_url": "...", "api_key": "***", "model": "...", "lang": "", "timeout_seconds": 0 } ]
+  },
+  "enrich": null
+}
+```
+
+- `decision.embedded: true` = the embedded System One student model (compiled into the binary; default triage questions only — `instructions`/`criteria`/`downgrade_choices` must be empty, otherwise 400); false/omitted takes the `base_url` remote form. See the [decision model doc](decision-model.md) for details.
+- Credential fields (`providers[].api_key`, `enrich[].headers`) always read back as `***`; sending `***` back on PUT = keep the stored value (keep-if-masked, same semantics as channel credentials).
+- Validation failure 400 `{"error":{"code":"invalid"}}`; successful persistence 200 returns the read-side shape.
+
+### 2.2 AI runtime status (GET `/api/v1/ai/status`)
+
+ADR-032's "discoverable" face: the live health of every mounted analyzer plus tier-2 budget counters (`analyzers` is an empty array when no AI is mounted).
+
+```json
+{
+  "degraded": false, "breaker_open": false,
+  "daily_budget": 100, "tier2_used_today": 12,
+  "analyzers": [
+    { "name": "decision/embedded", "tier": 1, "state": "ok",
+      "consecutive_errors": 0, "breaker_opens": 0 },
+    { "name": "openai_compat/openrouter", "tier": 2, "state": "breaker_open",
+      "consecutive_errors": 3, "last_reason": "timeout",
+      "last_error": "openai_compat/openrouter: context deadline exceeded",
+      "last_error_at": "2026-10-31T12:00:00Z", "last_ok_at": "2026-10-31T11:40:00Z",
+      "breaker_opens": 1 }
+  ]
+}
+```
+
+`state` ∈ `ok` | `degraded` (failures seen but the breaker is not open) | `half_open` (probing) | `breaker_open`. **Mounted-but-never-called analyzers are listed from startup too** (an `ok` row with zero stats) — the health card does not wait for the first event to appear.
+Notification objects (`GET /api/v1/notifications` entries) gained `AIStatus` (degradation annotation; empty = healthy) and `TraceID` (OTel pipeline trace, see [observability.md](observability.md)).
+
+When the ADR-036 pipeline gates are enabled, the response additionally carries a `gates` section — the on/off + shadow state and live counters of each intervention point (suppress/aggregate/dispatch):
+
+```json
+"gates": {
+  "suppress": { "enabled": true, "shadow": true, "suppress": 3, "aggregate": 0,
+                "fast_lane": 0, "passed": 41, "shadowed": 44, "errors": 0 }
+}
+```
+
+The same-named metrics `bell_ai_gate_total{action,decision}` (suppressed|aggregated|fast_lane|passed|shadow|error; shadow decisions count too) and `bell_ai_rewrite_total{result}` (text rewrite ok|error) are exported at `/metrics`.
+
+### 2.2.2 Natural-language query (POST `/api/v1/ai/query`, ai-roadmap nl-query)
+
+`{"q":"昨天的严重告警"}` (e.g. "yesterday's critical alerts") → the tier-2 LLM translates the question into a structured filter and runs it over the last 400 notifications (**the model sees only the question and the source vocabulary, never alert content**):
+
+```json
+{ "filter": { "since_hours": 24, "severity": "critical", "source": "mibee-nvr" },
+  "total": 3, "notifications": [ …up to 50… ] }
+```
+
+Every filter item is clamped (time window ≤720h, severity whitelist, keywords ≤80 characters). No L2 provider → `503 no_l2`; translation failure → `502 ai_failed`. UI entry: the "AI" button in the Notification Center toolbar.
+
+### 2.2.3 Root-cause correlation (GET `/api/v1/ai/correlate?hours=24`, ai-roadmap correlate)
+
+Recent notifications are clustered into "event clusters" by time proximity plus source/reference relations; each cluster returns counts/top severity/sources/title digest/time window and a one-line cause (AI-annotated when an L2 is configured, an algorithmic summary otherwise). Read-only analysis; no data is modified. UI entry: the "Root-cause correlation" icon in the Notification Center toolbar.
+
+### 2.2.4 AI text rewrite (`ai.rewrite`, off by default, ai-roadmap rewrite)
+
+Once enabled under Settings → AI → "AI text rewrite", an LLM rewrites the title/body into a concise, actionable version before delivery: **text only** — severity/snapshot/ID are untouched; the original notification stays in history forever; AI failure falls back to the template text automatically (observable via `bell_ai_rewrite_total{result=error}`). Style instructions are configurable (empty = the built-in default: keep the original language, never invent facts).
+
+### 2.2.5 Vision bridge preset (ai-roadmap vision-bridge)
+
+Settings → AI → HTTP tagging services → "New from preset → MiBeeNvr AI detection tagger": prefills per the tagging contract in [vision.md](integrations/vision.md) (URL/credentials filled in per instance; the preset carries no host addresses). Any HTTP service implementing that contract can inject detection-result tags into notifications.
+
+### 2.2.1 Security behavior of the general webhook ingest
+
+- Per-token **rate limiting**: token bucket, burst 120, sustained 5/s (≈300/min) — over the limit `429 {"error":{"code":"rate_limited"}}` + `Retry-After: 1`; legitimate re-scan storms stay far below this
+- Unknown token `404`; both count into the metric `bell_ingest_rejected_total{reason=unknown_token|rate_limited}` (the discovery signal for leaks/abuse)
+- On the trace side `url.path` is always redacted to `/api/ingest/webhook/***` (the token never enters any span)
+- Leak response: delete the token on the settings page (**instant revocation, no restart**) → create a new token and fill it back into the sender
+
+### 2.3 Ingest tokens (`/api/v1/ingest-tokens`, ADR-034)
+
+Webhook credentials for external systems to push with — managed via Web/DB, **add/remove takes effect immediately (no restart)**. `config.yaml ingest.webhook_tokens` is only seeded on the first startup when the table is empty.
+
+- `GET /api/v1/ingest-tokens` → `{"tokens":[{"id":1,"name":"steward","token":"***c-9","default_source":"mibee-steward","heartbeat":{"timeout_s":300,"state":"ok","last_beat_ms":0,"alerted_at_ms":0}}]}` (the token is always masked, only the last 4 characters visible; `heartbeat.state`: `ok`/`alerted`; `last_beat_ms=0` = no beat yet)
+- `POST` `{"name":"...","default_source":"mibee-nvr","token":"","heartbeat_timeout_s":0}` → 201 returns the **full token (only this once)**; empty token = a secure random `bell-`-prefixed value is generated; duplicate value 409; `heartbeat_timeout_s` 0..604800 (0 = not monitored, cap 7 days)
+- `PUT /{id}` `{"name":"...","default_source":"...","heartbeat_timeout_s":...}` → changes metadata and the heartbeat timeout (the token value cannot be changed; rotation = delete and recreate)
+- `DELETE /{id}` → deletes and immediately removes it from the ingest hot path (requests with that token 404 on the spot; the heartbeat status row goes with it)
+
+### 2.4 Observability (GET/PUT `/api/v1/settings/telemetry`)
+
+The `otel:` section (ADR-033). Header values are masked `***` on read; sending `***` back on PUT = keep the stored value. Takes effect **after restart** once saved.
+
+```json
+{"enabled":true,"endpoint":"otel-collector:4317","protocol":"grpc","insecure":true,
+ "headers":{"authorization":"***"},"sample_ratio":1}
+```
+
+### 2.5 Ingest endpoint switches (GET/PUT `/api/v1/settings/ingest`)
+
+Five compat-route switches (`alertmanager`/`pagerduty`/`simple`/`grafana`/`bark_compat`); GET also includes `mqtt_brokers`/`webhook_tokens` counts (the lists themselves are managed by the token page/yaml respectively, and are carried over faithfully from disk on rewrite). Takes effect **after restart** once saved.
+
+### 2.6 Rendering / retention (GET/PUT `/api/v1/settings/render`, `/api/v1/settings/retention`)
+
+render: `default_lang` (zh-CN|en-US) + `timezone`. retention: `events`/`notifications`/`deliveries` ("30d" style, "0" = forever, empty = the defaults 30d/90d/30d). Takes effect **after restart** once saved.
+
+### 2.7 Admin password: first-run setup and change
+
+**First-time setup** (fresh install, while `auth.password_hash` is empty):
+
+- `GET /api/v1/auth/setup-status` (no auth) → `{"needs_setup":true}` — the login page shows the first-run password form instead of the login wall based on this
+- `POST /api/v1/auth/setup` (no auth, **accepted only while no hash exists**) `{"password":"... (≥8 chars)"}` → bcrypt persisted to config.yaml and immediately returns `{"token","stream_token"}` (same contract as login — you go straight in after setting it); an already-configured instance returns 403 `already_configured` and must go through login + password change
+- While no hash is configured, `login` returns 403 `setup_required` (semantic, no longer the vague bad_credentials)
+
+**Everyday change** (POST `/api/v1/auth/password`, hot-effective):
+
+`{"current_password":"...","new_password":"... (≥8 chars)"}` → verify the current password → new bcrypt persisted → **the JWT signing key rotates hot and every existing session is invalidated immediately** (response `relogin_required:true`); log in again with the new password.
+
+> CLI alternative: `mibee-bell hash-password` reads stdin (or `-password`) and prints a bcrypt hash to fill into `auth.password_hash` by hand — suited to initialization scenarios where the Web UI is unreachable.
+>
+> Login rate limiting: 5 consecutive failures from one client lock it out for 15 minutes (while locked out, the correct password is rejected too) — `password grant`-style clients must **not auto-retry** on failure.
+
+### 2.8 Rule match preview (POST `/api/v1/rules/preview`)
+
+Dry-runs a selector against recent events (read-only; no notifications sent). The live previews in the rule editor and the silence form are this very endpoint:
+
+```json
+{ "match": { "expr": "zone = lab" }, "priority": 40, "rule_id": 1, "limit": 500 }
+```
+
+- `match`: the same `match` selector as rules/silences (required; invalid expression → 400 `bad_expr`, see below);
+- `priority`: only when provided is the priority simulation run (`ranked:true`) — a rehearsal of how many events this rule would "take over" under the Pick order and how many would be taken by higher-precedence rules; omit it for a plain selector count (the silence case);
+- `rule_id`: excludes itself when editing an existing rule (otherwise it competes with itself);
+- `limit`: scan the most recent N events (default 500, cap 2000); resolve events are skipped.
+
+Response essentials: `scanned` / `matched`; when ranked also `wins` / `unrouted` (previously matched no rule) / `taken_from` (which rules it takes over from, counted per rule) / `shadowed` / `shadowed_by`; `samples` up to 10 entries (including `current` — which rule the event goes to without this rule).
+
+**Selector validation errors** (same shape for rule/silence saves and preview):
+
+```json
+{ "error": { "code": "bad_expr", "expr_code": "unclosed_paren", "pos": 8, "detail": "(", "message": "expr: unclosed_paren at 8: (" } }
+```
+
+`expr_code` ∈ `unexpected_token|unterminated_string|expected_operator|expected_value|unclosed_paren|empty_list|unknown_severity|bad_regex|bad_number|too_long|too_deep`; `pos` is the 0-based **character** offset (CJK/emoji count as one character, so the UI can place the cursor easily). An invalid `severity_gte` value yields `bad_match` (no expr_* fields).
+
+## 3. SSE stream
+
+```
+GET /api/stream?token=<stream_token>&since=<unix-ms>
+```
+
+- `stream_token`: returned by login, valid 5 minutes, refreshable via `POST /api/v1/auth/stream-token` (EventSource cannot carry headers and rotating the main JWT is impractical, hence a separate short-lived ticket).
+- Event types (the SSE `event:` field):
+  - `notification` — a new notification (with title/body/severity/snapshot_url; Scout's foreground consumes the same stream)
+  - `delivery` — delivery status change (channel ok/degraded)
+  - `silence` / `escalation` — window takes effect / escalation triggered (live UI badges)
+  - `ai_gate` — ADR-036 AI pipeline intervention audit (every suppress/aggregate/dispatch judgment, in shadow or executing; consumed live by the data-flow graph's AI node)
+- Reconnection: the client sends the `Last-Event-ID` **request header** (the server resumes from the notification id); the server keeps an in-memory ring buffer of the last 512 entries. The `since=` query parameter is not implemented.
+- Comment lines on the stream (starting with `:`, auto-ignored by EventSource): one `: connected` line is written the moment the connection is established (so reverse proxies that buffer until the first payload byte — e.g. the NAS desktop gateway — release the response headers immediately, and the client need not wait for the first heartbeat to become "live"); afterwards one `: ping` line every 15 seconds as a keepalive.
+
+## 3.1 Notification object (full sample)
+
+`GET /api/v1/notifications` entries and the SSE `notification` event are isomorphic (the same struct serialized):
+
+```json
+{
+  "ID": "d7e00e14-4e09-430e-a928-fd04c51a2788",
+  "EventID": "7fa7f6ed-bee6-4a18-912e-d07b615ef6ae",
+  "RuleID": 1,
+  "Severity": "warning",
+  "Title": "服务器 CPU 温度过高",
+  "Body": "CPU 82°C 超过阈值 75°C，持续 5 分钟",
+  "Lang": "zh-CN",
+  "Escalated": false,
+  "CreatedAt": "2026-11-04T19:45:48.602+08:00",
+  "SnapshotURL": "http://192.0.2.10/snap/cam-01.jpg?api_key=...",
+  "Source": "server-monitor",
+  "SourceRef": "nvr-host",
+  "ReadAt": null,
+  "Resolved": false,
+  "AIStatus": "",
+  "TraceID": "4bf92f3577b34da6a3ce929d0e0e4736"
+}
+```
+
+(The Chinese sample strings read: Title — "Server CPU temperature too high"; Body — "CPU 82°C has exceeded the 75°C threshold for 5 minutes".)
+
+- `ReadAt`: `null` = unread (a timestamp lands once marked via `POST /api/v1/notifications/{id}/read`; MiBeeScout's unread list filters on exactly this);
+- `Resolved`: `true` = a recovery notification (its event carries `resolved_at`). `Severity` stays at the original alert's level (it says "what recovered"); clients should render it in the recovery style and keep it out of alert/critical counts; the SSE `notification` event carries the field too. Migration 008 backfilled pre-upgrade historical recovery notifications to `true`;
+- `AIStatus`: AI degradation annotation, **empty string = healthy** (non-empty means the AI layer was breaker-open/degraded when this notification was emitted, so the summary is missing);
+- `TraceID`: the OTel pipeline trace (empty when telemetry is off); matches the log trace_id, for end-to-end debugging.
+
+## 4. Scout notification center API (implemented in M8)
+
+- `GET /api/v1/notifications?since=&unread=1` paginated pull: `unread=1` returns unread only; rows carry `SnapshotURL`/`Source`/`SourceRef` (stability-promised fields) and `ReadAt` (null = unread).
+- `POST /api/v1/notifications/{id}/read` marks read (idempotent; unknown id 404).
+- The SSE `notification` event (§3) matches the row fields above (the same struct serialized).
+- The Scout deep-link protocol (tap to jump into NVR playback) is defined on the Scout side; Bell only guarantees that `snapshot_url` and the event source reference fields stay stable.
+
+## 5. Compatibility promises
+
+- The ingest endpoints (§1) are treated as an **externally stable contract from v0.1**: fields are only ever added, never semantically changed.
+- `/api/v1/*` may break during v0.x (its only in-ecosystem consumers are Scout/UI); frozen from v1.0 on.

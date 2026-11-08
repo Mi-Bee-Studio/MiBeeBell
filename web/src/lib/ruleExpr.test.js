@@ -6,6 +6,7 @@ import {
   normalizeSelector,
   matchFromEditor,
   exprErrorView,
+  exprBlocksSave,
   isExprError,
   previewView,
   EXPR_EXAMPLES,
@@ -50,7 +51,7 @@ describe('matchFromEditor', () => {
 describe('exprErrorView', () => {
   it('maps the code to an i18n key and splits around the caret', () => {
     const v = exprErrorView({ code: 'bad_expr', expr_code: 'expected_value', pos: 6, detail: 'end of expression' }, 'zone =');
-    expect(v).toEqual({ key: 'exprErrExpectValue', detail: 'end of expression', col: 7, before: 'zone =', after: '' });
+    expect(v).toEqual({ key: 'exprErrExpectValue', detail: 'end of expression', col: 7, before: 'zone =', after: '', text: 'zone =' });
   });
   it('counts runes like the server (CJK before the caret)', () => {
     const v = exprErrorView({ expr_code: 'unexpected_token', pos: 11 }, '前院 = 1 and ~');
@@ -78,6 +79,24 @@ describe('isExprError', () => {
     expect(isExprError({ status: 400, body: { code: 'missing' } })).toBe(false);
     expect(isExprError({ status: 500, body: { code: 'bad_expr' } })).toBe(false);
     expect(isExprError(new Error('x'))).toBe(false);
+  });
+});
+
+describe('exprBlocksSave', () => {
+  const err = exprErrorView({ expr_code: 'unexpected_token', pos: 11 }, '前院 = 1 and ~');
+  it('blocks saving while the known-bad expression is unchanged', () => {
+    expect(exprBlocksSave(err, '前院 = 1 and ~')).toBe(true);
+  });
+  it('releases as soon as the text is edited (the server re-validates on save)', () => {
+    expect(exprBlocksSave(err, '前院 = 1 and x')).toBe(false);
+    expect(exprBlocksSave(err, '')).toBe(false);
+  });
+  it('no error, nothing to block', () => {
+    expect(exprBlocksSave(null, 'zone = lab')).toBe(false);
+    expect(exprBlocksSave(undefined, undefined)).toBe(false);
+  });
+  it('treats a missing expression as empty text', () => {
+    expect(exprBlocksSave(exprErrorView({ expr_code: 'expected_value', pos: 0 }, ''), undefined)).toBe(true);
   });
 });
 

@@ -4,7 +4,7 @@
   import { toast } from '../lib/toast.js';
   import { ruleSnapshot } from '../lib/editSnap.js';
   import {
-    formatTags, visibleTags, matchFromEditor, exprErrorView, isExprError, previewView, EXPR_EXAMPLES,
+    formatTags, visibleTags, matchFromEditor, exprErrorView, exprBlocksSave, isExprError, previewView, EXPR_EXAMPLES,
   } from '../lib/ruleExpr.js';
   import Modal from '../components/Modal.svelte';
   import ConfirmDialog from '../components/ConfirmDialog.svelte';
@@ -30,6 +30,9 @@
   let previewBusy = $state(false);
   let previewSeq = 0;
   let previewTimer;
+  // the save button gives way while the bad expression is unchanged (an
+  // edit releases it immediately; the server re-validates on save anyway)
+  let exprBlocked = $derived(editing && exprBlocksSave(previewErr, editing.Match?.expr));
 
   const SEVS = ['', 'info', 'warning', 'error', 'critical'];
 
@@ -424,7 +427,8 @@
 
     {#snippet footer(close)}
       <button onclick={close}>{t(lang, 'cancel')}</button>
-      <button class="primary" onclick={save} disabled={saving}>{saving ? t(lang, 'loading') : t(lang, 'save')}</button>
+      <button class="primary" onclick={save} disabled={saving || exprBlocked}
+        title={exprBlocked ? t(lang, 'exprFixToSave') : undefined}>{saving ? t(lang, 'loading') : t(lang, 'save')}</button>
     {/snippet}
   </Modal>
 {/if}

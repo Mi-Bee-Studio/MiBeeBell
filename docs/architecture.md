@@ -1,5 +1,7 @@
 # MiBeeBell 总体架构（v0.1 设计稿，供评审）
 
+**中文** | [English](en/architecture.md)
+
 > 状态：**DESIGN-DRAFT** —— 先讨论定稿，再开发。配套：[管道设计](pipeline.md) · [渠道规范](channels.md) · [数据模型](data-model.md) · [API 契约](api.md) · [决策记录](decisions.md) · [v0.1 任务分解](roadmap-v0.1.md)
 > 依据：立项调研（2026-10-22，内部存档）§4–§6
 

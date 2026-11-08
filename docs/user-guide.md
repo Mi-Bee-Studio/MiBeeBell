@@ -1,5 +1,7 @@
 # MiBeeBell 蜂铃 用户手册
 
+**中文** | [English](en/user-guide.md)
+
 > 适用版本：v0.1.x · 面向最终用户的安装、配置与日常使用说明。开发侧文档（架构/管道/API 契约）见 [docs/](.) 目录索引。
 
 MiBeeBell（蜂铃）是自托管的统一告警通知中心：你的各类系统（摄像头/NVR、监控拨测、Prometheus/Alertmanager、Grafana、任何能发 HTTP 请求的程序）把告警事件发给它，它负责**去抖、冷却、升级、静默**，再把真正的通知送到你的飞书 / 企业微信 / 钉钉 / Telegram / Bark / ntfy / 邮件等渠道。

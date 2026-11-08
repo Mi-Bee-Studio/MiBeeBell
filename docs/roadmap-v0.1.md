@@ -1,5 +1,7 @@
 # v0.1 任务分解（设计已锁定 2026-10-23，按此开工）
 
+**中文** | [English](en/roadmap-v0.1.md)
+
 > **开发纪律（ADR-027，硬性）**：全程 TDD（红-绿-重构，每任务先写失败测试）；每个里程碑合并前覆盖率门禁必须过（`internal/` 总 ≥85%，pipeline/rule/dispatch/store/ingest 每包 ≥80%）；lint/vet/coverage 全在 CI 硬门禁——见 [quality.md](quality.md)。
 >
 > 总验收（来自调研 §4.11 + §8.8）：
