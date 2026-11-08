@@ -8,21 +8,29 @@
 
 | 内容 | 位置 | 说明 |
 |---|---|---|
-| 配置 | `config.yaml`（同二进制目录，或 `-config` 指定路径） | 密码哈希、AI 设置、摄取开关等；渠道/规则在 DB，设置页改动会自动写回本文件的对应段 |
-| 数据 | SQLite 数据库（默认 `bell.db`，`storage.path` 可改） | 事件/通知/投递/规则/渠道/静默/升级定时器 |
+| 配置 | `config.yaml`（install.sh 装在 `/opt/mibee-bell/`；Docker 在卷内 `/data/`；也可 `-config` 指定路径） | 密码哈希、AI 设置、摄取开关等；渠道/规则在 DB，设置页改动会自动写回本文件的对应段 |
+| 数据 | SQLite 数据库（默认 `mibee-bell.db`，`storage.path` 可改） | 事件/通知/投递/规则/渠道/静默/升级定时器 |
 
 备份方法（任选其一）：
 
 ```bash
 # 方法 A：停服冷备（最稳妥）
 systemctl stop mibee-bell
-cp -a /opt/bell /backup/bell-$(date +%F)       # 目录含 config.yaml + bell.db
+cp -a /opt/mibee-bell /backup/mibee-bell-$(date +%F)     # 目录含 config.yaml + mibee-bell.db
 systemctl start mibee-bell
 
 # 方法 B：不停服热备（SQLite online backup，一致性好）
-sqlite3 /opt/bell/bell.db ".backup /backup/bell-$(date +%F).db"
-cp /opt/bell/config.yaml /backup/
+sqlite3 /opt/mibee-bell/mibee-bell.db ".backup /backup/mibee-bell-$(date +%F).db"
+cp /opt/mibee-bell/config.yaml /backup/
+
+# Docker（命名卷 bell-data）：停容器后把卷打包出来
+docker compose -f deploy/compose.cn.yml stop
+docker run --rm -v bell-data:/data -v "$PWD":/backup alpine \
+  tar -czf /backup/mibee-bell-$(date +%F).tgz -C /data .
+docker compose -f deploy/compose.cn.yml start
 ```
+
+> compose 的卷名带项目前缀（如 `deploy_bell-data`），以 `docker volume ls` 显示的为准。
 
 飞牛应用形态：应用数据目录整体拷贝即可（升级本身不清数据，备份用于防升级失败回滚）。
 
@@ -33,6 +41,17 @@ cp /opt/bell/config.yaml /backup/
 应用中心 → 蜂铃 → 升级（或手动安装新版 fpk 覆盖）。数据目录自动保留；升级完成后打开 Web 确认版本（设置页页脚或 `/healthz`）。
 
 ### 2.2 二进制
+
+用 install.sh 装的（[用户手册](user-guide.md) §1.2），**再跑一遍即升级**：
+
+```bash
+curl -fsSL <install.sh 地址> | sudo sh                        # 升到最新稳定版
+curl -fsSL <install.sh 地址> | sudo sh -s -- --version 0.2.0  # 升到指定版本
+```
+
+脚本会停服 → 校验下载 → 替换二进制（旧的留作 `/opt/mibee-bell/mibee-bell.bak`）→ 启动并探测 `/healthz`；配置与数据库不动。
+
+手动替换：
 
 ```bash
 # 1. 备份（见 §1）
@@ -46,7 +65,7 @@ curl -s http://127.0.0.1:9080/healthz       # 版本串 + 存活
 journalctl -u mibee-bell -n 50               # 启动日志：迁移执行、渠道加载
 ```
 
-启动时自动执行数据库迁移（schema 只增不改——新列带默认值、新表独立），旧版本数据无需任何手工转换。**回滚**：停服 → 恢复旧二进制 → 恢复 §1 备份的 `bell.db`（因为 schema 只增，新版跑过之后旧二进制读新库一般也能工作，但恢复备份最稳）→ 启动。
+启动时自动执行数据库迁移（schema 只增不改——新列带默认值、新表独立），旧版本数据无需任何手工转换。**回滚**：停服 → 恢复旧二进制（install.sh 装的就是 `mibee-bell.bak`）→ 恢复 §1 备份的数据库文件（因为 schema 只增，新版跑过之后旧二进制读新库一般也能工作，但恢复备份最稳）→ 启动。
 
 ### 2.3 Docker
 
@@ -55,7 +74,7 @@ docker compose -f deploy/compose.cn.yml pull
 docker compose -f deploy/compose.cn.yml up -d
 ```
 
-数据卷（config + db）不动即保留。
+数据卷（config + db）不动即保留。想锁版本就把镜像标签从 `latest` 换成 `X.Y.Z`；回滚 = 换回旧标签再 `up -d`（同样建议先按 §1 备份卷内的数据库）。
 
 ## 3. 版本间注意事项
 
@@ -70,7 +89,7 @@ docker compose -f deploy/compose.cn.yml up -d
 ## 4. 迁移到新机器
 
 1. 新机装好同版本（或更高版本）蜂铃（二进制/fpk/Docker 任一）；
-2. 停新机服务 → 拷贝旧机 `config.yaml` + `bell.db` 到新机对应位置 → 启动；
+2. 停新机服务 → 拷贝旧机 `config.yaml` + `mibee-bell.db` 到新机对应位置 → 启动；
 3. 核对：Web 登录、通知渠道「发送测试」、规则列表完整；
 4. 发送端（脚本/Alertmanager/Bark 地址等）把目标地址改到新机；旧机可保留作回退观察一晚后下线。
 
