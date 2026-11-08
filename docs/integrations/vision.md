@@ -1,5 +1,7 @@
 # MiBeeNvr Vision 桥接（AI 检测结果打标）
 
+**中文** | [English](../en/integrations/vision.md)
+
 > ai-roadmap v0.2.x `vision-bridge`。Bell 侧已就绪：任何 HTTP 服务只要
 > 说 Bell 的打标契约（http_enrich），就能把 AI 检测结果（人形/车形类别、
 > 置信度等）作为标签注进通知——本文件同时是该契约的对接规范。

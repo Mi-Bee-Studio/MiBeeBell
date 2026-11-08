@@ -1,5 +1,7 @@
 # MiBeeBell 蜂铃
 
+**中文** | [English](README.en.md)
+
 <p align="center">
   <img src="web/public/favicon.svg" width="120" alt="MiBeeBell logo" />
 </p>
@@ -92,6 +94,8 @@ curl -X POST "http://192.168.1.10:9080/api/ingest/webhook/steward-xxxx" \
 ```
 
 ## 文档
+
+全部文档中英双语：每篇顶部可切换语言，英文版在 [docs/en/](docs/en/)（术语对照见 [术语表](docs/en/glossary.md)）。
 
 **用户侧：**
 

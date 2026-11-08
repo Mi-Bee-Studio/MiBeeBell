@@ -1,5 +1,7 @@
 # 可观测性（OTel 接入 + AI 降级契约）
 
+**中文** | [English](en/observability.md)
+
 > ADR-032（AI 降级契约与熔断）与 ADR-033（OpenTelemetry 接入）的落地文档。
 > 一句话总纲：**观测能力永远不许绑架可用性** —— OTel 挂了 = 无 trace，AI 挂了 = 无增强；
 > 告警管道本身永远在线。

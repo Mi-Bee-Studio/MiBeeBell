@@ -1,5 +1,7 @@
 # 扩展架构：渠道 / 算法 / AI 的接入模型（ADR-028）
 
+**中文** | [English](en/extensibility.md)
+
 > 设计目标（owner 2026-10-23 要求）：**功能架构灵活——新增通知渠道、新增算法、接入 AI，都走"接入"而非"改核心"**。
 > 手段：三条编译期插件轴（Channel / Processor / Analyzer，init() 自注册 + 配置启用）+ 一条运行时轴（HTTP 接入，免编译）。
 

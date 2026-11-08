@@ -1,5 +1,7 @@
 # 决策记录（ADR）
 
+**中文** | [English](en/decisions.md)
+
 > 更新：2026-10-23 owner 评审拍板（"SQLite 路线 + 预留 psql 迁移；其余按推荐；TDD ≥85% 覆盖率 + 质量门禁；渠道/算法/AI 接入式扩展"）——原 OPEN-1~12 全部转正为 ADR-014~025，新增要求落为 ADR-026~028。**设计已锁定，开发按 [roadmap-v0.1.md](roadmap-v0.1.md) M1 开工。**
 
 ## 已定决策（DECIDED）

@@ -1,5 +1,7 @@
 # System One 决策模型（本地可选，tier 1）
 
+**中文** | [English](en/decision-model.md)
+
 > 状态：已实现（`internal/ai/decision.go`，ADR-028 扩展轴三 / Analyzer tier 1）。默认关闭，`ai.decision.enabled + base_url` 即启用。
 > 评估时间：2026-10-26；配套调研记录见 issue #2。
 

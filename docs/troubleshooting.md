@@ -1,5 +1,7 @@
 # 故障排除手册
 
+**中文** | [English](en/troubleshooting.md)
+
 > 按症状定位。快速版在 [user-guide.md](user-guide.md) §10，本篇是展开版：每条含原因分析与验证方法。
 > 通用第一步：`curl -s http://<bell>:9080/healthz`（存活）+ `journalctl -u mibee-bell -n 100`（日志，找 `level=ERROR`）。
 
