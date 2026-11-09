@@ -17,7 +17,8 @@
   import { checklistFrom, checklistDone } from '../lib/setupGuide.js';
   import { scopedMatchFrom, SILENCE_SCOPED_DURATIONS } from '../lib/silenceForm.js';
 
-  let { lang = 'zh-CN', setupVersion = 0, onopenwizard, onnav, oncreateRule } = $props();
+  let { lang = 'zh-CN', setupVersion = 0, onopenwizard, onnav, oncreateRule,
+    deeplink = '', ondeeplinkconsumed } = $props();
 
   let notifications = $state([]);
   let silences = $state([]);
@@ -306,6 +307,22 @@
     }
   });
 
+  // #/history?event=<id> deep link (notification click, shared links):
+  // once the list is loaded, expand the card, mark it read and scroll it
+  // into view; consumed either way so a stale link never sticks.
+  $effect(() => {
+    if (!deeplink || !loaded) return;
+    const target = notifications.find((n) => pascal(n, 'ID') === deeplink);
+    if (target) {
+      if (expanded !== deeplink) toggle(target);
+      requestAnimationFrame(() => {
+        document.querySelector(`[data-notif="${CSS.escape(deeplink)}"]`)
+          ?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+      });
+    }
+    ondeeplinkconsumed?.();
+  });
+
   load();
   pollTimer = setInterval(() => { if (!live.connected) load(); }, 12000);
   const tickTimer = setInterval(() => (now = Date.now()), 30000); // refresh relative times
@@ -426,6 +443,7 @@
   <div class="notif-list">
     {#each filtered as n (pascal(n, 'ID'))}
       <div
+        data-notif={pascal(n, 'ID')}
         class="notif {expanded === pascal(n, 'ID') ? 'open' : ''} {freshIds.includes(pascal(n, 'ID')) ? 'fresh' : ''}"
         class:unread={!pascal(n, 'ReadAt')}
         style="--sev:{noteColor(pascal(n, 'Severity'), pascal(n, 'Resolved'))}"

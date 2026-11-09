@@ -4,6 +4,8 @@
   import { normalizeLang, t } from './lib/i18n.js';
   import { toast } from './lib/toast.js';
   import { live, startLive, stopLive } from './lib/live.js';
+  import { parseHash, deepLink } from './lib/hashRoute.js';
+  import { notifyPref, setNotifyPref, notifyPermission, requestNotifyPermission, shouldNotify, show } from './lib/desktopNotify.js';
   import BellMark from './components/BellMark.svelte';
   import Icon from './components/Icon.svelte';
   import ToastHost from './components/ToastHost.svelte';
@@ -16,11 +18,17 @@
   import Settings from './pages/Settings.svelte';
 
   let lang = $state(normalizeLang(globalThis.localStorage?.getItem('mibeebell_lang') ?? 'zh-CN'));
-  let route = $state(location.hash.replace('#', '') || '/history');
+  const firstHash = parseHash(location.hash.replace('#', ''));
+  let route = $state(firstHash.path);
+  let deepEvent = $state(firstHash.params.get('event') || ''); // #/history?event=<id> deep link
   let authed = $state(!!getToken());
   let unread = $state(0);
   let rulePrefill = $state(null);
   let liveConn = $state('unknown'); // SSE: up | down | unknown — surfaced in the topbar
+  // desktop notifications (PWA M0): SSE notification → Notification API
+  // while the page is open; offline push is M1 (HTTPS posture first)
+  let notifyOn = $state(notifyPref());
+  let notifyPerm = $state(notifyPermission());
   // Setup wizard: auto-opens right after the first-run password setup;
   // can be reopened from the History checklist card. setupVersion bumps
   // when it closes so History re-derives the checklist immediately.
@@ -37,15 +45,34 @@
   // long-scrolled pages must not open halfway down the list.
   function scrollTop() { globalThis.scrollTo?.({ top: 0, behavior: 'instant' }); }
   function nav(r) {
-    const next = normalizeRoute(r);
+    const { path, params } = parseHash(r);
+    const next = normalizeRoute(path);
+    deepEvent = params.get('event') || '';
     if (next !== route) { route = next; scrollTop(); }
-    location.hash = route;
+    location.hash = r;
   }
   function hashChange() {
     const raw = location.hash.replace('#', '') || '/history';
-    const next = normalizeRoute(raw);
+    const { path, params } = parseHash(raw);
+    const next = normalizeRoute(path);
+    deepEvent = params.get('event') || '';
     if (next !== route) { route = next; scrollTop(); }
-    if (route !== raw) location.replace(`#${route}`); // don't let old links linger
+    // a normalized path must not drop the query (deep links survive /mesh → /settings)
+    const want = next + (raw.includes('?') ? raw.slice(raw.indexOf('?')) : '');
+    if (want !== raw) location.replace(`#${want}`);
+  }
+
+  async function toggleDesktopNotify() {
+    if (notifyOn) {
+      notifyOn = false;
+      setNotifyPref(false);
+      return;
+    }
+    notifyPerm = await requestNotifyPermission();
+    if (notifyPerm === 'granted') {
+      notifyOn = true;
+      setNotifyPref(true);
+    }
   }
 
   async function refreshUnread() {
@@ -98,6 +125,16 @@
       if (ev.kind === 'reconnect') liveConn = 'down';
       if (ev.kind === 'notification' && !ev.data?.ReadAt) unread += 1;
       if (ev.kind === 'local-read') unread = Math.max(0, unread - ev.count);
+      if (ev.kind === 'notification' && ev.data) {
+        // the open notification center in a visible tab already surfaces it
+        const pageSurfacesIt = document.visibilityState === 'visible' && route === '/history';
+        if (shouldNotify({ enabled: notifyOn, permission: notifyPerm, pageSurfacesIt, n: ev.data })) {
+          show(ev.data, () => {
+            globalThis.focus?.();
+            nav(deepLink(ev.data.ID ?? ev.data.id));
+          });
+        }
+      }
     });
     const offAuth = onAuthLost(onSessionLost);
     return () => {
@@ -153,6 +190,16 @@
       </nav>
       <span class="spacer"></span>
       {@render connBadge()}
+      {#if notifyPerm}
+        <button
+          class="ghost"
+          onclick={toggleDesktopNotify}
+          title={t(lang, notifyOn ? 'notifyOnTitle' : 'notifyOffTitle')}
+          aria-pressed={notifyOn}
+        >
+          <Icon name={notifyOn ? 'bell' : 'bellOff'} size={15} />
+        </button>
+      {/if}
       <select
         style="width:auto"
         value={lang}
@@ -177,6 +224,8 @@
         <History
           {lang}
           setupVersion={setupVersion}
+          deeplink={deepEvent}
+          ondeeplinkconsumed={() => (deepEvent = '')}
           onopenwizard={() => (wizardOpen = true)}
           onnav={nav}
           oncreateRule={(n) => { rulePrefill = { Source: n.Source ?? n.source, EventID: n.EventID ?? n.event_id }; nav('/rules'); }}

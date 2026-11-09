@@ -62,6 +62,8 @@ const dict = {
     personView: '按人查看',
     personViewAll: '所有人',
     personViewHint: '只看这个人订阅命中的通知（送达/沉淀/丢弃都算）',
+    notifyOnTitle: '浏览器通知已开启（页面打开时弹系统通知；点击跳转对应告警）',
+    notifyOffTitle: '开启浏览器通知（页面打开时弹系统通知）',
     // notification center
     today: '今日通知',
     unreadStat: '未读',
@@ -549,6 +551,8 @@ const dict = {
     personView: 'View by person',
     personViewAll: 'Everyone',
     personViewHint: "Only the notifications this person's subscription matched (delivered, held and dropped alike)",
+    notifyOnTitle: 'Browser notifications on (system popups while the page is open; click jumps to the alert)',
+    notifyOffTitle: 'Enable browser notifications (system popups while the page is open)',
     today: 'Today',
     unreadStat: 'Unread',
     criticalStat: 'Critical',

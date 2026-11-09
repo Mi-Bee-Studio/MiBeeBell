@@ -19,6 +19,13 @@ func TestOwnsPath(t *testing.T) {
 	assert.True(t, OwnsPath("/favicon.svg"))
 	assert.False(t, OwnsPath("/mykey/标题/内容"), "bark paths are not UI")
 	assert.False(t, OwnsPath("/naskey"))
+	// every SPA page must own its path or bark_compat=true steals it
+	// (/settings and /subscriptions were exactly that gap)
+	assert.True(t, OwnsPath("/settings"))
+	assert.True(t, OwnsPath("/subscriptions"))
+	// PWA install assets (manifest + service worker) are UI too
+	assert.True(t, OwnsPath("/manifest.webmanifest"))
+	assert.True(t, OwnsPath("/sw.js"))
 }
 
 func TestHandlerServesIndexAndFallback(t *testing.T) {
