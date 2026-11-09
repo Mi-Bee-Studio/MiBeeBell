@@ -342,6 +342,30 @@ func (h *Handler) listNotifications(w http.ResponseWriter, r *http.Request) {
 	}
 	q := r.URL.Query()
 	limit, _ := strconv.Atoi(q.Get("limit"))
+	// per-person view (P2): ?subscription_id=N narrows to the notifications
+	// that subscriber's ledger mentions, newest first
+	if sid := q.Get("subscription_id"); sid != "" {
+		id, err := strconv.ParseInt(sid, 10, 64)
+		if err != nil || id <= 0 {
+			writeErr(w, http.StatusBadRequest, "bad_subscription", "subscription_id must be a positive number")
+			return
+		}
+		ids, err := h.db.NotificationsForSubscription(r.Context(), id, limit)
+		if err != nil {
+			writeErr(w, http.StatusInternalServerError, "db", err.Error())
+			return
+		}
+		ns := make([]store.Notification, 0, len(ids))
+		for _, nid := range ids {
+			n, err := h.db.GetNotification(r.Context(), nid)
+			if err != nil {
+				continue // pruned notification: its ledger row stays, the view skips it
+			}
+			ns = append(ns, *n)
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"notifications": ns})
+		return
+	}
 	ns, err := h.db.ListNotifications(r.Context(), store.NotificationFilter{
 		Since: parseMS(q.Get("since")), Limit: limit,
 		UnreadOnly: q.Get("unread") == "1" || q.Get("unread") == "true",

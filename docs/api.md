@@ -29,7 +29,7 @@
 | POST | `/api/v1/auth/login` | `{"password":"..."}` → `{"token":JWT,"stream_token":"..."}`（生态同款单管理员 admin） |
 | GET | `/api/v1/events` | `?since=&until=&source=&type=&severity=&dedup_key=&limit=` |
 | GET | `/api/v1/events/{id}` | 单事件（含 type/tags——通知对象不带这两个字段，「以此建规则 / 静默此类」由它取真实事件类型） |
-| GET | `/api/v1/notifications` | `?since=&severity=&limit=`；含聚合送达状态摘要 |
+| GET | `/api/v1/notifications` | `?since=&severity=&limit=`；含聚合送达状态摘要；`?subscription_id=N` 按人过滤（该订阅者台账提及的通知，送达/沉淀/丢弃都算，新→旧） |
 | GET | `/api/v1/deliveries?notification_id=` | 投递审计明细 |
 | GET | `/api/v1/deliveries/stats?hours=N` | 渠道维度投递计数 `{"stats":[{"Channel","Sent","Failed","Skipped"}]}`（默认 24h，上限 30d；数据流图健康塔数据源） |
 | GET/POST/PUT/DELETE | `/api/v1/rules[/{id}]` | 规则 CRUD（match 含可选 `expr` 条件表达式，语法见 [pipeline.md](pipeline.md) §1.1；保存时校验，非法 → 400） |
@@ -230,6 +230,7 @@ render：`default_lang`（zh-CN|en-US）+ `timezone`。retention：`events`/`not
   `notification_recipients` 台账；指标 `bell_subscription_fanout_total{outcome}`、
   `bell_subscription_quiet_summaries_total{result}`。
 - 保存校验：名称必填且唯一（≤64 字符）、渠道必须存在、选择器与 `QuietHours` 格式合法；非法表达式 → 400 `bad_expr`。
+- **升级链打到人**：规则 `escalate_to` 条目可用 `@订阅名` 指到某个订阅——升级触发时该人按自己的目的地被呼叫（**豁免免打扰**：升级即大声路径；`@` 指向的订阅不存在则跳过并告警日志）。
 
 ## 3. SSE 流
 
