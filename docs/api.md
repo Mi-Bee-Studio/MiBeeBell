@@ -37,7 +37,9 @@
 | GET/POST/PUT/DELETE | `/api/v1/channels[/{id}]` | 渠道 CRUD；返回时凭证脱敏 `***` |
 | POST | `/api/v1/channels/{name}/test` | 发测试通知（渲染 "MiBeeBell 测试" + 当前时间） |
 | GET/POST/DELETE | `/api/v1/silences[/{id}]` | 静默窗口；POST 支持 `{"dedup_key":"...","duration":"1h"}` 快捷一键静默，或 `{"cron":"23:00-06:00"}` **每日时间窗**（支持跨午夜） |
+| GET/POST/PUT/DELETE | `/api/v1/subscriptions[/{id}]` | 按人订阅 CRUD（P2 订阅层，见 §2.9）：通知在规则渠道之外按人扇出，每条记录 = 人 × 选择器 × 渠道收件覆盖 × 免打扰 |
 | POST | `/api/v1/events/{id}/feedback` | `{"action":"confirm|false_positive|ack"}`（已实现 M8：event→最新通知解析，actor 可选） |
+| POST | `/api/v1/subscriptions/{id}/test` | 向该订阅者的专属收件地址发测试通知（同步，绕过免打扰） |
 | GET/PUT | `/api/v1/settings/ai` | AI 设置读写（见 §2.1）；落盘回 bell.yaml 的 `ai:`/`enrich:` 段，重启生效 |
 | GET | `/api/v1/auth/session` | 会话探测：`{"via":"jwt"}` 或经网关 `{"via":"gateway","username":...,"admin":...}` |
 | GET | `/api/v1/auth/stream-token` | 刷新 SSE 短票 |
@@ -195,6 +197,39 @@ render：`default_lang`（zh-CN|en-US）+ `timezone`。retention：`events`/`not
 ```
 
 `expr_code` ∈ `unexpected_token|unterminated_string|expected_operator|expected_value|unclosed_paren|empty_list|unknown_severity|bad_regex|bad_number|too_long|too_deep`；`pos` 为 0 基**字符**偏移（CJK/emoji 按一个字符计，方便 UI 放光标）。`severity_gte` 值非法时为 `bad_match`（无 expr_* 字段）。
+
+### 2.9 按人订阅（`/api/v1/subscriptions`，P2 订阅层 M0）
+
+订阅回答「谁、在哪、何时收到」：规则照旧决定要不要告警，闸门（去重/冷却/静默）不按人重跑；
+每条订阅在自己的选择器命中时，把通知投到「已有渠道 + 该人收件字段覆盖」的目的地。
+
+```json
+{
+  "Name": "张三 夜班",
+  "Match": {"source": "mibee-nvr", "severity_gte": "warning", "expr": "zone = lab"},
+  "Channel": "ntfy-ops",
+  "Overrides": {"topic": "zhang-night"},
+  "QuietHours": "23:00-07:00",
+  "CriticalBypass": true,
+  "QuietDigest": true,
+  "NotifyResolved": true,
+  "Enabled": true
+}
+```
+
+- **目的地**：`Channel` 引用已有渠道（服务端/凭据/代理沿用）；`Overrides` 只允许该渠道类型的
+  **收件字段**（ntfy `topic`、bark `key`、smtp `to`、telegram `chat_id`、webhook `url` 等，
+  `GET /subscriptions` 的 `recipient_keys` 给出全表）——覆盖 `server`/`api_base` 之类会被 400 拒绝。
+  凭据类覆盖读取时脱敏 `***`，原样传回 = 保持已存值。
+- **免打扰**（render 时区，跨午夜）：`critical` 默认立即送达（`CriticalBypass`）；`error` 延后到
+  窗口结束时的**汇总**，绝不丢弃；`warning`/`info` 沉淀进汇总（`QuietDigest` 关闭则丢弃）。
+  汇总失败下轮重试，订阅停用/删除即弃置。
+- **恢复**：收到过告警的订阅者一定收到对应恢复（按 dedup_key 配对，即使恢复报文丢了标签）；
+  免打扰期内恢复跟随原告警级别处理。
+- **审计**：`deliveries` 行带 `SubscriptionID`（0=规则渠道投递）；扇出决策记
+  `notification_recipients` 台账；指标 `bell_subscription_fanout_total{outcome}`、
+  `bell_subscription_quiet_summaries_total{result}`。
+- 保存校验：名称必填且唯一（≤64 字符）、渠道必须存在、选择器与 `QuietHours` 格式合法；非法表达式 → 400 `bad_expr`。
 
 ## 3. SSE 流
 
