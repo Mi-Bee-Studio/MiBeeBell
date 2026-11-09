@@ -9,12 +9,9 @@ package discovery
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"fmt"
 	"log/slog"
 	"net"
-	"sort"
 	"strconv"
 	"strings"
 
@@ -42,30 +39,32 @@ type Identity struct {
 	MeshName string `json:"mesh_name,omitempty"` // mesh display name (optional)
 }
 
-// MeshClusterID derives the mesh group identity (scout docs/02 §8.6): the
-// same member set must yield the SAME id no matter which node computes it or
-// how the peer list is ordered — the App folds instances by equality on this
-// value. Derivation: sha256 over the normalized member set (self + peers,
-// trimmed, deduplicated, sorted), truncated to 16 hex chars. Node names are
-// case-sensitive (memberlist semantics), so normalization is trim-only. An
-// explicit mesh.cluster_id config always wins (operator-managed clusters).
-func MeshClusterID(self string, peers []string, explicit string) string {
-	if e := strings.TrimSpace(explicit); e != "" {
-		return e
+// MeshClusterID resolves the mesh group identity (scout docs/02 §8.6).
+// ONLY an explicit mesh.cluster_id config is authoritative: deriving an id
+// from the member set is unreliable across nodes (self is a node name while
+// peers are host:port — the two sides of the mesh see different member
+// spellings, and 2026-11-10 joint-testing proved derived ids diverge), and
+// two nodes of the SAME mesh advertising different ids is worse than
+// advertising none — the App folds by equality, so it would show two
+// standalone instances either way, but a diverging id also breaks future
+// group-aware features. With no explicit id we return "" (no mesh keys in
+// the announcement: instances present as standalone, which is correct if
+// unhelpful). Operators adding mesh.peers should also set mesh.cluster_id
+// (one extra line in the same config block).
+func MeshClusterID(explicit string) string {
+	return strings.TrimSpace(explicit)
+}
+
+// MeshDiscoveryKeys returns the (mesh, meshName) announcement pair for the
+// given mesh config. Empty mesh = standalone instance: both keys blank so
+// the well-known payload stays at four keys and TXT at five.
+func MeshDiscoveryKeys(enabled bool, clusterID, clusterName string) (string, string) {
+	if !enabled {
+		return "", ""
 	}
-	set := map[string]struct{}{strings.TrimSpace(self): {}}
-	for _, p := range peers {
-		if p = strings.TrimSpace(p); p != "" {
-			set[p] = struct{}{}
-		}
-	}
-	members := make([]string, 0, len(set))
-	for m := range set {
-		members = append(members, m)
-	}
-	sort.Strings(members)
-	sum := sha256.Sum256([]byte(strings.Join(members, "\n")))
-	return hex.EncodeToString(sum[:])[:16]
+	id := strings.TrimSpace(clusterID)
+	name := strings.TrimSpace(clusterName)
+	return id, name
 }
 
 // EnsureDeviceID returns the persisted device identity, generating and

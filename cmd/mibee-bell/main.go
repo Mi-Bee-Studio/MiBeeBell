@@ -169,13 +169,17 @@ func run(args []string) int {
 	if instanceName == "" {
 		instanceName = node
 	}
-	// Discovery mesh keys (scout docs/02 §8.6): mesh members surface the
-	// cluster identity so the App folds N instances into one logical service;
-	// standalone instances leave both empty (payload stays at four keys).
-	meshClusterID, meshClusterName := "", ""
-	if cfg.Mesh.Enabled {
-		meshClusterID = discovery.MeshClusterID(node, cfg.Mesh.Peers, cfg.Mesh.ClusterID)
-		meshClusterName = strings.TrimSpace(cfg.Mesh.ClusterName)
+	// Discovery mesh keys (scout docs/02 §8.6): ONLY an explicit
+	// mesh.cluster_id is announced — deriving ids from the member set proved
+	// unreliable across nodes (joint-testing 2026-11-10: node names vs
+	// peer spellings diverge), and diverging ids in one mesh are worse than
+	// none. Standalone/mesh-without-id instances leave both empty.
+	meshClusterID, meshClusterName := discovery.MeshDiscoveryKeys(
+		cfg.Mesh.Enabled, cfg.Mesh.ClusterID, cfg.Mesh.ClusterName)
+	if cfg.Mesh.Enabled && meshClusterID == "" {
+		logger.Warn("mesh: cluster_id not set — discovery announcements " +
+			"will NOT carry mesh keys (App shows members as standalone); " +
+			"set mesh.cluster_id to the same value on every node")
 	}
 	bellIdentity := &discovery.Identity{
 		Service: discovery.ServiceName, Name: instanceName, Ver: version, ID: deviceID,
