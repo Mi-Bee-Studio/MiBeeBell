@@ -73,6 +73,8 @@ type job struct {
 	subscription int64  // subscriber the delivery is for (0 = rule broadcast)
 	source       string
 	sourceRef    string
+	evType       string
+	tags         map[string]string
 	snapshotURL  string
 	dedupCount   int
 	dedupKey     string
@@ -234,6 +236,7 @@ func (d *Dispatcher) NotifyTargets(ctx context.Context, n *store.Notification, t
 		j := job{notification: *n, channelName: t.Channel, subscription: t.SubscriptionID, spanCtx: sc}
 		if ev != nil {
 			j.source, j.sourceRef, j.snapshotURL, j.dedupCount, j.dedupKey = ev.Source, ev.SourceRef, ev.SnapshotURL, ev.DedupCount, ev.DedupKey
+			j.evType, j.tags = ev.Type, ev.Tags
 		}
 		status, err := d.enqueue(&j, t, seen)
 		if status != "" {
@@ -367,6 +370,8 @@ func (d *Dispatcher) deliver(key string, j job) {
 		Severity:    j.notification.Severity,
 		Source:      j.source,
 		SourceRef:   j.sourceRef,
+		Type:        j.evType,
+		Tags:        j.tags,
 		SnapshotURL: j.snapshotURL,
 		DedupCount:  j.dedupCount,
 		EventID:     j.notification.EventID,

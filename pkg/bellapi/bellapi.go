@@ -116,6 +116,13 @@ type RenderedMessage struct {
 	// fault (no urgent priority, incident channels resolve/close by
 	// DedupKey instead of triggering).
 	Resolved bool
+	// Routing context for channels that re-dispatch the event elsewhere
+	// (the federation forward channel runs its selector on these). Zero
+	// values for channels that never look — additive, non-breaking.
+	Source    string
+	SourceRef string
+	Type      string
+	Tags      map[string]string
 }
 
 // Channel is a notification sink plugin (dispatch owns retry/rate/audit).

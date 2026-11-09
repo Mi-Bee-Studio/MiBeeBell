@@ -30,6 +30,8 @@ type Input struct {
 	DedupKey    string // fault ↔ recovery pairing key, carried to channels
 	Escalated   bool
 	Resolved    bool // a recovery: announced as resolved, never as a fault
+	Type        string
+	Tags        map[string]string
 }
 
 var severityLabels = map[string]map[string]string{
@@ -164,6 +166,10 @@ func (r *Renderer) Render(lang string, in Input, markdown bool) bellapi.Rendered
 		EventID:     in.EventID,
 		DedupKey:    in.DedupKey,
 		Resolved:    in.Resolved,
+		Source:      in.Source,
+		SourceRef:   in.SourceRef,
+		Type:        in.Type,
+		Tags:        in.Tags,
 	}
 }
 
