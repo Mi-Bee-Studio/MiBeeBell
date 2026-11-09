@@ -11,7 +11,9 @@
   // Interaction: each tier folds into one aggregate node (crowded tiers
   // fold automatically until the user touches them), a node click focuses
   // its one-hop neighbourhood, and the whole panel collapses to a header.
-  // 2D is SVG; 3D (three.js) is a lazy chunk mounted only on demand.
+  // Flat 2D SVG is the only renderer — the three.js view was dropped in
+  // the flat redesign (a 5×-main-bundle lazy chunk for a mode nobody
+  // needed; one renderer, one visual language).
   import { onDestroy } from 'svelte';
   import { api } from '../lib/api.js';
   import { t } from '../lib/i18n.js';
@@ -22,7 +24,6 @@
     noteTone,
   } from '../lib/flowModel.js';
   import { nodeTipParts } from '../lib/flowView.js';
-  import { sceneFor, pipelineScene, switchyardScene, towerScene } from '../lib/flowScene.js';
   import Icon from './Icon.svelte';
 
   let { lang = 'zh-CN', notifications = null, scope = 'full' } = $props();
@@ -41,15 +42,13 @@
   }
   const saved = readLS();
   let open = $state(saved.open ?? (globalThis.innerWidth ?? 1200) > 640);
-  let mode = $state(saved.mode === '3d' ? '3d' : '2d');
   let collapsedUser = $state(saved.collapsed ?? {});   // tiers the user folded/unfolded explicitly
   let focus = $state(null);
   let cw = $state(1000);                               // container width (bind:clientWidth)
   let lastEvent = $state(null);
-  let webglFail = $state('');
 
   function persist() {
-    try { globalThis.localStorage?.setItem(lsKey(), JSON.stringify({ open, mode, collapsed: collapsedUser })); } catch { /* quota */ }
+    try { globalThis.localStorage?.setItem(lsKey(), JSON.stringify({ open, collapsed: collapsedUser })); } catch { /* quota */ }
   }
 
   // ── topology + notification window ──────────────────────────────
@@ -123,32 +122,6 @@
   const empty = $derived(flow.sources.length + flow.rules.length + flow.channels.length === 0);
   const hasTraffic = $derived(flow.s2r.length > 0);
 
-  // ── per-page 3D scene (lib/flowScene) ───────────────────────────
-  // Each page renders a different world from the same layout: the
-  // notification center keeps the three-tier pipeline, the rules page
-  // gets the priority switchyard, the channels page the health towers.
-  // wrapped in a $derived so the compiler doesn't flag the init-time
-  // read of the `scope` prop (props are stable for a mounted instance)
-  const sceneName = $derived(sceneFor(scope));
-  // delivery outcomes feed the towers (channels page only)
-  let dstats = $state([]);
-  async function loadStats() {
-    if (scope !== 'channels') return;
-    try {
-      const r = await api.deliveryStats(24);
-      dstats = r.stats ?? [];
-    } catch { /* towers fall back to traffic-only heights */ }
-  }
-  loadStats();
-  const statsByLabel = $derived(Object.fromEntries(
-    dstats.map((s) => [s.Channel, { sent: s.Sent, failed: s.Failed, skipped: s.Skipped }]),
-  ));
-  const scene = $derived.by(() => {
-    if (sceneName === 'switchyard') return switchyardScene(layout);
-    if (sceneName === 'towers') return towerScene(layout, statsByLabel);
-    return pipelineScene(layout);
-  });
-
   $effect(() => {
     // a focused node that got folded away or removed clears the focus
     if (focus && !layout.byId.has(focus)) focus = null;
@@ -159,7 +132,6 @@
     persist();
   }
   function toggleFocus(id) { focus = focus === id ? null : id; }
-  function setMode(m) { mode = m; webglFail = ''; persist(); }
   function toggleOpen() { open = !open; persist(); }
 
   const tierKey = { sources: 'flowSources', rules: 'flowRules', channels: 'flowChannels' };
@@ -280,12 +252,12 @@
     if (p.kind === 'esc') {
       liveSeen = true;
       lastEvent = { kind: 'esc', status: t(lang, 'escalated'), tone: 'accent', at: Date.now(), from: bare(p.raw.node), to: '' };
-      if (mode === '2d' && open) flashNode(p.node, 'info');
+      if (open) flashNode(p.node, 'info');
       return;
     }
     const tone = pulseColor(p);
     setLast(p, p.raw.from);
-    if (mode !== '2d' || !open) return;
+    if (!open) return;
     flashNode(p.from, 'info');
     const path = edgeEls.get(`${p.from}→${p.to}`);
     if (path) spawn(path, tone, p.to);
@@ -306,7 +278,7 @@
     // node and ticks the footer ticker — the intervention is observable.
     if (ev.kind === 'ai_gate') {
       const d = ev.data ?? {};
-      if (mode === '2d' && open) flashNode(AI_ID, d.shadow ? 'info' : d.decision === 'error' ? 'bad' : 'accent');
+      if (open) flashNode(AI_ID, d.shadow ? 'info' : d.decision === 'error' ? 'bad' : 'accent');
       if (d.shadow) gateShadowCount++;
       liveSeen = true;
       lastEvent = {
@@ -326,8 +298,8 @@
       else if (p.kind === 'r2c') bump(p.to);
       // AI annotation surfacing: a notification built while an analyzer
       // was degraded, or a self-alert from the AI layer itself, lights
-      // the AI node (2D; 3D shows the static health colour).
-      if (ev.kind === 'notification' && mode === '2d' && open) {
+      // the AI node.
+      if (ev.kind === 'notification' && open) {
         const st = String(pick(ev.data, 'AIStatus') ?? '');
         const degraded = st || (String(pick(ev.data, 'Source') ?? '') === 'mibee-bell'
           && String(pick(ev.data, 'Type') ?? '').startsWith('ai.'));
@@ -380,14 +352,8 @@
     <span class="sub muted">{t(lang, scope === 'rules' ? 'flowSubRules' : scope === 'channels' ? 'flowSubChannels' : 'flowSub')}</span>
     {#if hasTraffic && live.connected}<span class="chip accent live"><Icon name="zap" size={12} /> {t(lang, 'liveOn')}</span>{/if}
     <span class="spacer"></span>
-    {#if open}
-      {#if focus}
-        <button class="ghost sm" onclick={() => (focus = null)}><Icon name="x" size={13} /> {t(lang, 'flowClearFocus')}</button>
-      {/if}
-      <div class="seg" role="tablist" aria-label={t(lang, 'ariaViewMode')}>
-        <button class:on={mode === '2d'} onclick={() => setMode('2d')} role="tab" aria-selected={mode === '2d'}><Icon name="grid" size={13} /> 2D</button>
-        <button class:on={mode === '3d'} onclick={() => setMode('3d')} role="tab" aria-selected={mode === '3d'}><Icon name="cube" size={13} /> 3D</button>
-      </div>
+    {#if open && focus}
+      <button class="ghost sm" onclick={() => (focus = null)}><Icon name="x" size={13} /> {t(lang, 'flowClearFocus')}</button>
     {/if}
   </header>
 
@@ -411,16 +377,7 @@
           {/each}
         </div>
 
-        {#if mode === '3d'}
-          {#await import('./FlowGraph3D.svelte')}
-            <div class="flow-3d-wait muted"><span class="spin"></span> three.js…</div>
-          {:then m}
-            <m.default {scene} {keep} {bus} {lang} {tierLabel} {subject} onpick={(id) => id !== AI_ID && toggleFocus(id)} onfail={(msg) => { webglFail = msg; mode = '2d'; }} />
-          {:catch}
-            <p class="form-err">{t(lang, 'flowLoadFailed')}</p>
-          {/await}
-        {:else}
-          <div class="flow-svg-wrap">
+        <div class="flow-svg-wrap">
             <svg class="flow-svg" viewBox="0 {layout.vbY ?? 0} {layout.width} {layout.vbH ?? layout.height}" role="img" aria-label={t(lang, 'flowTitle')}>
               <g class="edges">
                 {#each layout.edges as e (e.id)}
@@ -481,14 +438,12 @@
               </g>
             </svg>
           </div>
-        {/if}
 
         <footer class="flow-foot muted">
           <span class="lg"><i style="background:{C.info}"></i>{tierLabel('sources')} → <i style="background:var(--accent)"></i>{tierLabel('rules')} → <i style="background:{C.ok}"></i>{tierLabel('channels')}</span>
           <span class="lg"><i class="line"></i>{t(lang, 'flowLegendPlain')} · <i class="line dashed"></i>{t(lang, 'flowLegendEsc')}</span>
           <span class="lg"><i style="background:{C.bad}"></i>{t(lang, 'failed')}</span>
           <span class="spacer"></span>
-          {#if webglFail}<span style="color:var(--warn)">{webglFail}</span>{/if}
           {#if lastEvent}
             {#key lastEvent.at}
               <span class="mono last"><i class="dot {lastEvent.tone}"></i>{t(lang, 'flowLast')} {new Date(lastEvent.at).toTimeString().slice(0, 8)} · {lastEvent.from}{#if lastEvent.to} → {lastEvent.to}{/if}{#if lastEvent.kind !== 's2r'} · {lastEvent.status}{/if}</span>
