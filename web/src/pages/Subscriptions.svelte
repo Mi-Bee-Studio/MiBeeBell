@@ -211,7 +211,7 @@
             <span class="chip"><Icon name="moon" size={11} /> {windowLabel(s.QuietHours)}</span>
             {#if s.CriticalBypass}<span class="chip">{t(lang, 'subCritChip')}</span>{/if}
           {/if}
-          {#if s.NotifyResolved}<span class="chip">✅ {t(lang, 'subResolvedChip')}</span>{/if}
+          {#if s.NotifyResolved}<span class="chip"><Icon name="check" size={11} /> {t(lang, 'subResolvedChip')}</span>{/if}
         </div>
         <div class="foot">
           {#if statLine(s)}

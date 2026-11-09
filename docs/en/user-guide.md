@@ -10,7 +10,7 @@ MiBeeBell is a self-hosted unified alert notification center: your various syste
 - **One entry point, multi-channel fan-out**: seven compatible ingest endpoints (generic webhook / Alertmanager / Grafana / PagerDuty / ntfy-Gotify shape / Bark compat route / MQTT) — one inbox for every alert;
 - **Seventeen notification channels**: IM robots (Feishu/WeCom/DingTalk/Slack/Discord/Telegram/Line), push (Bark/ntfy/PushOver/Scout app), email, voice & SMS (Twilio), ticketing (PagerDuty/Opsgenie), WeCom app, generic webhook;
 - **Smart noise reduction**: sustained-N confirmation (L0), dedup, cooldown, similarity aggregation, common-cause grouping, dependency suppression, EWMA tagging — false-alarm storms never reach your phone;
-- **Notification-path visualization**: a live data-flow graph (2D/3D) makes the whole ingest → routing → channel chain clear at a glance;
+- **Notification-path visualization**: a live data-flow graph makes the whole ingest → routing → channel chain clear at a glance;
 - **AI enhancement (optional)**: an embedded local triage model or a cloud LLM automatically attaches summaries and tags to notifications; failures trip a circuit breaker automatically — **augmentation only, never blocking**;
 - **Single binary, zero dependencies**: statically compiled Go, SQLite storage, runs on a Raspberry Pi 3B (512MB RAM), all data stays local.
 
@@ -150,7 +150,7 @@ After logging in there are four pages: **Notifications** (the notification cente
 The inbox for every notification, top to bottom:
 
 - **Stat cards**: four numbers — Today / Unread / Critical / Active silences ("Critical" does not count recovery notifications);
-- **Data-flow graph**: three live columns — Sources → Routing → Channels — with a 2D/3D toggle in the top-right corner. Solid = delivery, dashed = escalation, red = failed; the number to a node's right is its 24h traffic. Hover for details, click a node to focus its upstream and downstream; once the AI triage layer is up, its health state shows live in the graph too;
+- **Data-flow graph**: three live columns — Sources → Routing → Channels. Solid = delivery, dashed = escalation, red = failed; the number to a node's right is its 24h traffic. Hover for details, click a node to focus its upstream and downstream; once the AI triage layer is up, its health state shows live in the graph too;
 - **Silence banner**: appears when a silence window is active, with a one-click lift;
 - **Filters**: by severity (info/warning/error/critical), unread only, and full-text search;
 - **Notification list**: each notification carries a severity color bar and icon, source and source-ref labels, relative time, and an unread dot; **recovery notifications** always get a green ✓ plus the "Resolved" badge (no matter how severe the original alert was, it cannot be mistaken for another outage). **Click any notification to expand its details**:
@@ -161,29 +161,19 @@ Expanded, you can see: the full body, the source system and event ID, the **per-
 
 The quick-silence buttons at the top of the list (30 minutes / 1 hour / 6 hours / 24 hours) one-click silence the **checked notifications**.
 
-### 3.2 The 3D view of the data-flow graph
-
-Click "3D" in the graph's top-right corner to switch to the 3D view — drag to orbit, scroll to zoom:
-
-![Data-flow 3D view](../images/flow-3d.webp)
-
-### 3.3 Rules
+### 3.2 Rules
 
 ![Rules page](../images/rules.webp)
 
-Each rule = "which events from which sources → delivered to which channels + cooldown/dedup/escalation knobs". The rule cards show the match conditions, target-channel chips, cooldown seconds, and priority right on them; the top-right toggle can disable one temporarily. On the Rules page the data-flow graph renders a **top-down marshalling-yard view ordered by priority** — rules that never hit (dashed tracks) are easy to spot:
+Each rule = "which events from which sources → delivered to which channels + cooldown/dedup/escalation knobs". The rule cards show the match conditions, target-channel chips, cooldown seconds, and priority right on them; the top-right toggle can disable one temporarily. On the Rules page the data-flow graph focuses the routing tier — sources and channels recede into context, matched traffic at a glance.
 
-![Rules 3D marshalling-yard view](../images/rules-3d.webp)
-
-### 3.4 Channels
+### 3.3 Channels
 
 ![Channels page](../images/channels.webp)
 
-Where notifications go. Each channel card has: a type badge, an enable toggle, a health dot, a **Send test** button (fires one test notification immediately to verify the config), plus edit and delete. The 3D view on the Channels page is a **health tower** — tower height = 24h traffic, body = sent/failed split, cap color = health:
+Where notifications go. Each channel card has: a type badge, an enable toggle, a health dot, a **Send test** button (fires one test notification immediately to verify the config), plus edit and delete. On the Channels page the data-flow graph focuses the channel tier; the health dot on each node reflects channel health live.
 
-![Channels 3D health-tower view](../images/channels-3d.webp)
-
-### 3.5 Settings
+### 3.4 Settings
 
 The settings page has four tabs:
 
