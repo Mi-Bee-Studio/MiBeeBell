@@ -71,36 +71,31 @@ func TestTLSEnabled(t *testing.T) {
 	assert.False(t, TLSEnabled(""))
 }
 
-// mesh cluster identity (scout docs/02 §8.6): members of the same mesh must
-// derive the SAME cluster id regardless of peer-list ordering or which node
-// computes it; explicit config always wins. Standalone instances have no
-// mesh keys (omitempty — the well-known payload keeps its exact-shape test).
-func TestMeshClusterIDDerivedStable(t *testing.T) {
-	// Same member set, different orderings and different computing nodes.
-	a := MeshClusterID("bell-a:7946", []string{"bell-b:7946", "bell-c:7946"}, "")
-	b := MeshClusterID("bell-b:7946", []string{"bell-c:7946", "bell-a:7946"}, "")
-	c := MeshClusterID("bell-c:7946", []string{"bell-a:7946", "bell-b:7946"}, "")
-	assert.NotEmpty(t, a)
-	assert.Equal(t, a, b, "同一成员集不同视角派生同 ID")
-	assert.Equal(t, a, c)
-	assert.Len(t, a, 16, "sha256 截断 16 hex")
-	// Whitespace normalization in peer entries must not fork the id (node
-	// names are case-sensitive — memberlist semantics — so case is kept).
-	d := MeshClusterID("bell-a:7946", []string{" bell-b:7946 ", "bell-c:7946 "}, "")
-	assert.Equal(t, a, d, "成员写法空白规范化后同 ID")
+// mesh cluster identity (scout docs/02 §8.6): ONLY an explicit
+// mesh.cluster_id config is announced. Derivation from the member set was
+// removed after joint testing proved it diverges across nodes (self is a
+// node name, peers are host:port — member-set views differ); two nodes of
+// one mesh advertising different ids would be worse than advertising none.
+func TestMeshClusterIDExplicitOnly(t *testing.T) {
+	assert.Equal(t, "prod-cluster", MeshClusterID(" prod-cluster "),
+		"显式 id 去空白后生效")
+	assert.Empty(t, MeshClusterID(""),
+		"未配置 → 空（公告不带 mesh 键，宁缺毋错）")
+	assert.Empty(t, MeshClusterID("  "))
+}
 
-	// Different member set → different id.
-	e := MeshClusterID("bell-a:7946", []string{"bell-b:7946"}, "")
-	assert.NotEqual(t, a, e)
-
-	// Explicit config wins over derivation.
-	assert.Equal(t, "prod-cluster", MeshClusterID("bell-a:7946", []string{"bell-b:7946"}, "prod-cluster"))
-
-	// Single-node mesh (enabled but no peers) still gets a stable id.
-	s1 := MeshClusterID("solo:7946", nil, "")
-	s2 := MeshClusterID("solo:7946", nil, "")
-	assert.Equal(t, s1, s2)
-	assert.NotEqual(t, s1, a)
+// MeshDiscoveryKeys gates the pair on mesh.enabled: standalone instances
+// never carry mesh keys even if leftover config values exist.
+func TestMeshDiscoveryKeysGatedByEnabled(t *testing.T) {
+	id, name := MeshDiscoveryKeys(false, "abc", "group")
+	assert.Empty(t, id, "单机不广播 mesh 键")
+	assert.Empty(t, name)
+	id, name = MeshDiscoveryKeys(true, " abc ", " group ")
+	assert.Equal(t, "abc", id)
+	assert.Equal(t, "group", name)
+	id, name = MeshDiscoveryKeys(true, "", "group")
+	assert.Empty(t, id, "无显式 id → 键缺省（宁缺毋错）")
+	assert.Equal(t, "group", name, "名字可独立生效（App 回退 N 节点副标题）")
 }
 
 func TestIdentityMeshKeysOmittedWhenStandalone(t *testing.T) {
