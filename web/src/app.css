@@ -531,25 +531,6 @@ pre.snippet { background: var(--bg-raised); border: 1px solid var(--border); pad
 .flow-foot .last .dot.accent { background: var(--accent); }
 @keyframes tickin { from { opacity: 0; transform: translateY(3px); } to { opacity: 1; transform: none; } }
 
-.flow-3d {
-  position: relative; height: 380px; overflow: hidden;
-  border: 1px solid var(--border); border-radius: var(--radius-sm);
-  background: radial-gradient(640px 320px at 50% 115%, rgba(249, 115, 22, 0.07), transparent 70%), rgba(14, 15, 20, 0.6);
-  background-image: linear-gradient(rgba(255, 255, 255, 0.024) 1px, transparent 1px), linear-gradient(90deg, rgba(255, 255, 255, 0.024) 1px, transparent 1px);
-  background-size: 24px 24px;
-}
-.flow-3d canvas { display: block; width: 100%; height: 100%; }
-.flow-3d .tip3d {
-  position: absolute; display: none; z-index: 5; pointer-events: none;
-  max-width: 260px; padding: 6px 10px;
-  background: var(--card); border: 1px solid var(--border-strong); border-radius: 8px;
-  font-family: var(--mono); font-size: var(--fs-xs); color: var(--text);
-  box-shadow: var(--shadow);
-}
-.flow-3d .tip3d.on { display: block; }
-.flow-3d .hint3d { position: absolute; right: 10px; bottom: 8px; font-size: var(--fs-xs); pointer-events: none; }
-.flow-3d-wait { display: flex; align-items: center; justify-content: center; gap: 8px; height: 140px; font-size: var(--fs-sm); }
-
 /* ── bottom navigation (mobile) ─────────────────────────────────────
    The topbar .topnav is the primary nav on wide screens; so below
    640px navigation moves to a fixed bottom bar. */
@@ -574,7 +555,6 @@ pre.snippet { background: var(--bg-raised); border: 1px solid var(--border); pad
   .shell { padding-bottom: calc(78px + env(safe-area-inset-bottom)); }
   .toast-host { bottom: calc(70px + env(safe-area-inset-bottom)); }
   .flow-head .sub { display: none; }
-  .flow-3d { height: 260px; }
   .flow-svg-wrap { max-height: 340px; }
   .stats { grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); }
   .grid2 { grid-template-columns: 1fr; }

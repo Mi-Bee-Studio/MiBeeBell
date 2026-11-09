@@ -485,8 +485,6 @@ const dict = {
     flowAIDegraded: '降级',
     flowAIBudget: 'tier-2 预算',
     flowAria3D: '三维数据流图——入口、路由与渠道的实时流动',
-    flowLoadFailed: '3D 视图加载失败，已回退 2D。',
-    ariaViewMode: '视图模式',
     ariaLift: '解除静默',
     // settings: cluster section (moved from its own page)
     clusterSection: '集群（高可用）',
@@ -968,8 +966,6 @@ const dict = {
     flowAIDegraded: 'degraded',
     flowAIBudget: 'tier-2 budget',
     flowAria3D: '3D data-flow graph — live traffic through entry, routing and channels',
-    flowLoadFailed: '3D view failed to load — back to 2D.',
-    ariaViewMode: 'View mode',
     ariaLift: 'Lift silence',
     // settings: cluster section (moved from its own page)
     clusterSection: 'Cluster (HA)',
