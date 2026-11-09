@@ -370,3 +370,30 @@ func (d *DB) DeleteRecipientsOlderThan(ctx context.Context, cutoffMS int64) (int
 	}
 	return res.RowsAffected()
 }
+
+// NotificationsForSubscription returns the notification IDs a subscriber's
+// ledger mentions (delivered, held or dropped alike — all three are "the
+// person's notifications"), newest first, for the per-person history view.
+// A nonexistent subscription id answers an empty list, not an error.
+func (d *DB) NotificationsForSubscription(ctx context.Context, subscriptionID int64, limit int) ([]string, error) {
+	if limit <= 0 {
+		limit = 100
+	}
+	rows, err := d.QueryContext(ctx, d.Rebind(`
+		SELECT r.notification_id FROM notification_recipients r
+		WHERE r.subscription_id = ?
+		ORDER BY r.created_at DESC, r.id DESC LIMIT ?`), subscriptionID, limit)
+	if err != nil {
+		return nil, fmt.Errorf("notifications for subscription: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	var out []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, fmt.Errorf("scan notification for subscription: %w", err)
+		}
+		out = append(out, id)
+	}
+	return out, rows.Err()
+}

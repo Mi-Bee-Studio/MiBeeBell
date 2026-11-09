@@ -282,7 +282,7 @@ func run(args []string) int {
 		}
 	}()
 
-	// Escalation sweeper: fires → notify escalate_to channels
+	// Escalation sweeper: fires → notify escalate_to channels and @persons
 	esc := pipeline.NewService(db, logger, nil)
 	esc.OnFire = func(fctx context.Context, e store.Escalation) {
 		n, err := db.GetNotification(fctx, e.NotificationID)
@@ -290,13 +290,12 @@ func run(args []string) int {
 			logger.Warn("escalation notification missing", "id", e.NotificationID, "err", err)
 			return
 		}
-		channelsTo := []string{}
+		escalateTo := []string{}
 		if n.RuleID > 0 {
 			if rl, err := db.GetRule(fctx, n.RuleID); err == nil {
-				channelsTo = rl.EscalateTo
+				escalateTo = rl.EscalateTo
 			}
 		}
-		logger.Warn("escalation dispatching", "notification_id", n.ID, "channels", channelsTo)
 		// the source event gives the delivery its pairing key (incident
 		// channels resolve by it later, the mesh claim gate needs it) and
 		// source/snapshot context; a purged event degrades to none
@@ -305,7 +304,11 @@ func run(args []string) int {
 			logger.Warn("escalation event missing, dispatching without event context", "event_id", n.EventID, "err", err)
 			ev = nil
 		}
-		disp.Notify(n, channelsTo, ev)
+		// escalate_to entries may name a subscription with @ — the person
+		// is paged at their own destination, quiet hours bypassed
+		targets := subsSvc.EscalationExpansion(fctx, n, ev, escalateTo)
+		logger.Warn("escalation dispatching", "notification_id", n.ID, "targets", len(targets))
+		disp.NotifyTargets(fctx, n, targets, ev)
 		hub.Publish("escalation", map[string]any{"notification_id": n.ID, "dedup_key": e.DedupKey})
 	}
 	escDone := make(chan struct{})

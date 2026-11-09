@@ -30,6 +30,8 @@
   let limit = $state(50);          // load-more window (reactive: the
                                    // "load more" gate reads it after +=)
   let sevFilter = $state('');      // '' = all
+  let personFilter = $state(0);    // subscription id; 0 = everyone (P2)
+  let subsList = $state([]);       // subscriptions for the person picker
   let unreadOnly = $state(false);
   let search = $state('');
   // AI natural-language query (ai-roadmap nl-query): the LLM translates
@@ -135,6 +137,7 @@
   const SILENCE_KEYS = { '30m': 'silence30m', '1h': 'silence1h', '6h': 'silence6h', '24h': 'silence24h' };
 
   async function load() {
+    api.listSubscriptions().then((r) => { subsList = r.subscriptions ?? []; }).catch(() => {});
     try {
       const [n, s] = await Promise.all([api.notifications(`?limit=${limit}`), api.listSilences()]);
       notifications = n.notifications ?? [];
@@ -156,6 +159,13 @@
   // NL-query time window (sinceMs, set by the AI ask box)
   // (pure logic lives in lib/notifFilter.js and is unit-tested)
   let sinceMs = $state(0);
+  $effect(() => {
+    if (personFilter) {
+      api.notifications(`?subscription_id=${personFilter}&limit=${limit}`).then((n) => { notifications = n.notifications ?? []; }).catch(() => {});
+    } else {
+      load();
+    }
+  });
   let filtered = $derived(filterNotifications(notifications, { sev: sevFilter, unreadOnly, search })
     .filter((n) => !sinceMs || parseTs(pascal(n, 'CreatedAt')) >= sinceMs));
 
@@ -354,6 +364,16 @@
       <button class:on={sevFilter === sv} onclick={() => (sevFilter = sv)}>{sv}</button>
     {/each}
   </div>
+  {#if subsList.length}
+    <select style="width:auto" value={personFilter}
+      onchange={(e) => (personFilter = Number(e.currentTarget.value))}
+      aria-label={t(lang, 'personView')} title={t(lang, 'personViewHint')}>
+      <option value={0}>{t(lang, 'personViewAll')}</option>
+      {#each subsList as sb (sb.ID)}
+        <option value={sb.ID}>{sb.Name}</option>
+      {/each}
+    </select>
+  {/if}
   <label class="pk" style="cursor:pointer">
     <input type="checkbox" checked={unreadOnly} onchange={(e) => (unreadOnly = e.currentTarget.checked)} />
     <span>{t(lang, 'filterUnread')}</span>
