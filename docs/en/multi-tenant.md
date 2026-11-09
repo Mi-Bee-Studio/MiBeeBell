@@ -67,3 +67,81 @@ Essentials: expression rules must **narrow explicitly** (list the teams in `sour
 - Rule/channel/token changes via the admin API or Web UI take effect immediately (no restart); editing the DB directly requires a restart.
 - Each team's token can be revoked independently (deleting the token cuts off its inflow), without affecting other teams.
 - Filter notification history by source for a single team's view (`GET /api/v1/events?source=`).
+
+## Multi-Bell federation: aggregator setup (federation M0, 2026-11-09)
+
+When the home NAS, the office rack and the parents' Raspberry Pi each run their own
+Bell, an aggregator (hub) collects every member station's alerts: members forward
+**events that already notified** — the aggregator side needs **zero changes and zero
+new protocol**, it is a plain webhook ingest, and every multi-team by-source
+convention applies as-is.
+
+**Aggregator (one-time)**
+
+1. Create an ingest token (Settings → Ingest tokens) with `default_source=bell-<site>`
+   (e.g. `bell-home`) — everything the member reports lands under that source and
+   routes/silences/subscriptions scope by it;
+2. Create a routing rule: match `source=bell-home` → the central duty channel (one
+   per member, or a single `severity_gte=error` merge rule);
+3. (Recommended) a heartbeat timeout on each member token: no forwarding for 30
+   minutes → `heartbeat.timeout`.
+
+**Member station (one channel + one rule)**
+
+1. Create a channel of type "Bell federation forward" (`bell-forward`): the
+   aggregator ingest URL `http://<hub>:9080/api/ingest/webhook/<token>` and the site
+   name `site=home`; optional filtering uses the rule selector syntax
+   (`source`/`type`/`severity_gte`/`tags`/`expr`; everything empty = forward all);
+2. Route "what must be reported" to it with a rule (e.g. `severity_gte=error` → `fwd-hub`).
+
+**Semantics (docs/en/p2-design.md §2, owner-adopted)**
+
+- What forwards is the **event after notification**: dedup/cooldown/silence already
+  ran at the member; the hub does not re-throttle;
+- `dedup_key` carries a site prefix (`home/<original key>`): cross-site keys never
+  collide and recoveries still pair;
+- Recoveries (resolved) forward with their fault;
+- **Anti-loop**: events whose source starts with `bell-` (another Bell's forward)
+  are never re-forwarded — do not route `bell-*` sources back into a bell-forward
+  channel on the hub;
+- Gates are not shared across sites; the hub's own rules/silences apply
+  independently ("duplicate notifications over silence").
+
+## Multi-Bell federation: aggregator setup (federation M0, 2026-11-09)
+
+When the home NAS, the office rack and the parents' Raspberry Pi each run their own
+Bell, an aggregator (hub) collects every member station's alerts: members forward
+**events that already notified** — the aggregator side needs **zero changes and zero
+new protocol**, it is a plain webhook ingest, and every multi-team by-source
+convention applies as-is.
+
+**Aggregator (one-time)**
+
+1. Create an ingest token (Settings → Ingest tokens) with `default_source=bell-<site>`
+   (e.g. `bell-home`) — everything the member reports lands under that source and
+   routes/silences/subscriptions scope by it;
+2. Create a routing rule: match `source=bell-home` → the central duty channel (one
+   per member, or a single `severity_gte=error` merge rule);
+3. (Recommended) a heartbeat timeout on each member token: no forwarding for 30
+   minutes → `heartbeat.timeout`.
+
+**Member station (one channel + one rule)**
+
+1. Create a channel of type "Bell federation forward" (`bell-forward`): the
+   aggregator ingest URL `http://<hub>:9080/api/ingest/webhook/<token>` and the site
+   name `site=home`; optional filtering uses the rule selector syntax
+   (`source`/`type`/`severity_gte`/`tags`/`expr`; everything empty = forward all);
+2. Route "what must be reported" to it with a rule (e.g. `severity_gte=error` → `fwd-hub`).
+
+**Semantics (docs/en/p2-design.md §2, owner-adopted)**
+
+- What forwards is the **event after notification**: dedup/cooldown/silence already
+  ran at the member; the hub does not re-throttle;
+- `dedup_key` carries a site prefix (`home/<original key>`): cross-site keys never
+  collide and recoveries still pair;
+- Recoveries (resolved) forward with their fault;
+- **Anti-loop**: events whose source starts with `bell-` (another Bell's forward)
+  are never re-forwarded — do not route `bell-*` sources back into a bell-forward
+  channel on the hub;
+- Gates are not shared across sites; the hub's own rules/silences apply
+  independently ("duplicate notifications over silence").

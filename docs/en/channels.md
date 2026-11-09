@@ -98,6 +98,24 @@ All five support the `proxy` outbound proxy and `api_base` overrides. With this,
 3. Unit tests: httptest simulating the platform API (three cases: success / rate limit / 4xx);
 4. Add a row to the documentation table (rate-limit declaration + credential fields).
 
+## Bell federation forward (bell-forward, federation M0)
+
+The member-station → aggregator reporting channel: POSTs the **event after
+notification** as a flat webhook payload to the aggregator's ingest URL (federation
+metadata `version/origin/site/forwarded_at` rides along as extra top-level keys the
+ingest parser ignores). The aggregator needs zero changes; rate
+limit 30/min; optional outbound proxy.
+
+- Config: `url` (required), `site` (site name, prefixes the dedup_key and rides the
+  envelope, default `bell`), optional filtering `source`/`type`/`severity_gte`/
+  `tags`/`expr` (rule selector syntax; empty = forward everything; an invalid
+  expression fails at build time and filters fail closed), `proxy`;
+- Semantics: `dedup_key` carries the site prefix (no cross-site collisions);
+  recoveries forward with their fault (hub incident channels close as usual);
+  events whose source starts with `bell-` are never re-forwarded (anti-loop,
+  skipped silently);
+- Full aggregator setup: the federation section of [multi-tenant.md](multi-tenant.md).
+
 ## Channel health check (P0-2, off by default)
 
 Settings → System & retention → Channel health probe (the `health_check:` section). When enabled, a probe message is sent to every enabled channel at the set interval (the same path as the manual "Send test", with a 🩺 marker in the title); an ok↔degraded flip raises the `mibee-bell/channel.unhealthy` self-alert (dedup key `channel-unhealthy-<name>`, paired with resolved), and the health state is written to `channels.health_status` (the delivery path maintains the same column). Metric `bell_channel_checks_total{channel,result}`.

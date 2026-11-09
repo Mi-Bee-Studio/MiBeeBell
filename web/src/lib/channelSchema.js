@@ -182,7 +182,22 @@ export const channelSchemas = {
     fields: [
       { key: 'token', type: 'secret', required: true, label: { zh: 'Channel Access Token', en: 'Channel access token' } },
       { key: 'to', type: 'text', required: true, label: { zh: '用户/群组 ID', en: 'User / group ID' }, placeholder: 'Uxxxxxxxx' },
-      { key: 'api_base', type: 'url', label: { zh: 'API 地址（可选，默认官方）', en: 'API base (optional)' } },
+      { key: 'api_base', type: 'url', label: { zh: 'API 地址（可选，默认官方）', en: 'API base (optional, default official)' } },
+      { key: 'proxy', type: 'url', label: { zh: '出站代理（可选）', en: 'Outbound proxy (optional)' } },
+    ],
+  },
+  'bell-forward': {
+    icon: 'cluster',
+    label: { zh: 'Bell 联邦转发', en: 'Bell federation forward' },
+    desc: { zh: '把已通知的事件上报给聚合站 Bell（联邦 M0）；聚合站侧就是普通 webhook 摄取', en: 'Forward notified events to an aggregator Bell (federation M0); the aggregator just receives a webhook ingest' },
+    fields: [
+      { key: 'url', type: 'url', required: true, label: { zh: '聚合站摄取地址', en: 'Aggregator ingest URL' }, placeholder: 'http://hub:9080/api/ingest/webhook/<token>' },
+      { key: 'site', type: 'text', label: { zh: '本站名称（进 dedup_key 与信封）', en: 'Site name (into dedup_key and envelope)' }, placeholder: 'home' },
+      { key: 'source', type: 'text', label: { zh: '只转该来源（可选）', en: 'Only this source (optional)' } },
+      { key: 'type', type: 'text', label: { zh: '只转该类型（可选）', en: 'Only this type (optional)' } },
+      { key: 'severity_gte', type: 'text', label: { zh: '级别下限（可选）', en: 'Severity floor (optional)' }, placeholder: 'error' },
+      { key: 'tags', type: 'text', label: { zh: '标签过滤（可选，k=v,k=v）', en: 'Tag filter (optional, k=v,k=v)' } },
+      { key: 'expr', type: 'text', label: { zh: '条件表达式（可选，与规则同语法）', en: 'Condition expression (optional, rule syntax)' } },
       { key: 'proxy', type: 'url', label: { zh: '出站代理（可选）', en: 'Outbound proxy (optional)' } },
     ],
   },

@@ -98,6 +98,18 @@ func Register(typeName string, f Factory)
 3. 单测：httptest 模拟平台 API（成功/限流/4xx 三例）；
 4. 文档表格补一行（限速声明 + 凭证字段）。
 
+## Bell 联邦转发（bell-forward，联邦 M0）
+
+成员站 → 聚合站的上报渠道：把**已通知的事件**以平铺 webhook 载荷 POST 到聚合站摄取地址
+（联邦元数据 `version/origin/site/forwarded_at` 作为附加顶层键随行，摄取端自动忽略）。聚合站零改动；限速 30/min；出站代理可选。
+
+- 配置：`url`（必填）、`site`（站名，进 dedup_key 前缀与信封，默认 `bell`）、
+  可选过滤 `source`/`type`/`severity_gte`/`tags`/`expr`（与规则同语法，留空 = 全转；
+  非法表达式构建即报错，失败封闭不转发）、`proxy`；
+- 语义：`dedup_key` 带站点前缀防跨站互撞；恢复随故障转发（聚合站事件型渠道照常关单）；
+  来源 `bell-*` 的事件不再转发（防回环，静默跳过）；
+- 聚合站接入全流程见 [multi-tenant.md](multi-tenant.md) 联邦节。
+
 ## 渠道自动巡检（P0-2，默认关）
 
 设置 → 系统与留存 → 渠道自动巡检（`health_check:` 节）。启用后按间隔对每个 enabled 渠道发送巡检消息（与手动「测试」同路径，标题带 🩺 标记）；ok↔degraded 翻转产生 `mibee-bell/channel.unhealthy` 自告警（dedup key `channel-unhealthy-<名>` 配对 resolved），健康态写 `channels.health_status`（投递路径同样维护该列）。指标 `bell_channel_checks_total{channel,result}`。
