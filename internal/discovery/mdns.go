@@ -61,30 +61,25 @@ func NewMDNSRegistrar(deviceID, instanceName string, apiPort int, tlsEnabled boo
 	}
 }
 
-// localIPv4s returns this host's non-loopback IPv4 addresses, the
-// default-route source address first. Passed to the mDNS service record so
-// the announcement works on hosts whose name does not resolve via
-// /etc/hosts (common on NAS distros — the library's built-in LookupIP by
-// hostname fails there), and so LAN clients see the reachable address
-// first: InterfaceAddrs order is arbitrary and NAS boxes carry system
-// bridges (docker / vendor links) that would otherwise headline the A
-// records. Empty result falls back to the library's own lookup (nil, not
-// an empty slice).
+// localIPv4s returns the single IPv4 address LAN clients should use: the
+// default-route source address. One A record, deliberately — DNS-SD clients
+// disagree on multi-address semantics (some take the first record, some the
+// last, resolver libraries overwrite), and a NAS carries system bridges
+// (docker / vendor links) that no LAN client can reach. Fallback when route
+// selection fails: non-loopback IPv4s. Empty result falls back to the
+// library's own lookup (nil, not an empty slice).
 func localIPv4s() []net.IP {
-	var ips []net.IP
 	if preferred := defaultRouteIPv4(); preferred != nil {
-		ips = append(ips, preferred)
+		return []net.IP{preferred}
 	}
 	addrs, err := net.InterfaceAddrs()
 	if err != nil {
-		return ips
+		return nil
 	}
+	var ips []net.IP
 	for _, a := range addrs {
 		ipnet, ok := a.(*net.IPNet)
 		if !ok || ipnet.IP.IsLoopback() || ipnet.IP.To4() == nil {
-			continue
-		}
-		if len(ips) > 0 && ipnet.IP.Equal(ips[0]) {
 			continue
 		}
 		ips = append(ips, ipnet.IP)
