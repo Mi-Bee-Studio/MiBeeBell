@@ -1,0 +1,19 @@
+{
+  "name": "MiBeeBell 蜂铃",
+  "short_name": "蜂铃",
+  "description": "MiBee 生态统一告警通知中心",
+  "lang": "zh-CN",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#141210",
+  "theme_color": "#141210",
+  "icons": [
+    {
+      "src": "favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ]
+}
