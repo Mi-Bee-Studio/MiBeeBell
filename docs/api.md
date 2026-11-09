@@ -284,7 +284,26 @@ GET /api/stream?token=<stream_token>&since=<unix-ms>
 - SSE `notification` 事件（§3）与上述行字段一致（同一结构序列化）。
 - Scout 深链协议（点击跳 NVR 回放）在 Scout 侧定义，Bell 只保证 `snapshot_url` 与事件源引用字段稳定。
 
-## 5. 兼容性承诺
+## 5. 生态服务发现（LAN ecosystem discovery）
+
+MiBee 生态的局域网发现契约（蜂探 App docs/02 §8）：一次扫描识别所有服务类型，
+Bell 侧三件套中的两件（UDP 广播路径端口未登记，暂不实现——mDNS + 身份端点已够用）。
+
+- `GET /.well-known/mibee-service` —— **无鉴权身份端点**（最小披露，无任何敏感字段）：
+
+  ```json
+  {"service":"bell","name":"<实例名>","ver":"<构建版本>","id":"<稳定设备ID>"}
+  ```
+
+  - `id` 首启生成 UUIDv4 并持久化（DB meta 表），重启/升级/换 IP 不变——App 侧绑定与归并的锚点；
+  - `name` = `server.device_name`（可选配置），缺省取主机名；
+  - 子网扫描命中即按 `service` 分类，未实现该端点的服务由 App 侧按既有指纹兜底。
+- **mDNS**：注册 `_mibee-bell._tcp`（TXT 与 NVR 的 `_mibee-nvr._tcp` 同形：
+  `ver=1` / `id` / `name`（URL 编码）/ `tls=0|1` / `api=<HTTP端口>`），App 解析器零新路径复用。
+  `server.discovery.mdns.enabled: false` 可关（缺省开）；广播失败只记日志不阻塞服务。
+- `tls` 反映 `server.base_url` 是否 https（Bell 自身不终结 TLS，反代场景为 1）。
+
+## 6. 兼容性承诺
 
 - 摄取端点（§1）从 v0.1 起视为**对外稳定契约**：字段只增不改语义。
 - `/api/v1/*` 在 v0.x 阶段允许破坏性调整（生态内唯一消费者是 Scout/UI），v1.0 起冻结。
