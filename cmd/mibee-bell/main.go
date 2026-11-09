@@ -31,6 +31,7 @@ import (
 	"github.com/Mi-Bee-Studio/MiBeeBell/internal/channelcheck"
 	"github.com/Mi-Bee-Studio/MiBeeBell/internal/config"
 	"github.com/Mi-Bee-Studio/MiBeeBell/internal/digest"
+	"github.com/Mi-Bee-Studio/MiBeeBell/internal/discovery"
 	"github.com/Mi-Bee-Studio/MiBeeBell/internal/dispatch"
 	"github.com/Mi-Bee-Studio/MiBeeBell/internal/eventbus"
 	"github.com/Mi-Bee-Studio/MiBeeBell/internal/heartbeat"
@@ -153,6 +154,23 @@ func run(args []string) int {
 		if hn, err := os.Hostname(); err == nil {
 			node = hn
 		}
+	}
+
+	// Ecosystem discovery identity (scout app contract docs/02 §8): first-boot
+	// UUID persisted in the meta table — stable across restarts, upgrades and
+	// IP changes; it is the App-side binding anchor. instanceName prefers an
+	// explicit server.device_name and falls back to the host name.
+	deviceID, err := discovery.EnsureDeviceID(ctx, db, logger)
+	if err != nil {
+		logger.Error("device identity", "err", err)
+		return 1
+	}
+	instanceName := cfg.Server.DeviceName
+	if instanceName == "" {
+		instanceName = node
+	}
+	bellIdentity := &discovery.Identity{
+		Service: discovery.ServiceName, Name: instanceName, Ver: version, ID: deviceID,
 	}
 
 	// SSE hub: runner + dispatcher publish, /api/stream subscribes
@@ -630,6 +648,7 @@ func run(args []string) int {
 			},
 			BaseCfg:  &cfg,
 			CfgPath:  *configPath,
+			Identity: bellIdentity,
 			AIStatus: runner.AIStatus,
 			AIQuery: func(ctx context.Context, q string, sources []string) (ai.QueryFilter, error) {
 				return ai.NLQueryFilter(ctx, l2Providers, q, time.Now(), sources)
@@ -695,6 +714,24 @@ func run(args []string) int {
 		go func() { errCh <- gwSrv.Serve(ln) }()
 		logger.Info("gateway unix socket listening", "path", cfg.Server.UnixSocket)
 	}
+
+	// LAN ecosystem discovery (scout app contract docs/02 §8.2): announce
+	// _mibee-bell._tcp. Best-effort by design — multicast-restricted
+	// networks or a resident avahi on 5353 just means no announcement; the
+	// App still reaches us via the well-known endpoint and manual entry.
+	var mdnsReg *discovery.MDNSRegistrar
+	if cfg.Server.Discovery.MDNS.MDNSEnabled() {
+		apiPort, perr := discovery.APIPort(cfg.Server.Listen)
+		if perr != nil {
+			logger.Warn("discovery: mdns skipped", "err", perr)
+		} else {
+			mdnsReg = discovery.NewMDNSRegistrar(deviceID, instanceName, apiPort, discovery.TLSEnabled(cfg.Server.BaseURL))
+			if err := mdnsReg.Start(); err != nil {
+				logger.Warn("discovery: mdns start failed", "err", err)
+				mdnsReg = nil
+			}
+		}
+	}
 	logger.Info("mibee-bell listening",
 		"addr", cfg.Server.Listen, "version", version, "storage", cfg.Storage.Driver,
 		"mqtt_brokers", len(subscribers), "bark_compat", cfg.Ingest.BarkCompat,
@@ -719,6 +756,11 @@ func run(args []string) int {
 	}
 	if err := srv.Shutdown(shutdownCtx); err != nil {
 		logger.Error("graceful shutdown", "err", err)
+	}
+	if mdnsReg != nil {
+		if err := mdnsReg.Stop(); err != nil {
+			logger.Warn("discovery: mdns shutdown", "err", err)
+		}
 	}
 	for _, sub := range subscribers {
 		sub.Stop()

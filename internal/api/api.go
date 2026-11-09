@@ -21,6 +21,7 @@ import (
 	"github.com/Mi-Bee-Studio/MiBeeBell/internal/channel"
 	"github.com/Mi-Bee-Studio/MiBeeBell/internal/config"
 	"github.com/Mi-Bee-Studio/MiBeeBell/internal/digest"
+	"github.com/Mi-Bee-Studio/MiBeeBell/internal/discovery"
 	"github.com/Mi-Bee-Studio/MiBeeBell/internal/ingest/webhook"
 	"github.com/Mi-Bee-Studio/MiBeeBell/internal/pipeline"
 	"github.com/Mi-Bee-Studio/MiBeeBell/internal/rule"
@@ -45,6 +46,7 @@ type Handler struct {
 	digestTick      func(ctx context.Context, manual bool) digest.TickResult // daily-digest trigger (settings test button; may be nil)
 	baseCfg         *config.Config                                           // settings API source of truth
 	cfgPath         string                                                   // yaml path the settings API persists to
+	identity        *discovery.Identity                                      // /.well-known/mibee-service payload (may be nil)
 }
 
 // Config assembles the handler.
@@ -63,6 +65,7 @@ type Config struct {
 	DigestTick      func(ctx context.Context, manual bool) digest.TickResult // manual digest trigger for the settings test button (reports sent/skipped)
 	BaseCfg         *config.Config                                           // settings API source of truth
 	CfgPath         string                                                   // yaml path for settings persistence
+	Identity        *discovery.Identity                                      // /.well-known/mibee-service payload; nil = endpoint absent (404, App falls back to fingerprints)
 }
 
 // New builds the handler.
@@ -70,7 +73,8 @@ func New(cfg Config) *Handler {
 	return &Handler{db: cfg.DB, auth: cfg.Auth, hub: cfg.Hub, password: cfg.Password,
 		onReload: cfg.OnReload, onSilenceChange: cfg.OnSilenceChange, meshStatusFn: cfg.MeshStatus,
 		aiStatusFn: cfg.AIStatus, aiQueryFn: cfg.AIQuery, aiCorrelateFn: cfg.AICorrelate, ingestTokensReg: cfg.IngestTokens,
-		baseCfg: cfg.BaseCfg, cfgPath: cfg.CfgPath, loginLimiter: newLoginLimiter(), digestTick: cfg.DigestTick}
+		baseCfg: cfg.BaseCfg, cfgPath: cfg.CfgPath, loginLimiter: newLoginLimiter(), digestTick: cfg.DigestTick,
+		identity: cfg.Identity}
 }
 
 // Register mounts everything under mux.
@@ -112,6 +116,24 @@ func (h *Handler) Register(mux *http.ServeMux) {
 	mux.HandleFunc("/api/v1/ingest-tokens/", h.authed(h.ingestTokens))
 	mux.HandleFunc("/api/v1/mesh", h.authed(h.meshStatus))
 	mux.HandleFunc("/api/stream", h.stream)
+	// Ecosystem identity endpoint (scout docs/02 §8.1): unauthenticated and
+	// minimal by design — it exists precisely so LAN scanners can classify
+	// this host without credentials. Nil identity (tests, embeds that opted
+	// out) leaves the route unmounted: 404, App falls back to fingerprints.
+	if h.identity != nil && h.identity.ID != "" {
+		mux.HandleFunc("/.well-known/mibee-service", h.wellKnownService)
+	}
+}
+
+// wellKnownService serves GET /.well-known/mibee-service — the LAN ecosystem
+// discovery identity ({"service":"bell",name,ver,id}). Deliberately public:
+// a scanner that already has credentials would not need it.
+func (h *Handler) wellKnownService(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		writeErr(w, http.StatusMethodNotAllowed, "method_not_allowed", "GET only")
+		return
+	}
+	writeJSON(w, http.StatusOK, h.identity)
 }
 
 // ── helpers ────────────────────────────────────────────────────────────
