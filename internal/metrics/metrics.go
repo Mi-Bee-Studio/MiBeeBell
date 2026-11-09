@@ -112,3 +112,17 @@ var ChannelChecks = promauto.NewCounterVec(prometheus.CounterOpts{
 var DigestSent = promauto.NewCounterVec(prometheus.CounterOpts{
 	Name: "bell_digest_sent_total", Help: "Daily digest deliveries, by channel and result (ok|fail).",
 }, []string{"channel", "result"})
+
+// SubscriptionFanout counts per-subscription fan-out decisions (P2
+// subscription layer): delivered now, held for the quiet-hours summary,
+// or dropped during quiet hours.
+var SubscriptionFanout = promauto.NewCounterVec(prometheus.CounterOpts{
+	Name: "bell_subscription_fanout_total", Help: "Subscription fan-out decisions, by outcome (delivered|held|dropped).",
+}, []string{"outcome"})
+
+// QuietSummaries counts quiet-hours summaries, by result: sent, failed
+// (retried next sweep), peer (a mesh peer sent it), discarded (the
+// subscription is gone/disabled or the summary aged out undeliverable).
+var QuietSummaries = promauto.NewCounterVec(prometheus.CounterOpts{
+	Name: "bell_subscription_quiet_summaries_total", Help: "Quiet-hours summaries, by result (sent|failed|peer|discarded).",
+}, []string{"result"})

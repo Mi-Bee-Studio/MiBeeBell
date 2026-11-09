@@ -93,6 +93,8 @@ func (h *Handler) Register(mux *http.ServeMux) {
 	mux.HandleFunc("/api/v1/channels/", h.authed(h.channelsByID))
 	mux.HandleFunc("/api/v1/silences", h.authed(h.silences))
 	mux.HandleFunc("/api/v1/silences/", h.authed(h.silencesByID))
+	mux.HandleFunc("/api/v1/subscriptions", h.authed(h.subscriptions))
+	mux.HandleFunc("/api/v1/subscriptions/", h.authed(h.subscriptionsByID))
 	mux.HandleFunc("/api/v1/extensions", h.authed(h.extensions))
 	mux.HandleFunc("/api/v1/settings/ai", h.authed(h.settingsAI))
 	mux.HandleFunc("/api/v1/settings/telemetry", h.authed(h.settingsTelemetry))

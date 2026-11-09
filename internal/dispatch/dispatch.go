@@ -56,9 +56,11 @@ type Dispatcher struct {
 
 	mu        sync.Mutex
 	channels  map[string]bellapi.Channel // name → live instance
-	health    map[string]int             // consecutive failures
-	nextAllow map[string]time.Time       // token-bucket pacing floor
-	queues    map[string]chan job
+	rows      map[string]chanRow         // name → type + config (subscriber targets build from it)
+	derived   map[string]*derivedTarget  // queue key → live subscriber destination
+	health    map[string]int             // consecutive failures per queue key
+	nextAllow map[string]time.Time       // token-bucket pacing floor per channel (subscriber targets share it)
+	queues    map[string]chan job        // queue key → worker queue
 	retryBase time.Duration
 	clock     func() time.Time
 	queueSize int
@@ -67,7 +69,8 @@ type Dispatcher struct {
 
 type job struct {
 	notification store.Notification
-	channelName  string
+	channelName  string // the channel carrying it (audit, pacing, metrics)
+	subscription int64  // subscriber the delivery is for (0 = rule broadcast)
 	source       string
 	sourceRef    string
 	snapshotURL  string
@@ -118,8 +121,8 @@ func New(cfg Config) *Dispatcher {
 	return &Dispatcher{
 		store: cfg.Store, logger: logger, renderer: cfg.Renderer, rewriter: cfg.Rewriter, OnEvent: cfg.OnEvent,
 		ClaimGate: cfg.ClaimGate, OnClaim: cfg.OnClaim,
-		channels: map[string]bellapi.Channel{}, health: map[string]int{},
-		nextAllow: map[string]time.Time{}, queues: map[string]chan job{},
+		channels: map[string]bellapi.Channel{}, rows: map[string]chanRow{}, derived: map[string]*derivedTarget{},
+		health: map[string]int{}, nextAllow: map[string]time.Time{}, queues: map[string]chan job{},
 		retryBase: retry, clock: clock, queueSize: qs,
 	}
 }
@@ -134,7 +137,10 @@ func (d *Dispatcher) SetRewriter(rw Rewriter) {
 }
 
 // Reload (re)builds channel instances from enabled DB rows; starts one
-// worker goroutine per channel. Existing workers drain on stop.
+// worker goroutine per channel. Existing workers drain on stop. Subscriber
+// destinations are rebuilt from the new channel config (an edited server or
+// token reaches every subscriber built on it); those whose channel is gone,
+// or that sat idle past derivedIdleTTL, are closed.
 func (d *Dispatcher) Reload(ctx context.Context) error {
 	rows, err := d.store.ListEnabledChannels(ctx)
 	if err != nil {
@@ -143,6 +149,7 @@ func (d *Dispatcher) Reload(ctx context.Context) error {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	next := map[string]bellapi.Channel{}
+	nextRows := map[string]chanRow{}
 	for _, row := range rows {
 		var cfgMap map[string]string
 		if row.ConfigJSON != "" {
@@ -157,6 +164,7 @@ func (d *Dispatcher) Reload(ctx context.Context) error {
 			continue
 		}
 		next[row.Name] = ch
+		nextRows[row.Name] = chanRow{typ: row.Type, cfg: cfgMap}
 		if _, running := d.queues[row.Name]; !running {
 			q := make(chan job, d.queueSize)
 			d.queues[row.Name] = q
@@ -166,45 +174,117 @@ func (d *Dispatcher) Reload(ctx context.Context) error {
 	}
 	// stop workers whose channels disappeared
 	for name, q := range d.queues {
+		if _, sub := d.derived[name]; sub {
+			continue
+		}
 		if _, ok := next[name]; !ok {
 			close(q)
 			delete(d.queues, name)
 		}
 	}
+	now := d.clock()
+	for key, dt := range d.derived {
+		row, ok := nextRows[dt.channel]
+		var ch bellapi.Channel
+		if ok && now.Sub(dt.lastUse) < derivedIdleTTL {
+			if ch, err = channel.BuildFor(row.typ, row.cfg, dt.overrides); err != nil {
+				d.logger.Warn("subscriber target rebuild failed, closing it", "channel", dt.channel, "err", err)
+			}
+		}
+		if ch == nil {
+			if q := d.queues[key]; q != nil {
+				close(q)
+				delete(d.queues, key)
+			}
+			delete(d.derived, key)
+			delete(d.health, key)
+			continue
+		}
+		dt.ch = ch
+	}
 	d.channels = next
-	d.logger.Info("channels loaded", "count", len(next))
+	d.rows = nextRows
+	d.logger.Info("channels loaded", "count", len(next), "subscriber_targets", len(d.derived))
 	return nil
 }
 
 // Notify enqueues a notification to the named channels (async, never
 // blocks the pipeline; full queues record skipped audit rows).
 func (d *Dispatcher) Notify(n *store.Notification, channelNames []string, ev *bellapi.Event) {
-	d.NotifyWithContext(context.Background(), n, channelNames, ev)
+	d.NotifyTargets(context.Background(), n, ChannelTargets(channelNames), ev)
 }
 
 // NotifyWithContext is Notify with a trace context: the pipeline span is
 // carried into the async delivery workers so channel spans join the same
 // trace as the gates that approved the notification.
 func (d *Dispatcher) NotifyWithContext(ctx context.Context, n *store.Notification, channelNames []string, ev *bellapi.Event) {
+	d.NotifyTargets(ctx, n, ChannelTargets(channelNames), ev)
+}
+
+// NotifyTargets enqueues a notification to each target — rule channels
+// and subscriber destinations alike. One physical destination receives a
+// notification once: a target resolving to an already-enqueued destination
+// (a subscriber addressing the rule's own channel, two subscribers sharing
+// an address) is skipped. Earlier targets win, so callers list the rule's
+// channels first.
+func (d *Dispatcher) NotifyTargets(ctx context.Context, n *store.Notification, targets []Target, ev *bellapi.Event) {
 	sc := trace.SpanContextFromContext(ctx)
-	for _, name := range channelNames {
-		j := job{notification: *n, channelName: name, spanCtx: sc}
+	seen := make(map[string]bool, len(targets))
+	for _, t := range targets {
+		j := job{notification: *n, channelName: t.Channel, subscription: t.SubscriptionID, spanCtx: sc}
 		if ev != nil {
 			j.source, j.sourceRef, j.snapshotURL, j.dedupCount, j.dedupKey = ev.Source, ev.SourceRef, ev.SnapshotURL, ev.DedupCount, ev.DedupKey
 		}
-		d.mu.Lock()
-		_, known := d.channels[name]
-		q := d.queues[name]
-		d.mu.Unlock()
-		if !known || q == nil {
-			d.audit(&j, 0, 0, "skipped:unknown_channel", fmt.Errorf("channel %q not loaded", name))
-			continue
+		status, err := d.enqueue(&j, t, seen)
+		if status != "" {
+			d.audit(&j, 0, 0, status, err)
 		}
-		select {
-		case q <- j:
-		default:
-			d.audit(&j, 0, 0, "skipped:queue_full", fmt.Errorf("channel %q queue full", name))
+	}
+}
+
+// enqueue resolves the target's destination queue (building a subscriber
+// destination on first use) and hands the job over without blocking. It
+// returns a skipped:* status when the job did not get queued. The send
+// happens under d.mu so a concurrent Reload can never close the queue in
+// between (the select never blocks).
+func (d *Dispatcher) enqueue(j *job, t Target, seen map[string]bool) (string, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	row, known := d.rows[t.Channel]
+	if !known || d.channels[t.Channel] == nil {
+		return "skipped:unknown_channel", fmt.Errorf("channel %q not loaded", t.Channel)
+	}
+	key := t.Channel
+	if ov := effectiveOverrides(row.cfg, t.Overrides); ov != nil {
+		key = Target{Channel: t.Channel, Overrides: ov}.key()
+		dt := d.derived[key]
+		if dt == nil {
+			ch, err := channel.BuildFor(row.typ, row.cfg, ov)
+			if err != nil {
+				return "skipped:bad_target", err
+			}
+			dt = &derivedTarget{ch: ch, channel: t.Channel, overrides: cloneOverrides(ov)}
+			d.derived[key] = dt
+			q := make(chan job, d.queueSize)
+			d.queues[key] = q
+			d.wg.Add(1)
+			go d.worker(key, q)
 		}
+		dt.lastUse = d.clock()
+	}
+	if seen[key] {
+		return "", nil // same destination already queued for this notification
+	}
+	seen[key] = true
+	q := d.queues[key]
+	if q == nil {
+		return "skipped:unknown_channel", fmt.Errorf("channel %q not loaded", t.Channel)
+	}
+	select {
+	case q <- *j:
+		return "", nil
+	default:
+		return "skipped:queue_full", fmt.Errorf("channel %q queue full", t.Channel)
 	}
 }
 
@@ -226,14 +306,26 @@ func (d *Dispatcher) Close() {
 	d.wg.Wait()
 }
 
-func (d *Dispatcher) worker(name string, q chan job) {
+func (d *Dispatcher) worker(key string, q chan job) {
 	defer d.wg.Done()
 	for j := range q {
-		d.deliver(name, j)
+		d.deliver(key, j)
 	}
 }
 
-func (d *Dispatcher) deliver(name string, j job) {
+// instance returns the live channel behind a queue key and whether it is a
+// subscriber destination (nil when it vanished meanwhile).
+func (d *Dispatcher) instance(key string) (bellapi.Channel, bool) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if dt := d.derived[key]; dt != nil {
+		return dt.ch, true
+	}
+	return d.channels[key], false
+}
+
+func (d *Dispatcher) deliver(key string, j job) {
+	name := j.channelName
 	// one span per delivery (ADR-033), child of the pipeline trace via the
 	// remote span context captured at enqueue time
 	dctx := context.Background()
@@ -244,12 +336,11 @@ func (d *Dispatcher) deliver(name string, j job) {
 		trace.WithAttributes(
 			attribute.String("bell.channel", name),
 			attribute.String("bell.notification_id", j.notification.ID),
+			attribute.Int64("bell.subscription_id", j.subscription),
 		))
 	defer span.End()
 
-	d.mu.Lock()
-	ch := d.channels[name]
-	d.mu.Unlock()
+	ch, subscriber := d.instance(key)
 	if ch == nil {
 		d.audit(&j, 0, 0, "skipped:unknown_channel", fmt.Errorf("channel %q vanished", name))
 		span.SetAttributes(attribute.String("bell.channel.result", "skipped:unknown_channel"))
@@ -330,11 +421,9 @@ func (d *Dispatcher) deliver(name string, j job) {
 		cancel()
 		if err == nil {
 			d.audit(&j, attempt, 200, "sent", nil)
-			d.markHealth(name, true)
+			d.markHealth(key, name, subscriber, true)
 			span.SetAttributes(attribute.String("bell.channel.result", "sent"), attribute.Int("bell.channel.attempts", attempt))
-			if d.OnEvent != nil {
-				d.OnEvent("delivery", map[string]any{"notification_id": j.notification.ID, "channel": name, "status": "sent"})
-			}
+			d.publishDelivery(j, "sent")
 			return
 		}
 		lastErr = err
@@ -345,35 +434,58 @@ func (d *Dispatcher) deliver(name string, j job) {
 		}
 		break
 	}
-	d.markHealth(name, false)
+	d.markHealth(key, name, subscriber, false)
 	span.SetAttributes(attribute.String("bell.channel.result", "failed"), attribute.Int("bell.channel.attempts", maxAttempts))
 	span.SetStatus(codes.Error, "delivery failed")
 	span.RecordError(lastErr)
-	if d.OnEvent != nil {
-		d.OnEvent("delivery", map[string]any{"notification_id": j.notification.ID, "channel": name, "status": "failed"})
-	}
-	d.logger.ErrorContext(dctx, "delivery failed", "channel", name, "notification_id", j.notification.ID, "err", lastErr)
+	d.publishDelivery(j, "failed")
+	d.logger.ErrorContext(dctx, "delivery failed", "channel", name, "subscription_id", j.subscription,
+		"notification_id", j.notification.ID, "err", lastErr)
 }
 
-func (d *Dispatcher) markHealth(name string, okSend bool) {
+// publishDelivery tells the SSE hub (and the delivery metrics) the outcome.
+func (d *Dispatcher) publishDelivery(j job, status string) {
+	if d.OnEvent == nil {
+		return
+	}
+	payload := map[string]any{"notification_id": j.notification.ID, "channel": j.channelName, "status": status}
+	if j.subscription != 0 {
+		payload["subscription_id"] = j.subscription
+	}
+	d.OnEvent("delivery", payload)
+}
+
+// markHealth tracks consecutive failed notifications per destination. A
+// channel's own run of failures marks it degraded (persisted, shown on the
+// channel card); a subscriber destination's run stays in memory — one
+// person's bad address must not flag the shared channel.
+func (d *Dispatcher) markHealth(key, name string, subscriber, okSend bool) {
 	d.mu.Lock()
+	defer d.mu.Unlock()
 	if okSend {
-		if d.health[name] > 0 {
-			d.health[name] = 0
+		if d.health[key] > 0 {
+			d.health[key] = 0
+			if subscriber {
+				return
+			}
 			if err := d.store.UpdateChannelHealth(context.Background(), name, "ok"); err != nil {
 				d.logger.Warn("health reset failed", "channel", name, "err", err)
 			}
 		}
-	} else {
-		d.health[name]++
-		if d.health[name] == healthFailMax {
-			if err := d.store.UpdateChannelHealth(context.Background(), name, "degraded"); err != nil {
-				d.logger.Warn("health mark failed", "channel", name, "err", err)
-			}
-			d.logger.Warn("channel degraded", "channel", name, "consecutive_failures", d.health[name])
-		}
+		return
 	}
-	d.mu.Unlock()
+	d.health[key]++
+	if d.health[key] != healthFailMax {
+		return
+	}
+	if subscriber {
+		d.logger.Warn("subscriber destination failing", "channel", name, "consecutive_failures", d.health[key])
+		return
+	}
+	if err := d.store.UpdateChannelHealth(context.Background(), name, "degraded"); err != nil {
+		d.logger.Warn("health mark failed", "channel", name, "err", err)
+	}
+	d.logger.Warn("channel degraded", "channel", name, "consecutive_failures", d.health[key])
 }
 
 func (d *Dispatcher) audit(j *job, attempt, code int, status string, err error) {
@@ -384,6 +496,7 @@ func (d *Dispatcher) audit(j *job, attempt, code int, status string, err error) 
 	dl := &store.Delivery{
 		NotificationID: j.notification.ID, ChannelName: j.channelName,
 		Status: status, Attempt: attempt, ResponseCode: code, Error: errStr,
+		SubscriptionID: j.subscription,
 	}
 	if aerr := d.store.InsertDelivery(context.Background(), dl); aerr != nil {
 		d.logger.Warn("delivery audit insert failed", "err", aerr)

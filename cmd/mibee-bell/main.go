@@ -50,6 +50,7 @@ import (
 	"github.com/Mi-Bee-Studio/MiBeeBell/internal/secret"
 	"github.com/Mi-Bee-Studio/MiBeeBell/internal/seed"
 	"github.com/Mi-Bee-Studio/MiBeeBell/internal/store"
+	"github.com/Mi-Bee-Studio/MiBeeBell/internal/subscription"
 	"github.com/Mi-Bee-Studio/MiBeeBell/internal/telemetry"
 	"github.com/Mi-Bee-Studio/MiBeeBell/pkg/bellapi"
 	"github.com/Mi-Bee-Studio/MiBeeBell/web"
@@ -202,6 +203,31 @@ func run(args []string) int {
 		return 1
 	}
 
+	// Per-person subscriptions (P2): a notification that passed every gate
+	// fans out to the matching subscribers after the rule's own channels;
+	// quiet-hours summaries go out when each subscriber's window ends.
+	subLoc := time.Local
+	if tz := cfg.Render.Timezone; tz != "" {
+		if l, err := time.LoadLocation(tz); err == nil {
+			subLoc = l
+		} else {
+			logger.Warn("subscription timezone invalid, falling back to local", "tz", tz)
+		}
+	}
+	subsSvc := subscription.New(subscription.Config{DB: db, Logger: logger, Location: subLoc, Lang: cfg.Render.DefaultLang})
+	if err := subsSvc.Reload(ctx); err != nil {
+		logger.Error("subscriptions load", "err", err)
+		return 1
+	}
+	if meshNode != nil {
+		subsSvc.SetClaimGate(meshNode.CanDeliver, meshNode.Claim)
+	}
+	subsDone := make(chan struct{})
+	go func() {
+		subsSvc.Run(ctx, subscription.FlushInterval)
+		close(subsDone)
+	}()
+
 	// Retention: daily prune per ADR-020, windows configurable via
 	// storage.retention ("30d" style, "0" = keep forever; defaults
 	// events 30d / notifications 90d / deliveries 30d).
@@ -235,7 +261,11 @@ func run(args []string) int {
 				}
 			}
 			if noRet > 0 {
-				if _, err := db.DeleteNotificationsOlderThan(cctx, time.Now().Add(-noRet).UnixMilli()); err != nil {
+				cutoff := time.Now().Add(-noRet).UnixMilli()
+				if _, err := db.DeleteRecipientsOlderThan(cctx, cutoff); err != nil {
+					logger.Warn("subscription ledger retention failed", "err", err)
+				}
+				if _, err := db.DeleteNotificationsOlderThan(cctx, cutoff); err != nil {
 					logger.Warn("notifications retention failed", "err", err)
 				}
 			}
@@ -437,10 +467,17 @@ func run(args []string) int {
 		OnNotify: func(nctx context.Context, n *store.Notification, ev *bellapi.Event, rl *rule.Rule) {
 			metrics.NotificationsTotal.WithLabelValues(n.Severity).Inc()
 			hub.Publish("notification", n)
+			var targets []dispatch.Target
 			if rl != nil {
-				// traced dispatch: channel spans join this notification's trace;
 				// a recovery of an escalated episode also reaches escalate_to
-				disp.NotifyWithContext(nctx, n, pipeline.DeliveryTargets(nctx, db, ev, rl), ev)
+				targets = dispatch.ChannelTargets(pipeline.DeliveryTargets(nctx, db, ev, rl))
+			}
+			// subscribers after the rule's channels: a destination the rule
+			// already reaches is delivered once
+			targets = append(targets, subsSvc.Expand(nctx, n, ev)...)
+			if len(targets) > 0 {
+				// traced dispatch: channel spans join this notification's trace
+				disp.NotifyTargets(nctx, n, targets, ev)
 			}
 		},
 	})
@@ -577,8 +614,17 @@ func run(args []string) int {
 	{
 		apiCfg := api.Config{
 			DB: db, Hub: hub, Password: cfg.Auth.PasswordHash,
-			Auth:     auth.New(cfg.Auth.PasswordHash, node),
-			OnReload: func() { _ = disp.Reload(context.Background()) },
+			Auth: auth.New(cfg.Auth.PasswordHash, node),
+			OnReload: func() {
+				// rule/channel/subscription edits: rebuild delivery targets and
+				// the live subscription list
+				if err := disp.Reload(context.Background()); err != nil {
+					logger.Warn("channels reload failed", "err", err)
+				}
+				if err := subsSvc.Reload(context.Background()); err != nil {
+					logger.Warn("subscriptions reload failed", "err", err)
+				}
+			},
 			BaseCfg:  &cfg,
 			CfgPath:  *configPath,
 			AIStatus: runner.AIStatus,
@@ -686,6 +732,7 @@ func run(args []string) int {
 	disp.Close()
 	<-escDone
 	<-deferDone
+	<-subsDone
 	<-retentionDone
 	// flush remaining spans before exit (ADR-033; noop when OTel is off)
 	if cfg.Otel.Enabled && otelShutdown != nil {

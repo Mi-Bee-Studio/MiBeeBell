@@ -11,6 +11,7 @@
   import Login from './pages/Login.svelte';
   import History from './pages/History.svelte';
   import Rules from './pages/Rules.svelte';
+  import Subscriptions from './pages/Subscriptions.svelte';
   import Channels from './pages/Channels.svelte';
   import Settings from './pages/Settings.svelte';
 
@@ -118,6 +119,7 @@
   const NAV = [
     ["/history", "navHistory", "bell"],
     ["/rules", "navRules", "route"],
+    ["/subscriptions", "navSubscriptions", "users"],
     ["/channels", "navChannels", "antenna"],
     ["/settings", "navSettings", "sliders"],
   ];
@@ -165,6 +167,8 @@
     <main class="shell">
       {#if route === '/rules'}
         <Rules {lang} prefill={rulePrefill} onprefillconsumed={() => (rulePrefill = null)} />
+      {:else if route === '/subscriptions'}
+        <Subscriptions {lang} />
       {:else if route === '/channels'}
         <Channels {lang} />
       {:else if route === '/settings'}
