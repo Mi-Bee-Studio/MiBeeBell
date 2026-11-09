@@ -13,8 +13,13 @@ import (
 var distFS embed.FS
 
 // uiPaths are routes owned by the SPA (everything else under / falls
-// through to the Bark-compat route when enabled).
-var uiPaths = []string{"/", "/login", "/history", "/rules", "/channels"}
+// through to the Bark-compat route when enabled). Every SPA page must be
+// listed: an omitted page silently breaks under bark_compat=true (the
+// Bark route answers it instead of the UI). /settings and /subscriptions
+// were exactly that gap until PWA M0; manifest.webmanifest and sw.js join
+// them (PWA install assets must not fall through either).
+var uiPaths = []string{"/", "/login", "/history", "/rules", "/channels",
+	"/subscriptions", "/settings", "/manifest.webmanifest", "/sw.js"}
 
 // OwnsPath reports whether p belongs to the embedded UI.
 func OwnsPath(p string) bool {

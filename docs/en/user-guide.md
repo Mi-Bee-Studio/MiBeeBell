@@ -205,6 +205,21 @@ The change-password dialog (saving invalidates sessions on every client):
 
 ![Change admin password](../images/settings-password.webp)
 
+### Browser notifications and "install to home screen" (PWA)
+
+The bell button in the top bar enables **browser notifications**: while the page
+is open (background tabs included), new alerts pop a system notification, and
+clicking it jumps straight to the notification-center card (auto-expanded and
+marked read). When the notification center itself is visible in the foreground
+no popup repeats — what you can see does not interrupt you. The button hides
+itself on unsupported browsers or denied permission. Offline push (receiving
+with the page closed) is PWA M1 and needs an HTTPS deployment posture.
+
+"Install to home screen": when accessed over HTTPS (gateway/tunnel), the
+browser offers to install Bell as a standalone app; over plain LAN HTTP that
+entry point is unavailable (browser limitation) — in-page notifications are
+unaffected.
+
 ---
 
 ## 4. Sending Alerts In (Ingest)
