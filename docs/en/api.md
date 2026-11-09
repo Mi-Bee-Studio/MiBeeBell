@@ -29,7 +29,7 @@ Response semantics: a successful ingest means the event has entered the bus (`20
 | POST | `/api/v1/auth/login` | `{"password":"..."}` → `{"token":JWT,"stream_token":"..."}` (single-admin admin, same model as the rest of the ecosystem) |
 | GET | `/api/v1/events` | `?since=&until=&source=&type=&severity=&dedup_key=&limit=` |
 | GET | `/api/v1/events/{id}` | Single event (includes type/tags — the notification object does not carry these two fields; "Create rule from this" / "Silence this kind" fetches the real event type from it) |
-| GET | `/api/v1/notifications` | `?since=&severity=&limit=`; includes an aggregated delivery-status summary |
+| GET | `/api/v1/notifications` | `?since=&severity=&limit=`; includes an aggregated delivery-status summary; `?subscription_id=N` filters per person (the notifications that subscriber's ledger mentions — delivered, held and dropped alike, newest first) |
 | GET | `/api/v1/deliveries?notification_id=` | Delivery audit detail |
 | GET | `/api/v1/deliveries/stats?hours=N` | Per-channel delivery counts `{"stats":[{"Channel","Sent","Failed","Skipped"}]}` (default 24h, cap 30d; data source of the data-flow graph health towers) |
 | GET/POST/PUT/DELETE | `/api/v1/rules[/{id}]` | Rule CRUD (`match` includes the optional `expr` condition expression; syntax in [pipeline.md](pipeline.md) §1.1; validated on save, invalid → 400) |
@@ -234,6 +234,9 @@ notifications to "an existing channel + that person's recipient-field overrides"
   and `bell_subscription_quiet_summaries_total{result}`.
 - Validation on save: name required and unique (<=64 chars), channel must exist, selector and
   `QuietHours` format legal; a bad expression -> 400 `bad_expr`.
+- **Escalation chains can page a person**: a rule's `escalate_to` entry may be `@subscription-name` —
+  when the escalation fires, that person is paged at their own destination (**quiet hours bypassed**:
+  an escalation is the loud path; a @entry naming a missing subscription is skipped with a warning log).
 
 ## 3. SSE stream
 

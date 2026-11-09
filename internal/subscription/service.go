@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"strings"
 	"sync"
 	"time"
 
@@ -298,4 +299,43 @@ func BuildTarget(ctx context.Context, db *store.DB, sub store.Subscription) (bel
 		return channel.BuildFor(row.Type, cfg, sub.Overrides)
 	}
 	return nil, fmt.Errorf("channel %q not found", sub.Channel)
+}
+
+// EscalationExpansion resolves a rule's escalate_to entries for an
+// escalation firing: plain channel names pass through as channel targets;
+// an entry with an @ prefix names a SUBSCRIPTION — that person is paged at
+// their own destination, bypassing their quiet hours (an escalation is by
+// definition the loud path; whoever the rule pages must be reachable).
+// A @entry with no matching subscription is skipped (the rule outlived
+// the person's subscription). Selector-matching subscribers are NOT
+// implicitly paged — only what the rule explicitly names.
+func (s *Service) EscalationExpansion(ctx context.Context, n *store.Notification, ev *bellapi.Event, escalateTo []string) []dispatch.Target {
+	if n == nil || len(escalateTo) == 0 {
+		return nil
+	}
+	var targets []dispatch.Target
+	byName := map[string]store.Subscription{}
+	for _, sub := range s.Subscriptions() {
+		byName[sub.Name] = sub
+	}
+	for _, entry := range escalateTo {
+		if name, ok := strings.CutPrefix(entry, "@"); ok {
+			sub, ok := byName[name]
+			if !ok || !sub.Enabled {
+				s.logger.Warn("escalation: subscription not found, skipping", "entry", entry)
+				continue
+			}
+			if s.db != nil {
+				if err := s.db.InsertRecipient(ctx, store.Recipient{NotificationID: n.ID, SubscriptionID: sub.ID,
+					DedupKey: ev.DedupKey, Outcome: store.RecipientDelivered}); err != nil {
+					s.logger.Warn("subscription: ledger write failed", "subscription", sub.Name, "err", err)
+				}
+			}
+			metrics.SubscriptionFanout.WithLabelValues("delivered").Inc()
+			targets = append(targets, dispatch.Target{Channel: sub.Channel, Overrides: sub.Overrides, SubscriptionID: sub.ID})
+			continue
+		}
+		targets = append(targets, dispatch.Target{Channel: entry})
+	}
+	return targets
 }

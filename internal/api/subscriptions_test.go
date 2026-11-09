@@ -11,6 +11,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -18,6 +19,7 @@ import (
 	"github.com/Mi-Bee-Studio/MiBeeBell/internal/auth"
 	"github.com/Mi-Bee-Studio/MiBeeBell/internal/config"
 	"github.com/Mi-Bee-Studio/MiBeeBell/internal/store"
+	"github.com/Mi-Bee-Studio/MiBeeBell/pkg/bellapi"
 )
 
 // newSubAPI is newTestAPI with the reload hook counted (subscription edits
@@ -225,4 +227,50 @@ func TestSubscriptionTestReportsFailures(t *testing.T) {
 	require.NoError(t, db.UpdateChannel(context.Background(), &chs[0]))
 	w, out = doJSON(t, mux, http.MethodPost, path, tok, "")
 	assert.Equal(t, http.StatusBadRequest, w.Code, out)
+}
+
+// The per-person history view: ?subscription_id=N returns exactly the
+// notifications that subscriber's ledger mentions, newest first; held and
+// dropped shares count too (they are all "the person's notifications").
+func TestNotificationsForSubscriptionView(t *testing.T) {
+	db, mux, tok, _ := newSubAPI(t)
+	srv := newNtfyServer(t)
+	seedNtfy(t, db, srv)
+	w, out := doJSON(t, mux, http.MethodPost, "/api/v1/subscriptions", tok, subBody)
+	require.Equal(t, http.StatusCreated, w.Code)
+	sid := int64(out["ID"].(float64))
+	putNotif := func(id string) {
+		ev := &bellapi.Event{ID: "ev-" + id, Source: "s", Type: "t", Severity: "warning", Title: id, DedupKey: id, FiredAt: time.Now()}
+		require.NoError(t, db.InsertEvent(context.Background(), ev))
+		require.NoError(t, db.InsertNotification(context.Background(), &store.Notification{ID: id, EventID: ev.ID, Severity: "warning", Title: id}))
+	}
+	putNotif("n-old")
+	for _, r := range []struct {
+		nid string
+		out string
+	}{{"n-1", "delivered"}, {"n-2", "held"}, {"n-3", "dropped:quiet"}} {
+		putNotif(r.nid)
+		require.NoError(t, db.InsertRecipient(context.Background(), store.Recipient{NotificationID: r.nid, SubscriptionID: sid, Outcome: r.out}))
+	}
+
+	w, out = doJSON(t, mux, http.MethodGet, "/api/v1/notifications?subscription_id="+itoa(sid), tok, "")
+	require.Equal(t, http.StatusOK, w.Code)
+	assert.Equal(t, []any{"n-3", "n-2", "n-1"},
+		mapArr(out["notifications"].([]any), "ID"), "newest first, all outcomes included, others excluded")
+
+	w, out = doJSON(t, mux, http.MethodGet, "/api/v1/notifications?subscription_id=999", tok, "")
+	require.Equal(t, http.StatusOK, w.Code)
+	assert.Empty(t, out["notifications"])
+	w, _ = doJSON(t, mux, http.MethodGet, "/api/v1/notifications?subscription_id=abc", tok, "")
+	assert.Equal(t, http.StatusBadRequest, w.Code)
+	w, _ = doJSON(t, mux, http.MethodGet, "/api/v1/notifications?subscription_id=-1", tok, "")
+	assert.Equal(t, http.StatusBadRequest, w.Code)
+}
+
+func mapArr(list []any, key string) []any {
+	out := make([]any, 0, len(list))
+	for _, m := range list {
+		out = append(out, m.(map[string]any)[key])
+	}
+	return out
 }
