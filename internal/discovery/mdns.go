@@ -3,6 +3,7 @@ package discovery
 import (
 	"fmt"
 	"log/slog"
+	"net"
 	"net/url"
 	"strconv"
 	"sync"
@@ -58,9 +59,34 @@ func NewMDNSRegistrar(deviceID, instanceName string, apiPort int, tlsEnabled boo
 	}
 }
 
+// localIPv4s returns this host's non-loopback IPv4 addresses. Passed to the
+// mDNS service record so the announcement works on hosts whose name does not
+// resolve via /etc/hosts (common on NAS distros — the library's built-in
+// LookupIP by hostname fails there). Empty result falls back to the
+// library's own lookup (nil, not an empty slice).
+func localIPv4s() []net.IP {
+	addrs, err := net.InterfaceAddrs()
+	if err != nil {
+		return nil
+	}
+	var ips []net.IP
+	for _, a := range addrs {
+		ipnet, ok := a.(*net.IPNet)
+		if !ok || ipnet.IP.IsLoopback() || ipnet.IP.To4() == nil {
+			continue
+		}
+		ips = append(ips, ipnet.IP)
+	}
+	return ips
+}
+
 // Start registers the service.
 func (m *MDNSRegistrar) Start() error {
-	svc, err := mdns.NewMDNSService(m.instance, ServiceType, "", "", m.port, nil, m.txt)
+	ips := localIPv4s()
+	if len(ips) == 0 {
+		ips = nil
+	}
+	svc, err := mdns.NewMDNSService(m.instance, ServiceType, "", "", m.port, ips, m.txt)
 	if err != nil {
 		return fmt.Errorf("build %s service: %w", ServiceType, err)
 	}
