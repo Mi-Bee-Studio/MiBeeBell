@@ -169,8 +169,17 @@ func run(args []string) int {
 	if instanceName == "" {
 		instanceName = node
 	}
+	// Discovery mesh keys (scout docs/02 §8.6): mesh members surface the
+	// cluster identity so the App folds N instances into one logical service;
+	// standalone instances leave both empty (payload stays at four keys).
+	meshClusterID, meshClusterName := "", ""
+	if cfg.Mesh.Enabled {
+		meshClusterID = discovery.MeshClusterID(node, cfg.Mesh.Peers, cfg.Mesh.ClusterID)
+		meshClusterName = strings.TrimSpace(cfg.Mesh.ClusterName)
+	}
 	bellIdentity := &discovery.Identity{
 		Service: discovery.ServiceName, Name: instanceName, Ver: version, ID: deviceID,
+		Mesh: meshClusterID, MeshName: meshClusterName,
 	}
 
 	// SSE hub: runner + dispatcher publish, /api/stream subscribes
@@ -725,7 +734,7 @@ func run(args []string) int {
 		if perr != nil {
 			logger.Warn("discovery: mdns skipped", "err", perr)
 		} else {
-			mdnsReg = discovery.NewMDNSRegistrar(deviceID, instanceName, apiPort, discovery.TLSEnabled(cfg.Server.BaseURL))
+			mdnsReg = discovery.NewMDNSRegistrar(deviceID, instanceName, apiPort, discovery.TLSEnabled(cfg.Server.BaseURL), meshClusterID)
 			if err := mdnsReg.Start(); err != nil {
 				logger.Warn("discovery: mdns start failed", "err", err)
 				mdnsReg = nil

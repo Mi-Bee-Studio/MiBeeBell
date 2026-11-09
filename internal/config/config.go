@@ -264,11 +264,18 @@ type Crypto struct {
 }
 
 // Mesh is the HA configuration (ADR-029); v0.1 only accepts disabled state.
+// ClusterID/ClusterName feed the discovery layer (scout docs/02 §8.6): the
+// App folds mesh members into one logical service by the cluster id.
+// ClusterID empty = derived from the member set (self + peers, order- and
+// node-stable); ClusterName empty = the App falls back to a member-count
+// subtitle instead of a group title.
 type Mesh struct {
-	Enabled  bool     `yaml:"enabled"`
-	NodeName string   `yaml:"node_name"`
-	BindPort int      `yaml:"bind_port"`
-	Peers    []string `yaml:"peers"`
+	Enabled     bool     `yaml:"enabled"`
+	NodeName    string   `yaml:"node_name"`
+	BindPort    int      `yaml:"bind_port"`
+	Peers       []string `yaml:"peers"`
+	ClusterID   string   `yaml:"cluster_id"`
+	ClusterName string   `yaml:"cluster_name"`
 }
 
 // Otel is the OpenTelemetry section (ADR-033): OTLP trace export + W3C

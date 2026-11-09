@@ -12,7 +12,7 @@ import (
 // code path as the NVR's): five keys, this order, ver pinned to 1, name
 // URL-escaped. Any drift here breaks LAN discovery silently — keep pinned.
 func TestTXTRecordsShape(t *testing.T) {
-	txt := TXTRecords("id-123", "书房铃", 9080, false)
+	txt := TXTRecords("id-123", "书房铃", 9080, false, "")
 	require.Equal(t, []string{
 		"ver=1",
 		"id=id-123",
@@ -21,7 +21,7 @@ func TestTXTRecordsShape(t *testing.T) {
 		"api=9080",
 	}, txt)
 
-	txt = TXTRecords("id-456", "bell", 443, true)
+	txt = TXTRecords("id-456", "bell", 443, true, "")
 	require.Equal(t, []string{
 		"ver=1",
 		"id=id-456",
@@ -36,7 +36,7 @@ func TestServiceType(t *testing.T) {
 }
 
 func TestMDNSRegistrarStopWithoutStart(t *testing.T) {
-	r := NewMDNSRegistrar("id-3", "host", 9080, false)
+	r := NewMDNSRegistrar("id-3", "host", 9080, false, "")
 	require.NoError(t, r.Stop(), "Stop before Start must be a no-op")
 	require.NoError(t, r.Stop(), "Stop must be idempotent")
 }
@@ -49,4 +49,22 @@ func TestLocalIPv4sUsable(t *testing.T) {
 		assert.NotNil(t, ip.To4(), "only IPv4: %s", ip)
 		assert.False(t, ip.IsLoopback(), "no loopback: %s", ip)
 	}
+}
+
+// mesh key (scout docs/02 §8.2 + §8.6): appended as the 6th TXT entry only
+// when the instance is part of a mesh — standalone TXT stays 5-entry, so
+// old App parsers are unaffected.
+func TestTXTRecordsMeshKey(t *testing.T) {
+	txt := TXTRecords("id-1", "bell", 9080, false, "")
+	require.Len(t, txt, 5, "无 mesh 标识 = 既有五键，不加第 6 键")
+
+	txt = TXTRecords("id-1", "bell", 9080, false, "cluster-abc")
+	require.Equal(t, []string{
+		"ver=1",
+		"id=id-1",
+		"name=bell",
+		"tls=0",
+		"api=9080",
+		"mesh=cluster-abc",
+	}, txt)
 }

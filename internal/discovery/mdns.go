@@ -20,21 +20,27 @@ import (
 const ServiceType = "_mibee-bell._tcp"
 
 // TXTRecords builds the announcement TXT list. Exported so the shape stays
-// test-pinned to the contract (scout docs/02 §3 / §8.2).
-func TXTRecords(deviceID, instanceName string, apiPort int, tlsEnabled bool) []string {
+// test-pinned to the contract (scout docs/02 §3 / §8.2 + §8.6). meshID is the
+// mesh cluster identity — empty (standalone) keeps the TXT at the original
+// five keys; mesh members append a sixth "mesh=" entry.
+func TXTRecords(deviceID, instanceName string, apiPort int, tlsEnabled bool, meshID string) []string {
 	tlsFlag := "0"
 	if tlsEnabled {
 		tlsFlag = "1"
 	}
 	// name is URL-encoded so the TXT string survives arbitrary UTF-8
 	// instance names (same convention as the NVR registrar).
-	return []string{
+	txt := []string{
 		"ver=1",
 		"id=" + deviceID,
 		"name=" + url.QueryEscape(instanceName),
 		"tls=" + tlsFlag,
 		"api=" + strconv.Itoa(apiPort),
 	}
+	if meshID != "" {
+		txt = append(txt, "mesh="+meshID)
+	}
+	return txt
 }
 
 // MDNSRegistrar announces Bell via mDNS/DNS-SD (ServiceType, local domain).
@@ -52,11 +58,12 @@ type MDNSRegistrar struct {
 
 // NewMDNSRegistrar builds a registrar for the given identity. apiPort is the
 // HTTP listener port (SRV target port and TXT api field); tlsEnabled is
-// surfaced as a TXT flag so clients can pick the scheme.
-func NewMDNSRegistrar(deviceID, instanceName string, apiPort int, tlsEnabled bool) *MDNSRegistrar {
+// surfaced as a TXT flag so clients can pick the scheme; meshID (empty for
+// standalone instances) appends the mesh cluster TXT key (docs/02 §8.6).
+func NewMDNSRegistrar(deviceID, instanceName string, apiPort int, tlsEnabled bool, meshID string) *MDNSRegistrar {
 	return &MDNSRegistrar{
 		instance: instanceName,
-		txt:      TXTRecords(deviceID, instanceName, apiPort, tlsEnabled),
+		txt:      TXTRecords(deviceID, instanceName, apiPort, tlsEnabled, meshID),
 		port:     apiPort,
 	}
 }
