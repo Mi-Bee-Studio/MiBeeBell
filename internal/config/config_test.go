@@ -417,3 +417,21 @@ func TestHealthCheckClamps(t *testing.T) {
 	assert.Equal(t, 10, (HealthCheck{}).ValidatedTimeout(), "默认 10s")
 	assert.Equal(t, 60, (HealthCheck{TimeoutSeconds: 120}).ValidatedTimeout())
 }
+
+// Discovery switch (scout docs/02 §8): mDNS defaults ON with no yaml key, an
+// explicit false turns it off and survives the round-trip; device_name stays
+// opt-in and is never defaulted in memory (hostname fallback happens at the
+// use site, so persisted writes never capture a derived name).
+func TestDiscoveryDefaults(t *testing.T) {
+	c := Default()
+	assert.True(t, c.Server.Discovery.MDNS.MDNSEnabled(), "未配置=开")
+
+	off := false
+	c.Server.Discovery.MDNS.Enabled = &off
+	assert.False(t, c.Server.Discovery.MDNS.MDNSEnabled())
+	assert.NoError(t, c.Validate())
+
+	on := true
+	c.Server.Discovery.MDNS.Enabled = &on
+	assert.True(t, c.Server.Discovery.MDNS.MDNSEnabled())
+}

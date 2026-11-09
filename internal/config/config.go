@@ -93,7 +93,30 @@ type Server struct {
 	// Empty = no socket listener.
 	UnixSocket string `yaml:"unix_socket"`
 	BaseURL    string `yaml:"base_url"`
+	// DeviceName is the human-readable instance name announced on the LAN
+	// (mDNS instance + well-known identity). Empty = derive from hostname
+	// at startup; deliberately NOT defaulted in ApplyDefaults so an
+	// in-memory default never leaks into a persisted config write.
+	DeviceName string    `yaml:"device_name,omitempty"`
+	Discovery  Discovery `yaml:"discovery"`
 }
+
+// Discovery controls LAN ecosystem discovery (scout app docs/02 §8): the
+// well-known identity endpoint is always on (stateless, minimal disclosure);
+// mDNS multicast can be switched off for multicast-hostile networks.
+type Discovery struct {
+	MDNS MDNSConfig `yaml:"mdns"`
+}
+
+// MDNSConfig configures the _mibee-bell._tcp announcement.
+type MDNSConfig struct {
+	// Enabled nil = enabled (default). Pointer so an explicit `false`
+	// survives the yaml round-trip.
+	Enabled *bool `yaml:"enabled,omitempty"`
+}
+
+// MDNSEnabled resolves the switch: on unless explicitly disabled.
+func (m MDNSConfig) MDNSEnabled() bool { return m.Enabled == nil || *m.Enabled }
 
 // Auth holds admin credentials (bcrypt hash only; ADR-015 single admin).
 type Auth struct {

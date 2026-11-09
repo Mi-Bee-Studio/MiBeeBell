@@ -292,7 +292,35 @@ GET /api/stream?token=<stream_token>&since=<unix-ms>
 - The SSE `notification` event (§3) matches the row fields above (the same struct serialized).
 - The Scout deep-link protocol (tap to jump into NVR playback) is defined on the Scout side; Bell only guarantees that `snapshot_url` and the event source reference fields stay stable.
 
-## 5. Compatibility promises
+## 5. Ecosystem service discovery (LAN)
+
+The MiBee ecosystem LAN-discovery contract (Scout app docs/02 §8): one scan
+classifies every service type. Bell implements two of the three pieces (the
+UDP broadcast path has no registered port yet — mDNS + the identity endpoint
+suffice).
+
+- `GET /.well-known/mibee-service` — **unauthenticated identity endpoint**
+  (minimal disclosure, no sensitive fields):
+
+  ```json
+  {"service":"bell","name":"<instance name>","ver":"<build version>","id":"<stable device id>"}
+  ```
+
+  - `id` is a UUIDv4 generated on first boot and persisted (DB meta table);
+    stable across restarts, upgrades and IP changes — the App-side binding
+    anchor;
+  - `name` = `server.device_name` (optional config), defaults to the hostname;
+  - a subnet scan classifies by `service`; services without this endpoint
+    fall back to the App's existing fingerprints.
+- **mDNS**: announces `_mibee-bell._tcp` (TXT shaped exactly like the NVR's
+  `_mibee-nvr._tcp`: `ver=1` / `id` / `name` (URL-encoded) / `tls=0|1` /
+  `api=<HTTP port>`), so the App reuses its parser as-is.
+  `server.discovery.mdns.enabled: false` turns it off (default on);
+  announcement failures are logged and never block the service.
+- `tls` mirrors whether `server.base_url` is https (Bell never terminates
+  TLS itself; 1 behind an https reverse proxy).
+
+## 6. Compatibility promises
 
 - The ingest endpoints (§1) are treated as an **externally stable contract from v0.1**: fields are only ever added, never semantically changed.
 - `/api/v1/*` may break during v0.x (its only in-ecosystem consumers are Scout/UI); frozen from v1.0 on.
