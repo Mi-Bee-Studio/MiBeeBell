@@ -51,7 +51,7 @@ MiBee 生态统一告警通知中心：**事件进（通用 Webhook / MQTT / Ale
 | **v0.1** | MQTT + 通用 webhook + Alertmanager 兼容 + Bark 兼容路由摄取；企微/钉钉/飞书/SMTP + Telegram/Slack/Discord 渠道；dedup/cooldown/silence；L0 算法层全量；SQLite 历史 + SSE + 嵌入式 UI（规则/渠道/历史） | 摄像头离线 → 企微/TG 收到且不重复轰炸；树莓派 3B 常驻内存 < 80MB；30 秒 30 条移动侦测 → 1 条聚合通知 |
 | **v0.2** | escalation 升级链；Bark/ntfy/Pushover 渠道；MiBeeScout 在线推送 + 通知中心 API；渠道级出站代理；/metrics | Scout 收到侦测通知点击跳 NVR 回放；国内实例经代理发 TG 成功 |
 | **v0.3** | 付费 critical 通道（Twilio/PagerDuty/Opsgenie）；企微应用消息；LINE Messaging API；Scout 海外版 FCM+APNs；AI 增强包（~~L1 嵌入聚类~~ → **已提前落地为 L1 System One 决策模型：内嵌蒸馏学生 + 远端 laya 双形态**；L2 LLM 摘要走 openai_compat） | 国内外全渠道；海外真机推送；AI 熔断演练通过（**已落地**：analyzer 级熔断/隔离/标注 + OTel 全链 trace，见 [可观测性文档](docs/observability.md)） |
-| **v1.0** | 通知分组按人路由、多 Bell 联邦、中英双语文档、GitHub Release + Docker + install.sh（**发布面已落地**：三架构镜像 + 校验型一键安装脚本，见[用户手册 §1](docs/user-guide.md)）；**转公开**（按人路由/联邦/Web 推送的设计讨论稿见 [P2 设计讨论稿](docs/p2-design.md)，供评审） | 国内外用户零成本起步 |
+| **v1.0** | 通知分组按人路由、多 Bell 联邦、中英双语文档、GitHub Release + Docker + install.sh（**发布面已落地**：三架构镜像 + 校验型一键安装脚本，见[用户手册 §1](docs/user-guide.md)）；**转公开**（按人路由已按 [P2 设计讨论稿](docs/p2-design.md) owner 评审结论落地 M0：订阅层 + 免打扰汇总 + 订阅页，API 见 [api.md §2.9](docs/api.md)；联邦/PWA 按同稿顺序后续推进） | 国内外用户零成本起步 |
 
 ## 技术栈
 

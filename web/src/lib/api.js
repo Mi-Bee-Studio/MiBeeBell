@@ -159,6 +159,12 @@ export const api = {
   updateChannel: (id, c) => request('PUT', `/channels/${id}`, c),
   deleteChannel: (id) => request('DELETE', `/channels/${id}`),
   testChannel: (name) => request('POST', `/channels/${encodeURIComponent(name)}/test`, {}),
+  // per-person subscriptions (P2): list carries recipient_keys + 24h stats
+  listSubscriptions: () => request('GET', '/subscriptions'),
+  createSubscription: (s) => request('POST', '/subscriptions', s),
+  updateSubscription: (id, s) => request('PUT', `/subscriptions/${id}`, s),
+  deleteSubscription: (id) => request('DELETE', `/subscriptions/${id}`),
+  testSubscription: (id) => request('POST', `/subscriptions/${id}/test`, {}),
   listSilences: () => request('GET', '/silences'),
   quickSilence: (dedupKey, duration = '1h') =>
     request('POST', '/silences', { dedup_key: dedupKey, duration }),

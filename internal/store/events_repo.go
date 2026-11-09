@@ -113,9 +113,12 @@ func (d *DB) GetEvent(ctx context.Context, id string) (*bellapi.Event, error) {
 }
 
 // DeleteEventsOlderThan removes events created before cutoff (retention job)
-// and returns the number removed.
+// and returns the number removed. Events a notification still points at
+// stay until that notification is pruned (notifications reference events
+// and are kept longer by default — a plain age cut failed the whole DELETE).
 func (d *DB) DeleteEventsOlderThan(ctx context.Context, cutoffMS int64) (int64, error) {
-	res, err := d.ExecContext(ctx, d.Rebind(`DELETE FROM events WHERE created_at < ?`), cutoffMS)
+	res, err := d.ExecContext(ctx, d.Rebind(`DELETE FROM events WHERE created_at < ?
+		AND id NOT IN (SELECT event_id FROM notifications)`), cutoffMS)
 	if err != nil {
 		return 0, fmt.Errorf("delete old events: %w", err)
 	}

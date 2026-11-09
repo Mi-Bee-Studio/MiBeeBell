@@ -96,7 +96,7 @@ func TestMigrateIdempotent(t *testing.T) {
 	var count int
 	require.NoError(t, db.QueryRowContext(context.Background(),
 		`SELECT COUNT(1) FROM schema_migrations`).Scan(&count))
-	assert.Equal(t, 8, count, "every migration recorded exactly once (001..008, 008 = notification resolved flag)")
+	assert.Equal(t, 9, count, "every migration recorded exactly once (001..009, 009 = subscriptions)")
 }
 
 func TestEventsRoundtrip(t *testing.T) {
@@ -226,4 +226,31 @@ func TestDeleteEventsOlderThan(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, left, 1)
 	assert.Equal(t, "fresh", left[0].Title)
+}
+
+// Events outlive their own retention while a notification still points at
+// them: notifications reference events (foreign key) and are kept longer
+// (90d vs 30d by default), so a plain age cut failed the whole DELETE the
+// day the first notified event aged out — and from then on nothing was
+// pruned at all. Unreferenced events still go on time.
+func TestDeleteEventsOlderThanKeepsNotifiedEvents(t *testing.T) {
+	db := openTestDB(t)
+	ctx := context.Background()
+	old := time.Now().Add(-40 * 24 * time.Hour)
+	mk := func(title string) *bellapi.Event {
+		ev := &bellapi.Event{ID: bellapi.NewEventID(), Source: "s", Type: "t", Severity: bellapi.SeverityError,
+			Title: title, DedupKey: title, FiredAt: old, CreatedAt: old}
+		require.NoError(t, db.InsertEvent(ctx, ev))
+		return ev
+	}
+	notified := mk("notified")
+	mk("dropped-by-gates")
+	require.NoError(t, db.InsertNotification(ctx, &Notification{ID: bellapi.NewEventID(), EventID: notified.ID,
+		Severity: notified.Severity, Title: notified.Title, CreatedAt: old}))
+
+	n, err := db.DeleteEventsOlderThan(ctx, time.Now().Add(-30*24*time.Hour).UnixMilli())
+	require.NoError(t, err, "a referenced event must not fail the prune")
+	assert.Equal(t, int64(1), n, "only the unreferenced event goes")
+	_, err = db.GetEvent(ctx, notified.ID)
+	require.NoError(t, err, "the notified event stays with its notification")
 }

@@ -19,6 +19,9 @@ type Delivery struct {
 	Attempt        int
 	ResponseCode   int
 	Error          string
+	// SubscriptionID names the subscriber this attempt was made for (0 = the
+	// rule's own channel delivery).
+	SubscriptionID int64
 	CreatedAt      time.Time
 }
 
@@ -28,9 +31,9 @@ func (d *DB) InsertDelivery(ctx context.Context, dl *Delivery) error {
 		dl.CreatedAt = time.Now()
 	}
 	err := d.QueryRowContext(ctx, d.Rebind(`INSERT INTO deliveries
-		(notification_id, channel_name, status, attempt, response_code, error, created_at, updated_at)
-		VALUES (?,?,?,?,?,?,?,?) RETURNING id`),
-		dl.NotificationID, dl.ChannelName, dl.Status, dl.Attempt, dl.ResponseCode, dl.Error,
+		(notification_id, channel_name, status, attempt, response_code, error, subscription_id, created_at, updated_at)
+		VALUES (?,?,?,?,?,?,?,?,?) RETURNING id`),
+		dl.NotificationID, dl.ChannelName, dl.Status, dl.Attempt, dl.ResponseCode, dl.Error, dl.SubscriptionID,
 		dl.CreatedAt.UnixMilli(), nowMS()).Scan(&dl.ID)
 	if err != nil {
 		return fmt.Errorf("insert delivery: %w", err)
@@ -44,7 +47,7 @@ func (d *DB) ListDeliveries(ctx context.Context, notificationID string, limit in
 		limit = 50
 	}
 	rows, err := d.QueryContext(ctx, d.Rebind(
-		`SELECT id, notification_id, channel_name, status, attempt, response_code, error, created_at
+		`SELECT id, notification_id, channel_name, status, attempt, response_code, error, subscription_id, created_at
 		 FROM deliveries WHERE notification_id = ? ORDER BY id DESC LIMIT ?`), notificationID, limit)
 	if err != nil {
 		return nil, fmt.Errorf("list deliveries: %w", err)
@@ -55,7 +58,7 @@ func (d *DB) ListDeliveries(ctx context.Context, notificationID string, limit in
 		var dl Delivery
 		var created int64
 		if err := rows.Scan(&dl.ID, &dl.NotificationID, &dl.ChannelName, &dl.Status,
-			&dl.Attempt, &dl.ResponseCode, &dl.Error, &created); err != nil {
+			&dl.Attempt, &dl.ResponseCode, &dl.Error, &dl.SubscriptionID, &created); err != nil {
 			return nil, fmt.Errorf("scan delivery: %w", err)
 		}
 		dl.CreatedAt = time.UnixMilli(created)

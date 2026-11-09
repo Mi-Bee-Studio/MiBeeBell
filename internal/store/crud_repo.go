@@ -139,15 +139,33 @@ func (d *DB) CountEvents(ctx context.Context) (int64, error) {
 
 // DeleteNotificationsOlderThan prunes notification history (retention job).
 // Notifications still referenced by feedback are kept — feedback is
-// permanent by design (ADR-020) and carries the FK.
+// permanent by design (ADR-020) and carries the FK. The other children
+// (escalation timers, which are never pruned on their own, and delivery
+// rows, kept forever when deliveries retention is off) go with their
+// notification: left behind, their foreign keys failed the whole DELETE.
 func (d *DB) DeleteNotificationsOlderThan(ctx context.Context, cutoffMS int64) (int64, error) {
-	res, err := d.ExecContext(ctx, d.Rebind(`DELETE FROM notifications
-		WHERE created_at < ?
-		AND id NOT IN (SELECT notification_id FROM feedback)`), cutoffMS)
+	const doomed = `SELECT id FROM notifications
+		WHERE created_at < ? AND id NOT IN (SELECT notification_id FROM feedback)`
+	tx, err := d.BeginTx(ctx, nil)
 	if err != nil {
 		return 0, fmt.Errorf("delete old notifications: %w", err)
 	}
-	return res.RowsAffected()
+	defer func() { _ = tx.Rollback() }()
+	for _, child := range []string{"escalations", "deliveries"} {
+		if _, err := tx.ExecContext(ctx, d.Rebind(`DELETE FROM `+child+
+			` WHERE notification_id IN (`+doomed+`)`), cutoffMS); err != nil {
+			return 0, fmt.Errorf("delete old notifications (%s): %w", child, err)
+		}
+	}
+	res, err := tx.ExecContext(ctx, d.Rebind(`DELETE FROM notifications WHERE id IN (`+doomed+`)`), cutoffMS)
+	if err != nil {
+		return 0, fmt.Errorf("delete old notifications: %w", err)
+	}
+	n, _ := res.RowsAffected()
+	if err := tx.Commit(); err != nil {
+		return 0, fmt.Errorf("delete old notifications: %w", err)
+	}
+	return n, nil
 }
 
 // DeleteDeliveriesOlderThan prunes delivery audit history (retention job).
