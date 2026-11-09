@@ -40,3 +40,13 @@ func TestMDNSRegistrarStopWithoutStart(t *testing.T) {
 	require.NoError(t, r.Stop(), "Stop before Start must be a no-op")
 	require.NoError(t, r.Stop(), "Stop must be idempotent")
 }
+
+// The explicit A-record addresses are what makes the announcement work on
+// NAS hosts whose name does not resolve: every entry must be a usable
+// non-loopback IPv4.
+func TestLocalIPv4sUsable(t *testing.T) {
+	for _, ip := range localIPv4s() {
+		assert.NotNil(t, ip.To4(), "only IPv4: %s", ip)
+		assert.False(t, ip.IsLoopback(), "no loopback: %s", ip)
+	}
+}
