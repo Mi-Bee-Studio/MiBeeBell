@@ -9,9 +9,12 @@ package discovery
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"log/slog"
 	"net"
+	"sort"
 	"strconv"
 	"strings"
 
@@ -28,11 +31,41 @@ const DeviceIDKey = "device_id"
 
 // Identity is the /.well-known/mibee-service payload (§8.1): unauthenticated,
 // minimal disclosure — no addresses, credentials or capability detail.
+// Mesh keys (§8.6) are optional: standalone instances omit them (omitempty),
+// keeping the standalone payload at exactly the original four keys.
 type Identity struct {
-	Service string `json:"service"` // always "bell"
-	Name    string `json:"name"`    // instance name (hostname or configured)
-	Ver     string `json:"ver"`     // build version
-	ID      string `json:"id"`      // stable device identity
+	Service  string `json:"service"`            // always "bell"
+	Name     string `json:"name"`               // instance name (hostname or configured)
+	Ver      string `json:"ver"`                // build version
+	ID       string `json:"id"`                 // stable device identity
+	Mesh     string `json:"mesh,omitempty"`     // mesh cluster id (mesh members only)
+	MeshName string `json:"mesh_name,omitempty"` // mesh display name (optional)
+}
+
+// MeshClusterID derives the mesh group identity (scout docs/02 §8.6): the
+// same member set must yield the SAME id no matter which node computes it or
+// how the peer list is ordered — the App folds instances by equality on this
+// value. Derivation: sha256 over the normalized member set (self + peers,
+// trimmed, deduplicated, sorted), truncated to 16 hex chars. Node names are
+// case-sensitive (memberlist semantics), so normalization is trim-only. An
+// explicit mesh.cluster_id config always wins (operator-managed clusters).
+func MeshClusterID(self string, peers []string, explicit string) string {
+	if e := strings.TrimSpace(explicit); e != "" {
+		return e
+	}
+	set := map[string]struct{}{strings.TrimSpace(self): {}}
+	for _, p := range peers {
+		if p = strings.TrimSpace(p); p != "" {
+			set[p] = struct{}{}
+		}
+	}
+	members := make([]string, 0, len(set))
+	for m := range set {
+		members = append(members, m)
+	}
+	sort.Strings(members)
+	sum := sha256.Sum256([]byte(strings.Join(members, "\n")))
+	return hex.EncodeToString(sum[:])[:16]
 }
 
 // EnsureDeviceID returns the persisted device identity, generating and
