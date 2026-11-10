@@ -157,6 +157,10 @@ The inbox for every notification, top to bottom:
 
 ![Notification detail: body and per-channel delivery breakdown](../images/history-detail.webp)
 
+The **data-flow graph** (three columns — sources → routing → channels) shows the pipeline live: solid = delivery, dashed = escalation, grey dashed boxes = deleted rules still producing traffic (ghost nodes), the number at a node's right is its traffic count, the green dot = channel health; once the AI triage layer is up, its state shows live in the graph too:
+
+![Data-flow graph](../images/flow-graph.webp)
+
 Expanded, you can see: the full body, the source system and event ID, the **per-channel delivery breakdown** (Sent ×N / failure reasons), and three feedback buttons at the bottom — "Useful", "False alarm", "Create rule from this" (False alarm silences that notification's dedup key; Create rule from this jumps to the Rules page with the match conditions prefilled).
 
 The quick-silence buttons at the top of the list (30 minutes / 1 hour / 6 hours / 24 hours) one-click silence the **checked notifications**.
