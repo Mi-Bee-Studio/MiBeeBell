@@ -170,6 +170,9 @@ export const api = {
     request('POST', '/silences', { dedup_key: dedupKey, duration }),
   createSilence: (body) => request('POST', '/silences', body),
   deleteSilence: (id) => request('DELETE', `/silences/${id}`),
+  // federation M1: the aggregator's member-site overview (empty when this
+  // station aggregates nobody)
+  federationSites: () => request('GET', '/federation/sites'),
   markRead: (id) => request('POST', `/notifications/${encodeURIComponent(id)}/read`, {}),
   getAISettings: () => request('GET', '/settings/ai'),
   putAISettings: (body) => request('PUT', '/settings/ai', body),

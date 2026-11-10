@@ -2,6 +2,7 @@ package discovery
 
 import (
 	"context"
+	"encoding/json"
 	"log/slog"
 	"path/filepath"
 	"testing"
@@ -68,4 +69,45 @@ func TestTLSEnabled(t *testing.T) {
 	assert.True(t, TLSEnabled("https://bell.example.com"))
 	assert.False(t, TLSEnabled("http://bell.example.com"))
 	assert.False(t, TLSEnabled(""))
+}
+
+// mesh cluster identity (scout docs/02 §8.6): ONLY an explicit
+// mesh.cluster_id config is announced. Derivation from the member set was
+// removed after joint testing proved it diverges across nodes (self is a
+// node name, peers are host:port — member-set views differ); two nodes of
+// one mesh advertising different ids would be worse than advertising none.
+func TestMeshClusterIDExplicitOnly(t *testing.T) {
+	assert.Equal(t, "prod-cluster", MeshClusterID(" prod-cluster "),
+		"显式 id 去空白后生效")
+	assert.Empty(t, MeshClusterID(""),
+		"未配置 → 空（公告不带 mesh 键，宁缺毋错）")
+	assert.Empty(t, MeshClusterID("  "))
+}
+
+// MeshDiscoveryKeys gates the pair on mesh.enabled: standalone instances
+// never carry mesh keys even if leftover config values exist.
+func TestMeshDiscoveryKeysGatedByEnabled(t *testing.T) {
+	id, name := MeshDiscoveryKeys(false, "abc", "group")
+	assert.Empty(t, id, "单机不广播 mesh 键")
+	assert.Empty(t, name)
+	id, name = MeshDiscoveryKeys(true, " abc ", " group ")
+	assert.Equal(t, "abc", id)
+	assert.Equal(t, "group", name)
+	id, name = MeshDiscoveryKeys(true, "", "group")
+	assert.Empty(t, id, "无显式 id → 键缺省（宁缺毋错）")
+	assert.Equal(t, "group", name, "名字可独立生效（App 回退 N 节点副标题）")
+}
+
+func TestIdentityMeshKeysOmittedWhenStandalone(t *testing.T) {
+	standalone := Identity{Service: ServiceName, Name: "n", Ver: "v", ID: "x"}
+	b, err := json.Marshal(standalone)
+	require.NoError(t, err)
+	assert.NotContains(t, string(b), "mesh", "单机身份载荷不得出现 mesh 键（恰四键最小披露）")
+
+	meshed := Identity{Service: ServiceName, Name: "n", Ver: "v", ID: "x",
+		Mesh: "abc123", MeshName: "家庭告警组"}
+	b2, err := json.Marshal(meshed)
+	require.NoError(t, err)
+	assert.Contains(t, string(b2), `"mesh":"abc123"`)
+	assert.Contains(t, string(b2), `"mesh_name":"家庭告警组"`)
 }

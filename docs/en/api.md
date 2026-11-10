@@ -36,7 +36,7 @@ Response semantics: a successful ingest means the event has entered the bus (`20
 | POST | `/api/v1/rules/preview` | Rule match preview (dry run, see §2.8) |
 | GET/POST/PUT/DELETE | `/api/v1/channels[/{id}]` | Channel CRUD; credentials masked `***` in responses |
 | POST | `/api/v1/channels/{name}/test` | Sends a test notification (renders "MiBeeBell 测试" — Chinese for "MiBeeBell test" — plus the current time) |
-| GET/POST/DELETE | `/api/v1/silences[/{id}]` | Silence windows; POST supports the `{"dedup_key":"...","duration":"1h"}` quick one-click silence, or `{"cron":"23:00-06:00"}` for a **daily time window** (midnight wrapping supported) |
+| GET/POST/DELETE | `/api/v1/silences[/{id}]` | Silence windows; POST supports the `{"dedup_key":"...","duration":"1h"}` quick one-click silence, or `{"cron":"23:00-06:00"}` for a **daily time window** (midnight wrapping supported); a federation aggregator may add `"federate":true` to also push the window to its member sites (deletion propagates, federation M1) |
 | GET/POST/PUT/DELETE | `/api/v1/subscriptions[/{id}]` | Per-person subscription CRUD (P2 layer, §2.9): each notification also fans out per person beyond the rule's channels — person x selector x channel recipient overrides x quiet hours |
 | POST | `/api/v1/events/{id}/feedback` | `{"action":"confirm|false_positive|ack"}` (implemented in M8: event → latest-notification resolution, actor optional) |
 | POST | `/api/v1/subscriptions/{id}/test` | Send a test to this subscriber's own address (synchronous, bypasses quiet hours) |
@@ -44,6 +44,8 @@ Response semantics: a successful ingest means the event has entered the bus (`20
 | GET | `/api/v1/auth/session` | Session probe: `{"via":"jwt"}`, or via the gateway `{"via":"gateway","username":...,"admin":...}` |
 | GET | `/api/v1/auth/stream-token` | Refresh the SSE short-lived ticket |
 | GET | `/api/v1/mesh` | Mesh cluster view (`{"enabled":false}` when not enabled) |
+| GET | `/api/v1/federation/sites` | Federation member-site overview: registry + last silence-push outcome + per-`bell-<site>`-source forwarding liveness (federation M1) |
+| POST | `/api/ingest/federation/silence` | **Member accept surface** (token-authed; 404 while `federation.accept` is off): silences pushed by the aggregator. Accept policy = enabled+token+origin allow-list+duration cap (default 24h); pushed rows land as `CreatedBy=federation/<origin>`, delete only ever touches federated rows (federation M1) |
 | GET | `/metrics` | Prometheus (no JWT, intranet-facing listener) |
 
 ### 2.1 AI settings (GET/PUT `/api/v1/settings/ai`)

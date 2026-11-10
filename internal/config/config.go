@@ -6,6 +6,7 @@ package config
 import (
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"regexp"
 	"strconv"
@@ -20,18 +21,19 @@ import (
 
 // Config is the full bootstrap configuration.
 type Config struct {
-	Server   Server           `yaml:"server"`
-	Auth     Auth             `yaml:"auth"`
-	Storage  Storage          `yaml:"storage"`
-	Ingest   Ingest           `yaml:"ingest"`
-	Render   Render           `yaml:"render"`
-	Mesh     Mesh             `yaml:"mesh"`
-	Crypto   Crypto           `yaml:"crypto"`
-	Otel     Otel             `yaml:"otel"`
-	Rules    []RuleSeed       `yaml:"rules"`
-	AI       AI               `yaml:"ai"`
-	Enrich   []EnrichEndpoint `yaml:"enrich"`
-	Channels []ChannelSeed    `yaml:"channels"`
+	Server     Server           `yaml:"server"`
+	Auth       Auth             `yaml:"auth"`
+	Storage    Storage          `yaml:"storage"`
+	Ingest     Ingest           `yaml:"ingest"`
+	Render     Render           `yaml:"render"`
+	Mesh       Mesh             `yaml:"mesh"`
+	Crypto     Crypto           `yaml:"crypto"`
+	Otel       Otel             `yaml:"otel"`
+	Federation Federation       `yaml:"federation"`
+	Rules      []RuleSeed       `yaml:"rules"`
+	AI         AI               `yaml:"ai"`
+	Enrich     []EnrichEndpoint `yaml:"enrich"`
+	Channels   []ChannelSeed    `yaml:"channels"`
 	// HealthCheck is the periodic channel probe (P0-2). Disabled unless
 	// Enabled+IntervalSeconds are set — probing sends a real message to
 	// every enabled channel, so it is strictly opt-in with a sane floor.
@@ -264,11 +266,66 @@ type Crypto struct {
 }
 
 // Mesh is the HA configuration (ADR-029); v0.1 only accepts disabled state.
+// ClusterID/ClusterName feed the discovery layer (scout docs/02 §8.6): the
+// App folds mesh members into one logical service by the cluster id.
+// ClusterID empty = derived from the member set (self + peers, order- and
+// node-stable); ClusterName empty = the App falls back to a member-count
+// subtitle instead of a group title.
 type Mesh struct {
-	Enabled  bool     `yaml:"enabled"`
-	NodeName string   `yaml:"node_name"`
-	BindPort int      `yaml:"bind_port"`
-	Peers    []string `yaml:"peers"`
+	Enabled     bool     `yaml:"enabled"`
+	NodeName    string   `yaml:"node_name"`
+	BindPort    int      `yaml:"bind_port"`
+	Peers       []string `yaml:"peers"`
+	ClusterID   string   `yaml:"cluster_id"`
+	ClusterName string   `yaml:"cluster_name"`
+}
+
+// Federation is cross-domain collaboration (P2 design §2). Event forwarding
+// is the bell-forward channel (M0, no config here); this section holds the
+// M1 control plane: inbound silence acceptance on the member station and
+// the member-site registry for outbound pushes on the aggregator. Both are
+// strictly opt-in — a cross-domain silence is a high-trust operation (the
+// center's mistake would mute somebody else's alerts), so acceptance is
+// off unless explicitly configured.
+type Federation struct {
+	// Origin is this station's federation name — what member stations'
+	// accept allow-lists know it as. Empty = derive from the hostname at
+	// startup (not persisted, like server.device_name).
+	Origin string           `yaml:"origin"`
+	Accept FederationAccept `yaml:"accept"`
+	Sites  []FederationSite `yaml:"sites"`
+}
+
+// FederationAccept is the member-station side: which aggregator pushes this
+// station is willing to honor. Enabled=false (the default) leaves the
+// ingest endpoint answering 404 — the surface does not exist.
+type FederationAccept struct {
+	Enabled        bool     `yaml:"enabled"`
+	Token          string   `yaml:"token"`           // shared secret the aggregator presents
+	AllowedOrigins []string `yaml:"allowed_origins"` // site names allowed to push (empty = reject all)
+	// MaxDurationHours caps how long an inbound silence may run (default
+	// 24, 0 = default) — the blast-radius limiter for a compromised or
+	// fat-fingered center.
+	MaxDurationHours int `yaml:"max_duration_hours"`
+}
+
+// ValidatedMaxDurationHours applies the default and floor.
+func (a FederationAccept) ValidatedMaxDurationHours() int {
+	if a.MaxDurationHours <= 0 {
+		return 24
+	}
+	return a.MaxDurationHours
+}
+
+// FederationSite is one member station the local Bell (as aggregator)
+// pushes federated silences to.
+type FederationSite struct {
+	Name  string `yaml:"name"`
+	URL   string `yaml:"url"` // base URL, e.g. https://bell-home.local:9080
+	Token string `yaml:"token"`
+	// AllowInsecure permits a plain-http URL. Cross-domain pushes default
+	// to TLS-only; the escape hatch exists for pure-LAN labs.
+	AllowInsecure bool `yaml:"allow_insecure"`
 }
 
 // Otel is the OpenTelemetry section (ADR-033): OTLP trace export + W3C
@@ -406,6 +463,9 @@ func (c *Config) Validate() error {
 		if b.TopicPrefix == "" {
 			return fmt.Errorf("ingest.mqtt[%d].topic_prefix is required", i)
 		}
+	}
+	if err := c.validateFederation(); err != nil {
+		return err
 	}
 	seenAI := make(map[string]bool)
 	for i, p := range c.AI.Providers {
@@ -586,6 +646,42 @@ func (c Crypto) EffectiveKey() string {
 		return env
 	}
 	return c.Key
+}
+
+// validateFederation checks the M1 control-plane section (P2 design §2.2:
+// cross-domain pushes are TLS by default; acceptance needs a token and an
+// explicit origin allow-list).
+func (c *Config) validateFederation() error {
+	a := c.Federation.Accept
+	if a.Enabled {
+		if a.Token == "" {
+			return errors.New("federation.accept.enabled requires federation.accept.token")
+		}
+		if len(a.AllowedOrigins) == 0 {
+			return errors.New("federation.accept.enabled requires federation.accept.allowed_origins (the sites allowed to push)")
+		}
+	}
+	seen := make(map[string]bool)
+	for i, s := range c.Federation.Sites {
+		if s.Name == "" {
+			return fmt.Errorf("federation.sites[%d].name is required", i)
+		}
+		if seen[s.Name] {
+			return fmt.Errorf("federation.sites[%d].name %q duplicates an earlier entry", i, s.Name)
+		}
+		seen[s.Name] = true
+		u, err := url.Parse(s.URL)
+		if err != nil || u.Host == "" {
+			return fmt.Errorf("federation.sites[%d].url must be an absolute URL, got %q", i, s.URL)
+		}
+		if u.Scheme != "https" && !s.AllowInsecure {
+			return fmt.Errorf("federation.sites[%d].url must be https (or set allow_insecure for a plain-LAN lab), got %q", i, s.URL)
+		}
+		if s.Token == "" {
+			return fmt.Errorf("federation.sites[%d].token is required", i)
+		}
+	}
+	return nil
 }
 
 // ValidateAIEnrich checks only the AI + Enrich sections (the settings API

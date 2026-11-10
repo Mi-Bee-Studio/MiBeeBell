@@ -97,3 +97,36 @@ webhook 摄取，多团队按 source 分域的全部约定原样适用。
 - **防回环**：来源以 `bell-` 开头的事件（别的 Bell 转来的）不再转发——聚合站不要把
   `bell-*` 来源路由回任何 bell-forward 渠道；
 - 站间不共享闸门状态；聚合站自己的规则/静默独立生效（「重复通知优于静默」）。
+
+## 跨站静默下发（联邦 M1，2026-11-10）
+
+聚合站可以把一个维护窗口一键下发到全部成员站（「全家升级网络，三个站都别叫」）。
+跨域静默是高危操作（中心的失误会静默别人的告警），因此**两侧都显式配置才生效**：
+
+**成员站（接受侧，默认关）**——`bell.yaml`：
+
+```yaml
+federation:
+  accept:
+    enabled: true            # 关=端点 404，面不存在
+    token: "<共享令牌>"        # 聚合站出示
+    allowed_origins: [center] # 只接受这些站下发（按聚合站 origin 名）
+    max_duration_hours: 24    # 下发窗口的时长上限（爆炸半径限位）
+```
+
+**聚合站（推送侧）**——`bell.yaml`：
+
+```yaml
+federation:
+  origin: center             # 成员站白名单里的名字（缺省=主机名）
+  sites:
+    - name: home
+      url: https://bell-home.local:9080   # 必须 https；纯内网实验可加 allow_insecure: true
+      token: "<成员站 accept.token>"
+```
+
+用法：静默管理新建窗口时勾「跨站下发」（或 API `federate:true`）→ 保存后异步推送，
+删除该窗口自动同步删除成员站上的对应行。通知中心的「联邦站点」卡展示每站
+最近下发结果（成功/失败+时间）与上报活性（24h 条数、最近上报），点按站点名过滤。
+成员站侧下发行带 `federation/<origin>` 来源标记，中心只能撤回自己下发的行，
+永远碰不到成员站的本地静默。
