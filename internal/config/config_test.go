@@ -435,3 +435,37 @@ func TestDiscoveryDefaults(t *testing.T) {
 	c.Server.Discovery.MDNS.Enabled = &on
 	assert.True(t, c.Server.Discovery.MDNS.MDNSEnabled())
 }
+
+// Federation M1 validation: acceptance needs token + origin allow-list; site
+// pushes are https unless explicitly insecure.
+func TestFederationValidation(t *testing.T) {
+	ok := Default()
+	ok.Federation.Accept = FederationAccept{Enabled: true, Token: "t", AllowedOrigins: []string{"center"}}
+	ok.Federation.Sites = []FederationSite{{Name: "home", URL: "https://h.local:9080", Token: "t"}}
+	assert.NoError(t, ok.Validate())
+
+	noToken := Default()
+	noToken.Federation.Accept = FederationAccept{Enabled: true, AllowedOrigins: []string{"c"}}
+	assert.ErrorContains(t, noToken.Validate(), "federation.accept.token")
+
+	noOrigins := Default()
+	noOrigins.Federation.Accept = FederationAccept{Enabled: true, Token: "t"}
+	assert.ErrorContains(t, noOrigins.Validate(), "allowed_origins")
+
+	plainHTTP := Default()
+	plainHTTP.Federation.Sites = []FederationSite{{Name: "home", URL: "http://h.local:9080", Token: "t"}}
+	assert.ErrorContains(t, plainHTTP.Validate(), "allow_insecure")
+
+	plainHTTPOK := Default()
+	plainHTTPOK.Federation.Sites = []FederationSite{{Name: "home", URL: "http://h.local:9080", Token: "t", AllowInsecure: true}}
+	assert.NoError(t, plainHTTPOK.Validate())
+
+	dup := Default()
+	dup.Federation.Sites = []FederationSite{
+		{Name: "home", URL: "https://a.local", Token: "t"}, {Name: "home", URL: "https://b.local", Token: "t"},
+	}
+	assert.ErrorContains(t, dup.Validate(), "duplicates")
+
+	assert.Equal(t, 24, FederationAccept{}.ValidatedMaxDurationHours(), "默认上限 24h")
+	assert.Equal(t, 2, FederationAccept{MaxDurationHours: 2}.ValidatedMaxDurationHours())
+}

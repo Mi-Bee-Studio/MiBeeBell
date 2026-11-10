@@ -14,6 +14,7 @@
   import Modal from '../components/Modal.svelte';
   import Icon from '../components/Icon.svelte';
   import FlowGraph from '../components/FlowGraph.svelte';
+import FederationCard from '../components/FederationCard.svelte';
   import { checklistFrom, checklistDone } from '../lib/setupGuide.js';
   import { scopedMatchFrom, SILENCE_SCOPED_DURATIONS } from '../lib/silenceForm.js';
 
@@ -358,6 +359,8 @@
 </div>
 
 <FlowGraph {lang} notifications={notifications} />
+
+<FederationCard {lang} onfiltersource={(src) => (search = src)} />
 
 {#if setupItems && !checklistDone(setupItems) && !setupDismissed}
   <SetupChecklist {lang} items={setupItems} onopenwizard={onopenwizard} onnav={onnav} ondismiss={dismissSetup} />

@@ -28,11 +28,43 @@ const DeviceIDKey = "device_id"
 
 // Identity is the /.well-known/mibee-service payload (§8.1): unauthenticated,
 // minimal disclosure — no addresses, credentials or capability detail.
+// Mesh keys (§8.6) are optional: standalone instances omit them (omitempty),
+// keeping the standalone payload at exactly the original four keys.
 type Identity struct {
-	Service string `json:"service"` // always "bell"
-	Name    string `json:"name"`    // instance name (hostname or configured)
-	Ver     string `json:"ver"`     // build version
-	ID      string `json:"id"`      // stable device identity
+	Service  string `json:"service"`             // always "bell"
+	Name     string `json:"name"`                // instance name (hostname or configured)
+	Ver      string `json:"ver"`                 // build version
+	ID       string `json:"id"`                  // stable device identity
+	Mesh     string `json:"mesh,omitempty"`      // mesh cluster id (mesh members only)
+	MeshName string `json:"mesh_name,omitempty"` // mesh display name (optional)
+}
+
+// MeshClusterID resolves the mesh group identity (scout docs/02 §8.6).
+// ONLY an explicit mesh.cluster_id config is authoritative: deriving an id
+// from the member set is unreliable across nodes (self is a node name while
+// peers are host:port — the two sides of the mesh see different member
+// spellings, and 2026-11-10 joint-testing proved derived ids diverge), and
+// two nodes of the SAME mesh advertising different ids is worse than
+// advertising none — the App folds by equality, so it would show two
+// standalone instances either way, but a diverging id also breaks future
+// group-aware features. With no explicit id we return "" (no mesh keys in
+// the announcement: instances present as standalone, which is correct if
+// unhelpful). Operators adding mesh.peers should also set mesh.cluster_id
+// (one extra line in the same config block).
+func MeshClusterID(explicit string) string {
+	return strings.TrimSpace(explicit)
+}
+
+// MeshDiscoveryKeys returns the (mesh, meshName) announcement pair for the
+// given mesh config. Empty mesh = standalone instance: both keys blank so
+// the well-known payload stays at four keys and TXT at five.
+func MeshDiscoveryKeys(enabled bool, clusterID, clusterName string) (string, string) {
+	if !enabled {
+		return "", ""
+	}
+	id := strings.TrimSpace(clusterID)
+	name := strings.TrimSpace(clusterName)
+	return id, name
 }
 
 // EnsureDeviceID returns the persisted device identity, generating and

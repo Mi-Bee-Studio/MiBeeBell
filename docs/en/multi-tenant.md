@@ -145,3 +145,40 @@ convention applies as-is.
   channel on the hub;
 - Gates are not shared across sites; the hub's own rules/silences apply
   independently ("duplicate notifications over silence").
+
+## Cross-site silence push (federation M1, 2026-11-10)
+
+The aggregator can push one maintenance window to every member site in one
+click ("network upgrade — nobody screams"). A cross-domain silence is a
+high-trust operation (the hub's mistake would mute somebody else's alerts),
+so **both sides must configure it explicitly**:
+
+**Member station (accept side, off by default)** — `bell.yaml`:
+
+```yaml
+federation:
+  accept:
+    enabled: true            # off = endpoint answers 404, the surface does not exist
+    token: "<shared token>"  # presented by the aggregator
+    allowed_origins: [center] # only these sites may push (by aggregator origin name)
+    max_duration_hours: 24    # cap on pushed window length (blast-radius limiter)
+```
+
+**Aggregator (push side)** — `bell.yaml`:
+
+```yaml
+federation:
+  origin: center             # the name member allow-lists know (default = hostname)
+  sites:
+    - name: home
+      url: https://bell-home.local:9080   # https required; plain-LAN labs may set allow_insecure: true
+      token: "<member's accept.token>"
+```
+
+Usage: tick "Push to sites" when creating a window in the silence manager
+(or `federate:true` via API) — the save pushes asynchronously, and deleting
+the window propagates the deletion. The notification center's "Federation
+sites" card shows each site's last push outcome (ok/failed + time) and
+forwarding liveness (24h count, last report); clicking a site filters by it.
+Pushed rows carry a `federation/<origin>` marker on the member — the hub can
+only retract rows it created, never a member's local window.
