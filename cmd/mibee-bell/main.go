@@ -34,6 +34,7 @@ import (
 	"github.com/Mi-Bee-Studio/MiBeeBell/internal/discovery"
 	"github.com/Mi-Bee-Studio/MiBeeBell/internal/dispatch"
 	"github.com/Mi-Bee-Studio/MiBeeBell/internal/eventbus"
+	"github.com/Mi-Bee-Studio/MiBeeBell/internal/federation"
 	"github.com/Mi-Bee-Studio/MiBeeBell/internal/heartbeat"
 	"github.com/Mi-Bee-Studio/MiBeeBell/internal/ingest/alertmanager"
 	"github.com/Mi-Bee-Studio/MiBeeBell/internal/ingest/bark"
@@ -184,6 +185,19 @@ func run(args []string) int {
 	bellIdentity := &discovery.Identity{
 		Service: discovery.ServiceName, Name: instanceName, Ver: version, ID: deviceID,
 		Mesh: meshClusterID, MeshName: meshClusterName,
+	}
+
+	// Federation M1 (P2 design §2.3): cross-site silence control plane. The
+	// pusher exists only when this station aggregates others (sites set);
+	// the accept side is a plain config read inside the API handler and
+	// stays off unless federation.accept.enabled.
+	federationOrigin := cfg.Federation.Origin
+	if federationOrigin == "" {
+		federationOrigin = node
+	}
+	var fedPusher *federation.Pusher
+	if len(cfg.Federation.Sites) > 0 {
+		fedPusher = federation.NewPusher(federationOrigin, cfg.Federation.Sites, logger)
 	}
 
 	// SSE hub: runner + dispatcher publish, /api/stream subscribes
@@ -662,6 +676,28 @@ func run(args []string) int {
 			BaseCfg:  &cfg,
 			CfgPath:  *configPath,
 			Identity: bellIdentity,
+			FederationSites: func() ([]config.FederationSite, []federation.SiteStatus) {
+				if fedPusher == nil {
+					return nil, nil
+				}
+				return fedPusher.Sites(), fedPusher.Statuses()
+			},
+			OnSilenceFederated: func(op string, s store.Silence) {
+				if fedPusher == nil {
+					return
+				}
+				// delete travels content-matched (row ids never line up
+				// across stations); upsert carries no id at all.
+				id := int64(0)
+				if op != "delete" {
+					id = s.ID
+				}
+				fedPusher.PushSilence(op, federation.WireSilence{
+					ID: id, Match: s.Match,
+					StartsAt: s.StartsAt.UnixMilli(), EndsAt: s.EndsAt.UnixMilli(),
+					Cron: s.CronExpr, Comment: s.Comment,
+				})
+			},
 			AIStatus: runner.AIStatus,
 			AIQuery: func(ctx context.Context, q string, sources []string) (ai.QueryFilter, error) {
 				return ai.NLQueryFilter(ctx, l2Providers, q, time.Now(), sources)

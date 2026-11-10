@@ -36,7 +36,7 @@
 | POST | `/api/v1/rules/preview` | 规则命中预览（干跑，见 §2.8） |
 | GET/POST/PUT/DELETE | `/api/v1/channels[/{id}]` | 渠道 CRUD；返回时凭证脱敏 `***` |
 | POST | `/api/v1/channels/{name}/test` | 发测试通知（渲染 "MiBeeBell 测试" + 当前时间） |
-| GET/POST/DELETE | `/api/v1/silences[/{id}]` | 静默窗口；POST 支持 `{"dedup_key":"...","duration":"1h"}` 快捷一键静默，或 `{"cron":"23:00-06:00"}` **每日时间窗**（支持跨午夜） |
+| GET/POST/DELETE | `/api/v1/silences[/{id}]` | 静默窗口；POST 支持 `{"dedup_key":"...","duration":"1h"}` 快捷一键静默，或 `{"cron":"23:00-06:00"}` **每日时间窗**（支持跨午夜）；联邦聚合站可加 `"federate":true` 把该窗口同时下发到成员站（删除自动同步，联邦 M1） |
 | GET/POST/PUT/DELETE | `/api/v1/subscriptions[/{id}]` | 按人订阅 CRUD（P2 订阅层，见 §2.9）：通知在规则渠道之外按人扇出，每条记录 = 人 × 选择器 × 渠道收件覆盖 × 免打扰 |
 | POST | `/api/v1/events/{id}/feedback` | `{"action":"confirm|false_positive|ack"}`（已实现 M8：event→最新通知解析，actor 可选） |
 | POST | `/api/v1/subscriptions/{id}/test` | 向该订阅者的专属收件地址发测试通知（同步，绕过免打扰） |
@@ -44,6 +44,8 @@
 | GET | `/api/v1/auth/session` | 会话探测：`{"via":"jwt"}` 或经网关 `{"via":"gateway","username":...,"admin":...}` |
 | GET | `/api/v1/auth/stream-token` | 刷新 SSE 短票 |
 | GET | `/api/v1/mesh` | Mesh 集群视图（未启用时 `{"enabled":false}`） |
+| GET | `/api/v1/federation/sites` | 联邦成员站总览：站点注册表 + 最近静默下发结果 + 按 `bell-<site>` source 的上报活性（联邦 M1） |
+| POST | `/api/ingest/federation/silence` | **成员站接受面**（令牌鉴权，`federation.accept` 未开启时 404）：聚合站下发的静默 upsert/delete。接受策略=开关+令牌+origin 白名单+时长上限（默认 24h），下发行以 `CreatedBy=federation/<origin>` 落库，delete 只作用于联邦下发行（联邦 M1） |
 | GET | `/metrics` | Prometheus（免 JWT，内网监听面） |
 
 ### 2.1 AI 设置（GET/PUT `/api/v1/settings/ai`）

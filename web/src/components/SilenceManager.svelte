@@ -22,9 +22,15 @@
     starts: now, ends: now + 3600_000,
     cron: '23:00-06:00',
     comment: '',
+    federate: false,
   });
   let saving = $state(false);
   let removing = $state(0); // silence id being deleted
+
+  // federation M1: the cross-site toggle only makes sense when this station
+  // aggregates others (federation.sites configured) — probe once.
+  let isAggregator = $state(false);
+  api.federationSites().then((r) => { isAggregator = (r.sites ?? []).length > 0; }).catch(() => {});
 
   // live "how much would this silence" count: selector-only dry run (no
   // priority) of POST /rules/preview, debounced; inline expression errors
@@ -96,6 +102,7 @@
       };
       if (form.mode === 'daily') body.cron = form.cron.trim();
       else { body.starts_at = Number(form.starts); body.ends_at = Number(form.ends); }
+      if (form.federate && isAggregator) body.federate = true;
       await api.createSilence(body);
       toast.ok(t(lang, 'saved'));
       form = { ...form, comment: '' };
@@ -185,6 +192,17 @@
   <label class="lbl" for="sm-comment">{t(lang, 'silenceComment')}</label>
   <input id="sm-comment" bind:value={form.comment} placeholder={t(lang, 'silenceCommentPh')} />
 
+  {#if isAggregator}
+    <label class="toggle fed-toggle" title={t(lang, 'silenceFederateHint')}>
+      <input type="checkbox" bind:checked={form.federate} />
+      <span class="knob"></span>
+    </label>
+    <span class="fed-lbl" onclick={() => (form.federate = !form.federate)} role="button" tabindex="0"
+      onkeydown={(e) => (e.key === 'Enter' || e.key === ' ') && (e.preventDefault(), (form.federate = !form.federate))}>
+      <Icon name="cluster" size={12} /> {t(lang, 'silenceFederate')}
+    </span>
+  {/if}
+
   <div class="row" style="margin-top:10px">
     <button class="primary" onclick={create} disabled={saving || exprBlocksSave(exprErr, form.expr)}
       title={exprBlocksSave(exprErr, form.expr) ? t(lang, 'exprFixToSave') : undefined}>
@@ -204,6 +222,11 @@
           <span class="chip sil-{st}">
             {t(lang, `silenceState${st[0].toUpperCase()}${st.slice(1)}`)}
           </span>
+          {#if s.Federated ?? s.federated}
+            <span class="chip sil-fed" title={t(lang, 'silenceFederateHint')}><Icon name="cluster" size={11} /> {t(lang, 'silenceFedMark')}</span>
+          {:else if String(s.CreatedBy ?? s.created_by ?? '').startsWith('federation/')}
+            <span class="chip sil-fed" title={(s.CreatedBy ?? s.created_by)}><Icon name="antenna" size={11} /> {(s.CreatedBy ?? s.created_by).replace('federation/', '')}</span>
+          {/if}
           <div class="sil-main">
             <div class="mono" style="font-size:12px">{matchLabel(s)}</div>
             <div class="muted" style="font-size:11.5px">
@@ -236,6 +259,9 @@
   .chip.sil-scheduled { background: var(--info-soft); color: var(--info); }
   .chip.sil-expired { background: var(--bg); color: var(--muted); }
   .chip.sil-daily { background: var(--warn-soft); color: var(--warn); }
+  .chip.sil-fed { background: var(--info-soft); color: var(--info); display: inline-flex; align-items: center; gap: 3px; }
   .sm-err { color: var(--bad); }
   .sm-hits { display: flex; align-items: center; gap: 5px; color: var(--text-2); }
+  .fed-toggle { margin: 10px 8px 0 0; }
+  .fed-lbl { display: inline-flex; align-items: center; gap: 4px; margin-top: 10px; font-size: 12.5px; color: var(--text-2); cursor: pointer; user-select: none; }
 </style>

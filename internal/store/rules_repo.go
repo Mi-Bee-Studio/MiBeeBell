@@ -49,6 +49,10 @@ type Silence struct {
 	CreatedBy string
 	Comment   string
 	CreatedAt time.Time
+	// Federated marks a silence created with the cross-site flag
+	// (federation M1): the aggregator pushes it to its configured member
+	// sites, and deleting the row propagates the deletion.
+	Federated bool
 }
 
 // Escalation is the persisted upgrade timer (survives restarts, ADR-019).

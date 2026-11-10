@@ -22,6 +22,7 @@ import (
 	"github.com/Mi-Bee-Studio/MiBeeBell/internal/config"
 	"github.com/Mi-Bee-Studio/MiBeeBell/internal/digest"
 	"github.com/Mi-Bee-Studio/MiBeeBell/internal/discovery"
+	"github.com/Mi-Bee-Studio/MiBeeBell/internal/federation"
 	"github.com/Mi-Bee-Studio/MiBeeBell/internal/ingest/webhook"
 	"github.com/Mi-Bee-Studio/MiBeeBell/internal/pipeline"
 	"github.com/Mi-Bee-Studio/MiBeeBell/internal/rule"
@@ -47,25 +48,31 @@ type Handler struct {
 	baseCfg         *config.Config                                           // settings API source of truth
 	cfgPath         string                                                   // yaml path the settings API persists to
 	identity        *discovery.Identity                                      // /.well-known/mibee-service payload (may be nil)
+	// federation M1: sites+status source (aggregator, may be nil) and the
+	// outbound push hook a federated silence save/delete triggers.
+	federationSitesFn  func() ([]config.FederationSite, []federation.SiteStatus)
+	onSilenceFederated func(op string, s store.Silence)
 }
 
 // Config assembles the handler.
 type Config struct {
-	DB              *store.DB
-	Auth            *auth.Manager
-	Hub             *Hub
-	Password        string                           // bcrypt hash from config
-	OnReload        func()                           // called after rule/channel mutations (dispatcher reload)
-	OnSilenceChange func(op string, s store.Silence) // mesh sync hook
-	MeshStatus      func() any                       // /api/v1/mesh source
-	AIStatus        func() pipeline.AIStatusSnapshot // /api/v1/ai/status source
-	AIQuery         func(ctx context.Context, q string, sources []string) (ai.QueryFilter, error)
-	AICorrelate     func(ctx context.Context, clusters []ai.CorrelateCluster)
-	IngestTokens    *webhook.Registry                                        // hot ingest-token registry
-	DigestTick      func(ctx context.Context, manual bool) digest.TickResult // manual digest trigger for the settings test button (reports sent/skipped)
-	BaseCfg         *config.Config                                           // settings API source of truth
-	CfgPath         string                                                   // yaml path for settings persistence
-	Identity        *discovery.Identity                                      // /.well-known/mibee-service payload; nil = endpoint absent (404, App falls back to fingerprints)
+	DB                 *store.DB
+	Auth               *auth.Manager
+	Hub                *Hub
+	Password           string                           // bcrypt hash from config
+	OnReload           func()                           // called after rule/channel mutations (dispatcher reload)
+	OnSilenceChange    func(op string, s store.Silence) // mesh sync hook
+	MeshStatus         func() any                       // /api/v1/mesh source
+	AIStatus           func() pipeline.AIStatusSnapshot // /api/v1/ai/status source
+	AIQuery            func(ctx context.Context, q string, sources []string) (ai.QueryFilter, error)
+	AICorrelate        func(ctx context.Context, clusters []ai.CorrelateCluster)
+	IngestTokens       *webhook.Registry                                         // hot ingest-token registry
+	DigestTick         func(ctx context.Context, manual bool) digest.TickResult  // manual digest trigger for the settings test button (reports sent/skipped)
+	BaseCfg            *config.Config                                            // settings API source of truth
+	CfgPath            string                                                    // yaml path for settings persistence
+	Identity           *discovery.Identity                                       // /.well-known/mibee-service payload; nil = endpoint absent (404, App falls back to fingerprints)
+	FederationSites    func() ([]config.FederationSite, []federation.SiteStatus) // site registry + push statuses (aggregator; nil = sites endpoint reports none)
+	OnSilenceFederated func(op string, s store.Silence)                          // outbound push hook for federated silences
 }
 
 // New builds the handler.
@@ -74,7 +81,7 @@ func New(cfg Config) *Handler {
 		onReload: cfg.OnReload, onSilenceChange: cfg.OnSilenceChange, meshStatusFn: cfg.MeshStatus,
 		aiStatusFn: cfg.AIStatus, aiQueryFn: cfg.AIQuery, aiCorrelateFn: cfg.AICorrelate, ingestTokensReg: cfg.IngestTokens,
 		baseCfg: cfg.BaseCfg, cfgPath: cfg.CfgPath, loginLimiter: newLoginLimiter(), digestTick: cfg.DigestTick,
-		identity: cfg.Identity}
+		identity: cfg.Identity, federationSitesFn: cfg.FederationSites, onSilenceFederated: cfg.OnSilenceFederated}
 }
 
 // Register mounts everything under mux.
@@ -115,6 +122,8 @@ func (h *Handler) Register(mux *http.ServeMux) {
 	mux.HandleFunc("/api/v1/ingest-tokens", h.authed(h.ingestTokens))
 	mux.HandleFunc("/api/v1/ingest-tokens/", h.authed(h.ingestTokens))
 	mux.HandleFunc("/api/v1/mesh", h.authed(h.meshStatus))
+	mux.HandleFunc("/api/v1/federation/sites", h.authed(h.federationSites))
+	mux.HandleFunc("/api/ingest/federation/silence", h.federationSilencePush)
 	mux.HandleFunc("/api/stream", h.stream)
 	// Ecosystem identity endpoint (scout docs/02 §8.1): unauthenticated and
 	// minimal by design — it exists precisely so LAN scanners can classify
@@ -699,32 +708,30 @@ func (h *Handler) channelTest(w http.ResponseWriter, r *http.Request, name strin
 // parseDailyWindowAPI validates the "HH:MM-HH:MM" daily silence window
 // (mirrors the pipeline gate's parser; kept local so the API layer does not
 // reach into pipeline internals).
-func parseDailyWindowAPI(s string) (int, int, error) {
+func parseDailyWindowAPI(s string) error {
 	parts := strings.SplitN(s, "-", 2)
 	if len(parts) != 2 {
-		return 0, 0, fmt.Errorf("bad daily window %q", s)
+		return fmt.Errorf("bad daily window %q", s)
 	}
-	parse := func(hm string) (int, error) {
+	parse := func(hm string) error {
 		ps := strings.SplitN(strings.TrimSpace(hm), ":", 2)
 		if len(ps) != 2 {
-			return 0, fmt.Errorf("bad time %q", hm)
+			return fmt.Errorf("bad time %q", hm)
 		}
 		h, err1 := strconv.Atoi(strings.TrimSpace(ps[0]))
 		m, err2 := strconv.Atoi(strings.TrimSpace(ps[1]))
 		if err1 != nil || err2 != nil || h < 0 || h > 23 || m < 0 || m > 59 {
-			return 0, fmt.Errorf("bad time %q", hm)
+			return fmt.Errorf("bad time %q", hm)
 		}
-		return h*60 + m, nil
+		return nil
 	}
-	start, err := parse(parts[0])
-	if err != nil {
-		return 0, 0, err
+	if err := parse(parts[0]); err != nil {
+		return err
 	}
-	end, err := parse(parts[1])
-	if err != nil {
-		return 0, 0, err
+	if err := parse(parts[1]); err != nil {
+		return err
 	}
-	return start, end, nil
+	return nil
 }
 
 // ── silences ───────────────────────────────────────────────────────────
@@ -747,6 +754,11 @@ func (h *Handler) silences(w http.ResponseWriter, r *http.Request) {
 			EndsAt   int64      `json:"ends_at"`
 			Cron     string     `json:"cron"` // daily window "HH:MM-HH:MM", wraps midnight
 			Comment  string     `json:"comment"`
+			// Federate pushes this window to the configured federation
+			// sites (aggregator side, M1). Meaningful only when
+			// federation.sites is configured; otherwise the flag is
+			// stored but nothing is pushed.
+			Federate bool `json:"federate"`
 		}
 		if !decodeBody(w, r, &req) {
 			return
@@ -777,7 +789,7 @@ func (h *Handler) silences(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		if req.Cron != "" {
-			if _, _, err := parseDailyWindowAPI(req.Cron); err != nil {
+			if err := parseDailyWindowAPI(req.Cron); err != nil {
 				writeErr(w, http.StatusBadRequest, "bad_cron", err.Error())
 				return
 			}
@@ -791,12 +803,16 @@ func (h *Handler) silences(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, http.StatusBadRequest, "bad_window", "ends must be after starts")
 			return
 		}
+		s.Federated = req.Federate
 		if err := h.db.InsertSilence(r.Context(), s); err != nil {
 			writeErr(w, http.StatusInternalServerError, "db", err.Error())
 			return
 		}
 		if h.onSilenceChange != nil {
 			h.onSilenceChange("upsert", *s)
+		}
+		if s.Federated && h.onSilenceFederated != nil {
+			h.onSilenceFederated("upsert", *s)
 		}
 		writeJSON(w, http.StatusCreated, s)
 	default:
@@ -822,6 +838,10 @@ func (h *Handler) silencesByID(w http.ResponseWriter, r *http.Request) {
 	}
 	if h.onSilenceChange != nil && deleted != nil {
 		h.onSilenceChange("delete", *deleted)
+	}
+	// a federated window's deletion propagates to the member sites
+	if deleted != nil && deleted.Federated && h.onSilenceFederated != nil {
+		h.onSilenceFederated("delete", *deleted)
 	}
 	writeJSON(w, http.StatusOK, map[string]string{"status": "deleted"})
 }
