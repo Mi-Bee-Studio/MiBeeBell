@@ -182,3 +182,12 @@ sites" card shows each site's last push outcome (ok/failed + time) and
 forwarding liveness (24h count, last report); clicking a site filters by it.
 Pushed rows carry a `federation/<origin>` marker on the member — the hub can
 only retract rows it created, never a member's local window.
+
+The aggregator's "Federation sites" card (push status + forwarding liveness,
+click a site to filter by it):
+
+![Federation sites](../images/fed-sites.webp)
+
+The "Push to sites" toggle in the silence manager (shown on aggregators only):
+
+![Cross-site push](../images/silence-federate.webp)
