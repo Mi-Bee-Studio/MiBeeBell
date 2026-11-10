@@ -298,6 +298,13 @@ Bell 侧三件套中的两件（UDP 广播路径端口未登记，暂不实现�
   - `id` 首启生成 UUIDv4 并持久化（DB meta 表），重启/升级/换 IP 不变——App 侧绑定与归并的锚点；
   - `name` = `server.device_name`（可选配置），缺省取主机名；
   - 子网扫描命中即按 `service` 分类，未实现该端点的服务由 App 侧按既有指纹兜底。
+  - **mesh 组键（scout docs/02 §8.6）**：mesh 组网实例广播 `mesh`（组标识）与
+    `mesh_name`（组显示名，可选）——App 把同 `mesh` 的实例折叠为一个逻辑服务
+    条目（成员抽屉选节点绑定 + 同密码候选 failover）。**组标识只认显式
+    `mesh.cluster_id` 配置**（同一 mesh 的所有节点配置同一个值；不派生——
+    成员集跨节点视角不一致，派生必分叉，联调实证 2026-11-10）；未配置时
+    两键省略（单机语义，宁缺毋错）。mDNS TXT 第 6 键 `mesh=<cluster_id>`
+    同步（仅显式配置时）。
 - **mDNS**：注册 `_mibee-bell._tcp`（TXT 与 NVR 的 `_mibee-nvr._tcp` 同形：
   `ver=1` / `id` / `name`（URL 编码）/ `tls=0|1` / `api=<HTTP端口>`），App 解析器零新路径复用。
   `server.discovery.mdns.enabled: false` 可关（缺省开）；广播失败只记日志不阻塞服务。

@@ -31,11 +31,11 @@ const DeviceIDKey = "device_id"
 // Mesh keys (§8.6) are optional: standalone instances omit them (omitempty),
 // keeping the standalone payload at exactly the original four keys.
 type Identity struct {
-	Service  string `json:"service"`            // always "bell"
-	Name     string `json:"name"`               // instance name (hostname or configured)
-	Ver      string `json:"ver"`                // build version
-	ID       string `json:"id"`                 // stable device identity
-	Mesh     string `json:"mesh,omitempty"`     // mesh cluster id (mesh members only)
+	Service  string `json:"service"`             // always "bell"
+	Name     string `json:"name"`                // instance name (hostname or configured)
+	Ver      string `json:"ver"`                 // build version
+	ID       string `json:"id"`                  // stable device identity
+	Mesh     string `json:"mesh,omitempty"`      // mesh cluster id (mesh members only)
 	MeshName string `json:"mesh_name,omitempty"` // mesh display name (optional)
 }
 
