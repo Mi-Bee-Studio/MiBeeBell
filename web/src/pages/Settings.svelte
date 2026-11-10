@@ -612,7 +612,7 @@
     </div>
     <div class="field-grid" style="margin-top:10px">
       {#each [['alertmanager','swAlertmanager'],['pagerduty','swPagerduty'],['simple','swSimple'],['grafana','swGrafana'],['bark_compat','swBark']] as [key, lk] (key)}
-        <div style="display:flex;align-items:center;gap:8px">
+        <div style="display:flex;align-items:center;gap:8px;padding:7px 0">
           <input type="checkbox" id="sw-{key}" checked={ingestSw[key]} onchange={(e) => (ingestSw[key] = e.currentTarget.checked)} />
           <label for="sw-{key}" class="lbl" style="margin:0">{t(lang, lk)}</label>
         </div>
