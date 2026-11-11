@@ -141,7 +141,7 @@ After the password is set for the first time, the "**Setup wizard**" opens autom
 
 ## 3. Interface Tour
 
-After logging in there are four pages: **Notifications** (the notification center, the default), **Rules**, **Channels**, and **Settings**. 中文/English can be switched in the top-right corner.
+After logging in there are five pages: **Notifications** (the notification center, the default), **Rules**, **Subscriptions** (per-person slices — a second delivery layer beyond rule channels), **Channels**, and **Settings**. 中文/English can be switched in the top-right corner.
 
 ### 3.1 Notification Center
 
