@@ -141,7 +141,7 @@ After the password is set for the first time, the "**Setup wizard**" opens autom
 
 ## 3. Interface Tour
 
-After logging in there are four pages: **Notifications** (the notification center, the default), **Rules**, **Channels**, and **Settings**. 中文/English can be switched in the top-right corner.
+After logging in there are five pages: **Notifications** (the notification center, the default), **Rules**, **Per-person subscriptions** (a second delivery layer beyond rule channels), **Channels**, and **Settings**. 中文/English can be switched in the top-right corner.
 
 ### 3.1 Notification Center
 
@@ -171,9 +171,9 @@ The quick-silence buttons at the top of the list (30 minutes / 1 hour / 6 hours 
 
 Each rule = "which events from which sources → delivered to which channels + cooldown/dedup/escalation knobs". The rule cards show the match conditions, target-channel chips, cooldown seconds, and priority right on them; the top-right toggle can disable one temporarily. On the Rules page the data-flow graph focuses the routing tier — sources and channels recede into context, matched traffic at a glance.
 
-### 3.3 Subscriptions
+### 3.3 Per-person subscriptions
 
-![Subscriptions page](../images/subscriptions.webp)
+![Per-person subscriptions page](../images/subscriptions.webp)
 
 Rules decide "whether to alert"; subscriptions decide "who receives what, where, and when" — each person subscribes to just their own slice. This is a second delivery layer beyond rule channels: the alert first broadcasts to the channel per its rule, then fans out to individuals per their subscriptions.
 
