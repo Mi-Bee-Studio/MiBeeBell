@@ -37,7 +37,7 @@
 | GET/POST/PUT/DELETE | `/api/v1/channels[/{id}]` | 渠道 CRUD；返回时凭证脱敏 `***` |
 | POST | `/api/v1/channels/{name}/test` | 发测试通知（渲染 "MiBeeBell 测试" + 当前时间） |
 | GET/POST/DELETE | `/api/v1/silences[/{id}]` | 静默窗口；POST 支持 `{"dedup_key":"...","duration":"1h"}` 快捷一键静默，或 `{"cron":"23:00-06:00"}` **每日时间窗**（支持跨午夜）；联邦聚合站可加 `"federate":true` 把该窗口同时下发到成员站（删除自动同步，联邦 M1） |
-| GET/POST/PUT/DELETE | `/api/v1/subscriptions[/{id}]` | 按人订阅 CRUD（P2 订阅层，见 §2.9）：通知在规则渠道之外按人扇出，每条记录 = 人 × 选择器 × 渠道收件覆盖 × 免打扰 |
+| GET/POST/PUT/DELETE | `/api/v1/subscriptions[/{id}]` | 订阅 CRUD（P2 订阅层，见 §2.9）：通知在规则渠道之外按人扇出，每条记录 = 人 × 选择器 × 渠道收件覆盖 × 免打扰 |
 | POST | `/api/v1/events/{id}/feedback` | `{"action":"confirm|false_positive|ack"}`（已实现 M8：event→最新通知解析，actor 可选） |
 | POST | `/api/v1/subscriptions/{id}/test` | 向该订阅者的专属收件地址发测试通知（同步，绕过免打扰） |
 | GET/PUT | `/api/v1/settings/ai` | AI 设置读写（见 §2.1）；落盘回 bell.yaml 的 `ai:`/`enrich:` 段，重启生效 |
@@ -200,7 +200,7 @@ render：`default_lang`（zh-CN|en-US）+ `timezone`。retention：`events`/`not
 
 `expr_code` ∈ `unexpected_token|unterminated_string|expected_operator|expected_value|unclosed_paren|empty_list|unknown_severity|bad_regex|bad_number|too_long|too_deep`；`pos` 为 0 基**字符**偏移（CJK/emoji 按一个字符计，方便 UI 放光标）。`severity_gte` 值非法时为 `bad_match`（无 expr_* 字段）。
 
-### 2.9 按人订阅（`/api/v1/subscriptions`，P2 订阅层 M0）
+### 2.9 订阅（`/api/v1/subscriptions`，P2 订阅层 M0）
 
 订阅回答「谁、在哪、何时收到」：规则照旧决定要不要告警，闸门（去重/冷却/静默）不按人重跑；
 每条订阅在自己的选择器命中时，把通知投到「已有渠道 + 该人收件字段覆盖」的目的地。
