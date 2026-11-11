@@ -4,7 +4,7 @@
 
 > Status: **discussion draft** — all three directions are candidate v1.0 big-ticket items (the README roadmap's "per-person routing, multi-Bell federation" plus web-side offline push). This document presents each one's motivation, proposal, and phasing so the owner can decide what to keep and in what order. Every "recommendation" is a discussion baseline, not a decision; each direction ends with the open questions that need an owner ruling.
 >
-> The three share one convergence point: **the "person" as the delivery target** (subscriptions = person × dimension of interest × quiet hours; federation = the "person" from the site's viewpoint; PWA push = the person's browser device). Subscription is the foundation — land it first, and the other two directly reap the dividend.
+> The three share one convergence point: **the "person" as the delivery target** (subscriptions = person × dimension of interest × quiet hours; federation = the "person" from the site's viewpoint; PWA push = the person's browser device). Per-person subscription is the foundation — land it first, and the other two directly reap the dividend.
 
 ## 0. Current baseline (every proposal builds on these shipped capabilities)
 
@@ -21,7 +21,7 @@
 
 ---
 
-## 1. Subscription routing (notification → who receives what)
+## 1. Per-person subscription routing (notification → who receives what)
 
 ### 1.1 Motivation
 
@@ -115,7 +115,7 @@ member-site Bell (office) ──forward channel──▶       │
 
 ### 3.1 Motivation and positioning
 
-The web UI is already a responsive SPA, but **close the tab and nothing arrives**; ntfy/Bark require installing a third-party app or self-hosting a service; the Scout app is a full client but also needs installing. PWA push fills the gap with an **installation-free lightweight client**: open the phone browser once, add to home screen, enable notifications — from then on pushes arrive even offline, and a tap jumps straight to the event. It is the natural destination of subscription ("my browser"), and the zero-install entry for the on-call person in a federation scenario.
+The web UI is already a responsive SPA, but **close the tab and nothing arrives**; ntfy/Bark require installing a third-party app or self-hosting a service; the Scout app is a full client but also needs installing. PWA push fills the gap with an **installation-free lightweight client**: open the phone browser once, add to home screen, enable notifications — from then on pushes arrive even offline, and a tap jumps straight to the event. It is the natural destination of per-person subscription ("my browser"), and the zero-install entry for the on-call person in a federation scenario.
 
 ### 3.2 The hard constraints, stated up front (ADR-004 perspective)
 
@@ -128,7 +128,7 @@ Standard Web Push (VAPID) relays through browser vendors' push services: **the s
 
 1. **M0 (front-end only, zero backend)**: PWA manifest + service worker + the "install to home screen" experience; local notifications while the page is open (SSE → Notification API, with configurable sound / quiet hours aligned with the subscription layer); mark-read / deep links (`#/history?event=`).
 2. **M1 (Web Push as a channel)**:
-   - VAPID key-pair generation / persistence (config encrypted section); a subscription-registration endpoint (browser `pushManager.subscribe` → reports endpoint+keys, stored as the webpush destination type of `subscriptions` — **attached under subscription, no separate system**);
+   - VAPID key-pair generation / persistence (config encrypted section); a subscription-registration endpoint (browser `pushManager.subscribe` → reports endpoint+keys, stored as the webpush destination type of `subscriptions` — **attached under per-person subscription, no separate system**);
    - send side: RFC 8291 payload encryption + the Web Push protocol (pure Go, no new heavy dependency; rate limiting / retries / audit go through dispatch's existing mechanisms, treated as one more channel adapter);
    - notification click jumps back to the event detail; expired subscriptions cleaned up automatically (404/410).
 3. **M2**: notification action buttons (mark read / silence this kind — `Notification.actions`, the SW intercepts and calls back the admin API); per-device grouping and subscription health checks (reusing the channelcheck approach); an iOS compatibility matrix tested on real devices (supported only from 16.4+ once added to the home screen).
@@ -138,7 +138,7 @@ Standard Web Push (VAPID) relays through browser vendors' push services: **the s
 | Phase | Prerequisite | Content |
 |---|---|---|
 | **M0** | none (HTTP is enough) | install experience + in-page real-time notifications |
-| **M1** | HTTPS deployment profile confirmed | VAPID + subscription management + offline push (attached under subscription) |
+| **M1** | HTTPS deployment profile confirmed | VAPID + subscription management + offline push (attached under per-person subscription) |
 | **M2** | M1 shipped | notification actions, device health checks, iOS tested matrix |
 
 ### 3.4 Open questions (need a ruling)
@@ -152,7 +152,7 @@ Standard Web Push (VAPID) relays through browser vendors' push services: **the s
 
 ## 4. Comparison of the three directions and recommended order
 
-| Dimension | Subscription | Multi-Bell federation | PWA push |
+| Dimension | Per-person subscription | Multi-Bell federation | PWA push |
 |---|---|---|---|
 | User value | Direct (every person is interrupted correctly) | Multi-site owners / centralized on-call | Install-free offline notifications |
 | Foundation reuse | **High** (selector / preview / channel adapters / digest all reused) | **Very high** (M0 ≈ one adapter + ingest convention) | Medium (M0 zero backend; M1 depends on the subscription layer + HTTPS) |
@@ -160,7 +160,7 @@ Standard Web Push (VAPID) relays through browser vendors' push services: **the s
 | Risk | Low (gate semantics untouched) | M0 low; cross-site silence high-risk (off by default) | Hard HTTPS constraint; platform differences |
 | Independence | The converging foundation of all three | Decoupled from subscriptions, can proceed in parallel | M1 depends on subscriptions; M0 independent |
 
-**Recommended order**: **subscription (M0/M1) first** — the best foundation, the most direct value, and the destination model for the other two directions; **federation M0 in parallel or right behind** — the smallest footprint (one `bell-forward` adapter + docs), zero coupling with subscriptions; **PWA push M0 can be picked up along the way** (front-end only), with M1 scheduled after the deployment-profile ruling.
+**Recommended order**: **per-person subscription (M0/M1) first** — the best foundation, the most direct value, and the destination model for the other two directions; **federation M0 in parallel or right behind** — the smallest footprint (one `bell-forward` adapter + docs), zero coupling with subscriptions; **PWA push M0 can be picked up along the way** (front-end only), with M1 scheduled after the deployment-profile ruling.
 
 All three obey the standing red lines: ADR-004 (zero cloud dependency; PWA's boundary is honestly marked), ADR-009/036 (AI annotates only / intervenes under control; subscriptions and federation introduce no AI decision points), ADR-010 (no multi-tenancy / account system), and "duplicate notifications beat silence" (subscription fan-out / federation forwarding never swallow alerts — better over-notified than not notified).
 
@@ -172,7 +172,7 @@ All three obey the standing red lines: ADR-004 (zero cloud dependency; PWA's bou
 >
 > **Implementation status (2026-11-09, same day)**: subscriptions M0+M1 (PRs #43/#44), federation M0 (#45) and PWA M0 (#46) are merged to main; federation M1 (cross-site silences) and PWA M1 (offline push) are not started — see §2.3/§3.4 for their preconditions.
 
-- [x] Subscription takes Option B (subscription layer, fan-out after the gates)?
+- [x] Per-person subscription takes Option B (subscription layer, fan-out after the gates)?
 - [x] Quiet hours default to "warning and below accumulate into the next morning's digest; critical exempt"?
 - [x] Federation M0 forwards "post-notification events" + full-selector filtering?
 - [x] Cross-site silences (M1): build or not? Is off-by-default acceptable?
