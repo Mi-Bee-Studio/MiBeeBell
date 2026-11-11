@@ -107,7 +107,7 @@ h1 svg.icon, .brand svg.icon { color: var(--accent); }
   position: sticky; top: 0; z-index: 40;
   display: flex; align-items: center; gap: var(--sp-4);
   padding: 0 var(--sp-5); height: 54px;
-  background: rgba(14, 15, 20, 0.86);
+  background: rgba(14, 15, 20, 0.94);
   backdrop-filter: blur(10px);
   border-bottom: 1px solid var(--border);
 }
@@ -115,6 +115,7 @@ h1 svg.icon, .brand svg.icon { color: var(--accent); }
 .brand .bell { width: 22px; height: 22px; flex: none; }
 .topnav { display: flex; gap: 2px; flex: 1; min-width: 0; overflow-x: auto; scrollbar-width: none; }
 .topnav::-webkit-scrollbar { display: none; }
+@media (max-width: 1200px) { .topnav a { padding: 7px 9px; } .topbar { gap: var(--sp-3); } }
 .topnav a {
   position: relative; display: flex; align-items: center; gap: 6px;
   padding: 7px 13px; border-radius: var(--radius-sm);
@@ -132,7 +133,7 @@ h1 svg.icon, .brand svg.icon { color: var(--accent); }
   0%, 100% { box-shadow: 0 0 0 0 rgba(229, 101, 111, 0.55); }
   50% { box-shadow: 0 0 0 5px rgba(229, 101, 111, 0); }
 }
-.topbar .spacer { flex: 1; }
+.topbar .spacer { flex: 0 1 0px; } /* the growing flex item is .topnav; a growing spacer here steals half its width (EN labels overflowed) */
 
 /* ── cards & panels ─────────────────────────────────────────────── */
 .card { background: var(--card); border: 1px solid var(--border); border-radius: var(--radius); padding: 14px 16px; }
