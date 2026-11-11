@@ -171,13 +171,28 @@ The quick-silence buttons at the top of the list (30 minutes / 1 hour / 6 hours 
 
 Each rule = "which events from which sources → delivered to which channels + cooldown/dedup/escalation knobs". The rule cards show the match conditions, target-channel chips, cooldown seconds, and priority right on them; the top-right toggle can disable one temporarily. On the Rules page the data-flow graph focuses the routing tier — sources and channels recede into context, matched traffic at a glance.
 
-### 3.3 Channels
+### 3.3 Subscriptions
+
+![Subscriptions page](../images/subscriptions.webp)
+
+Rules decide "whether to alert"; subscriptions decide "who receives what, where, and when" — each person subscribes to just their own slice. This is a second delivery layer beyond rule channels: the alert first broadcasts to the channel per its rule, then fans out to individuals per their subscriptions.
+
+Each subscription = a name (person / role) × what to watch × where it goes × quiet hours:
+
+- **What to watch**: the same selector system as rules and silences — source, type, minimum severity, labels, or an advanced condition expression; leave everything empty to receive all notifications;
+- **Where it goes**: pick an existing channel; you can also fill in this person's own recipient address to override the channel default (leave empty = same as the channel);
+- **Quiet hours**: a daily window (crosses midnight, computed in the display timezone). Inside the window, error alerts are deferred into a digest at the window's end and are never dropped; critical bypasses it and delivers immediately; warning and below settle into the end-of-window digest by default (switchable off — then they are dropped);
+- **Resolved notifications**: whoever received the alert is guaranteed to receive the matching recovery.
+
+Each subscription card can be toggled, test-fired, and shows 24h stats (delivered / held / dropped / failed). Dedup, cooldown and silences apply to the notification itself and are never re-run per subscription.
+
+### 3.4 Channels
 
 ![Channels page](../images/channels.webp)
 
 Where notifications go. Each channel card has: a type badge, an enable toggle, a health dot, a **Send test** button (fires one test notification immediately to verify the config), plus edit and delete. On the Channels page the data-flow graph focuses the channel tier; the health dot on each node reflects channel health live.
 
-### 3.4 Settings
+### 3.5 Settings
 
 The settings page has four tabs:
 
