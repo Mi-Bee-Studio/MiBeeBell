@@ -37,7 +37,7 @@ Response semantics: a successful ingest means the event has entered the bus (`20
 | GET/POST/PUT/DELETE | `/api/v1/channels[/{id}]` | Channel CRUD; credentials masked `***` in responses |
 | POST | `/api/v1/channels/{name}/test` | Sends a test notification (renders "MiBeeBell 测试" — Chinese for "MiBeeBell test" — plus the current time) |
 | GET/POST/DELETE | `/api/v1/silences[/{id}]` | Silence windows; POST supports the `{"dedup_key":"...","duration":"1h"}` quick one-click silence, or `{"cron":"23:00-06:00"}` for a **daily time window** (midnight wrapping supported); a federation aggregator may add `"federate":true` to also push the window to its member sites (deletion propagates, federation M1) |
-| GET/POST/PUT/DELETE | `/api/v1/subscriptions[/{id}]` | Per-person subscription CRUD (P2 layer, §2.9): each notification also fans out per person beyond the rule's channels — person x selector x channel recipient overrides x quiet hours |
+| GET/POST/PUT/DELETE | `/api/v1/subscriptions[/{id}]` | Subscription CRUD (P2 layer, §2.9): each notification also fans out per person beyond the rule's channels — person x selector x channel recipient overrides x quiet hours |
 | POST | `/api/v1/events/{id}/feedback` | `{"action":"confirm|false_positive|ack"}` (implemented in M8: event → latest-notification resolution, actor optional) |
 | POST | `/api/v1/subscriptions/{id}/test` | Send a test to this subscriber's own address (synchronous, bypasses quiet hours) |
 | GET/PUT | `/api/v1/settings/ai` | AI settings read/write (see §2.1); persisted back into the `ai:`/`enrich:` sections of bell.yaml, effective after restart |
@@ -200,7 +200,7 @@ Response essentials: `scanned` / `matched`; when ranked also `wins` / `unrouted`
 
 `expr_code` ∈ `unexpected_token|unterminated_string|expected_operator|expected_value|unclosed_paren|empty_list|unknown_severity|bad_regex|bad_number|too_long|too_deep`; `pos` is the 0-based **character** offset (CJK/emoji count as one character, so the UI can place the cursor easily). An invalid `severity_gte` value yields `bad_match` (no expr_* fields).
 
-### 2.9 Per-person subscriptions (`/api/v1/subscriptions`, P2 layer M0)
+### 2.9 Subscriptions (`/api/v1/subscriptions`, P2 layer M0)
 
 A subscription answers "who hears it, where and when": rules keep deciding whether an event alerts,
 the gates (dedup/cooldown/silence) are not re-run per person; each subscription delivers matching
