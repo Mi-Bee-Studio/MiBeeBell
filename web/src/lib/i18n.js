@@ -21,7 +21,7 @@ const dict = {
     // nav
     navHistory: '通知中心',
     navRules: '路由规则',
-    navSubscriptions: '订阅',
+    navSubscriptions: '按人订阅',
     navChannels: '通知渠道',
     navMesh: '集群',
     // per-person subscriptions (P2)
