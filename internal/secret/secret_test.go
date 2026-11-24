@@ -75,7 +75,7 @@ func enc(b []byte) string {
 
 func TestEncryptConfigOnlySensitiveKeys(t *testing.T) {
 	c := mustCipher(t)
-	in := `{"token":"t1","key":"k1","user":"u1","chat_id":"42","proxy":"socks5://h:1","secret":"","url":"http://x"}`
+	in := `{"token":"t1","key":"k1","user":"u1","chat_id":"42","proxy":"socks5://h:1","secret":"","url":"http://x","devices":"dev-a:tok-a;dev-b:tok-b"}`
 	out := c.EncryptConfig(in)
 
 	var m map[string]string
@@ -84,6 +84,7 @@ func TestEncryptConfigOnlySensitiveKeys(t *testing.T) {
 	assert.Contains(t, m["key"], Prefix)
 	assert.Contains(t, m["user"], Prefix, "pushover user key is credential-ish too")
 	assert.Contains(t, m["url"], Prefix)
+	assert.Contains(t, m["devices"], Prefix, "scout device credentials must be encrypted at rest")
 	assert.Equal(t, "42", m["chat_id"])
 	assert.Equal(t, "socks5://h:1", m["proxy"])
 	assert.Equal(t, "", m["secret"], "empty values stay empty, no enc: of nothing")
