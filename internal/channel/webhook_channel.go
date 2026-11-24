@@ -141,27 +141,4 @@ func (s *smtpChannel) Send(_ context.Context, msg bellapi.RenderedMessage) error
 	return s.send(s.host+":"+s.port, s.username, s.password, s.from, s.to, []byte(mail))
 }
 
-// ── MiBeeScout 占位（v0.2 在线推送；v0.1 落库即达） ──────────────────
-
-type scoutChannel struct{ name string }
-
-func init() {
-	Register("scout", func(cfg map[string]string) (bellapi.Channel, error) {
-		name := cfg["name"]
-		if name == "" {
-			name = "scout"
-		}
-		return &scoutChannel{name: name}, nil
-	})
-}
-
-func (s *scoutChannel) Name() string { return "scout" }
-func (s *scoutChannel) RateLimit() (int, time.Duration) {
-	return 1000, time.Minute
-}
-
-func (s *scoutChannel) Send(_ context.Context, _ bellapi.RenderedMessage) error {
-	// v0.1: notifications land in the notifications table which the Scout
-	// notification-center API (v0.2) serves; no push transport yet.
-	return nil
-}
+// ── MiBeeScout: see scout_channel.go ───────────────────────────────────

@@ -25,7 +25,9 @@ const Prefix = "enc:"
 // (mirrors the API mask list): encrypt-on-write applies to these only.
 // Decryption is prefix-driven, so any manually encrypted key still reads
 // back correctly.
-var SensitiveKeys = []string{"key", "token", "secret", "password", "user", "webhook", "url"}
+// "devices" carries "<id>:<credential>" pairs for the scout channel — the
+// credential half must be encrypted at rest like any other channel secret.
+var SensitiveKeys = []string{"key", "token", "secret", "password", "user", "webhook", "url", "devices"}
 
 var sensitive = map[string]bool{}
 
