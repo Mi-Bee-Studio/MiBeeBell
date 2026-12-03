@@ -1,0 +1,59 @@
+# MiBeeBell fleet plugin package (community tier — 无宿主深度接线).
+# 镜像不经 OCI registry：build-image.sh 把二进制+unit 烤进容器并发布为
+# 集群本地别名（incus publish --alias），fleet 安装时按别名在目标集群解析。
+schema: fleet-plugin/v1
+# id 用 mibeebell：fleet 内置同 id 的 descriptor-only 占位清单（bell，指向
+# example.com 占位镜像且端口/健康路径与实际不符），安装时内置项优先于
+# plugins.dir 目录包，同名 id 永远装不到我们的包。
+id: mibeebell
+name: MiBeeBell
+version: 0.2.0-post2
+publisher: mibee
+tier: community
+description: 蜂铃告警通知中心——事件管道 / 规则降噪 / 多渠道分发 / AI 分诊；经插件代理提供 Web UI
+homepage: https://github.com/Mi-Bee-Studio/MiBeeBell
+
+artifact:
+  image:
+    source: local-tarball
+    reference: mibeebell-test
+    architectures: [amd64]
+  size_hints:
+    min_memory_mb: 256
+    min_disk_gb: 3
+
+install:
+  defaults:
+    cpu: 1
+    memory_mb: 512
+    root_disk_gb: 10
+    # 注意：这里是模式枚举（managed|overlay），不是网名；具体网名（如
+    # incusbr0）在安装请求的 network 字段给（Web 表单的网卡输入）。
+    network: managed
+  data_disk:
+    required: false
+    filesystem: ext4
+  templates:
+    - name: listen_port
+      label: HTTP(UI/API) 监听端口
+      type: port
+      default: "9080"
+    - name: admin_password
+      label: 管理员密码（≥8 位；留空则 Web 登录保持关闭）
+      type: text
+      default: ""
+
+capabilities:
+  deploy_instance: true
+  proxy_ui:
+    path_prefix: /plugin-ui/mibeebell/
+    upstream_port: 9080
+
+health:
+  endpoint: /healthz
+  initial_delay_seconds: 5
+  interval_seconds: 15
+  failure_threshold: 5
+
+permissions:
+  host: [api_proxy]

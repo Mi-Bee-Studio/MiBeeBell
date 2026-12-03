@@ -1,0 +1,23 @@
+[Unit]
+Description=MiBeeBell (蜂铃) — alert notification hub (fleet plugin instance)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+# fleet inject_config 把模板值写进 /etc/fleet-plugin/config.env；
+# ExecStartPre 每次启动据此渲染配置（幂等，已有配置且无新口令则保持）。
+EnvironmentFile=-/etc/fleet-plugin/config.env
+ExecStartPre=/opt/mibee-bell/config-render.sh
+ExecStart=/usr/local/bin/mibee-bell --config /opt/mibee-bell/config.yaml
+WorkingDirectory=/opt/mibee-bell
+Restart=on-failure
+RestartSec=3
+# hardening（容器内 root；写权限只留数据与配置目录）
+NoNewPrivileges=true
+ProtectSystem=strict
+ReadWritePaths=/opt/mibee-bell /var/lib/mibee-bell
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target
