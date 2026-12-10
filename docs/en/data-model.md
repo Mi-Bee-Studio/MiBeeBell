@@ -100,7 +100,7 @@ CREATE TABLE notifications (
     created_at INTEGER NOT NULL
 );
 CREATE INDEX idx_notifications_time ON notifications(created_at DESC);
--- Added by migration 002: snapshot_url / source / source_ref / read_at (Scout notification center)
+-- Added by migration 002: snapshot_url / source / source_ref / read_at (notification center)
 -- Added by migration 003: ai_status (ADR-032 degradation annotation, empty = healthy) / trace_id (ADR-033 pipeline trace, index idx_notifications_trace)
 -- Added by migration 008: resolved INTEGER NOT NULL DEFAULT 0 (1 = recovery notification: channels render it as a recovery / incident-style channels close the incident, UI/digest do not count it as an alert; history backfilled from the paired event's resolved_at at migration time)
 -- Migration 004 new table ingest_tokens (ADR-034: webhook ingest tokens move into the DB, web add/remove takes effect live; yaml is first-boot seed only):
@@ -147,7 +147,7 @@ CREATE TABLE cooldown_deferrals (
 CREATE INDEX idx_cooldown_deferrals_due ON cooldown_deferrals(due_at);
 CREATE INDEX idx_notifications_event ON notifications(event_id);  -- look up "what the user last saw" by dedup key
 
--- Feedback (v0.2 Scout buttons / UI confirmation; table created in v0.1 as a reserved placeholder)
+-- Feedback (v0.2 per-person views / UI confirmation; table created in v0.1 as a reserved placeholder)
 CREATE TABLE feedback (
     id              INTEGER PRIMARY KEY AUTOINCREMENT,
     notification_id TEXT NOT NULL REFERENCES notifications(id),
@@ -202,7 +202,7 @@ storage:
 
 ingest:
   mqtt:                   # list: subscribe to multiple brokers
-    - broker: "tcp://192.168.1.10:1883"
+    - broker: "tcp://192.0.2.10:1883"
       topic_prefix: "mibee"
       username: ""
       password: "enc:..."

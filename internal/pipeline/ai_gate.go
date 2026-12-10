@@ -244,7 +244,7 @@ func (g *AIGate) Process(ctx context.Context, ev *bellapi.Event, st bellapi.Pipe
 		ev.Tags["ai_aggregated"] = "true"
 		g.audit(ev, ans.Choice, ans.Confidence, reason+" [aggregated]", false)
 		return bellapi.Decision{Drop: true, Reason: reason + " [aggregated]"}, nil
-	default: // dispatch fast-lane: tag + audit (lane consumers: escalation / Scout)
+	default: // dispatch fast-lane: tag + audit (lane consumers: escalation / per-person views)
 		g.bump(func(s *GateStats) { s.FastLane++ })
 		if ev.Tags == nil {
 			ev.Tags = map[string]string{}

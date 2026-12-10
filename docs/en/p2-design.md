@@ -13,7 +13,7 @@
 | Rule routing | One rule picked per event (priority + expression `match.expr`); gates (dedup/cooldown/silence/L0) all at rule level | The subscription layer is designed as **fan-out after the gates**; pipeline semantics untouched |
 | Selector | `match` (source/type/tags/severity_gte) + condition expression, shared by rules and silences | A subscription's "what to watch" reuses the very same selector |
 | Match preview | `POST /api/v1/rules/preview` dry run against recent events + priority simulation | Subscription previews and federation forwarding-rule tuning reuse it directly |
-| Channel adapters | 17 types + generic webhook (ADR-008: one channel, one file); outbound proxy / rate limiting / audit centralized in dispatch | A person's delivery destinations and federation forwarding both **reuse channel adapters** — no new protocol written |
+| Channel adapters | 16 types (ADR-008: one channel, one file); outbound proxy / rate limiting / audit centralized in dispatch | A person's delivery destinations and federation forwarding both **reuse channel adapters** — no new protocol written |
 | mesh HA | 2–5 all-active nodes within one admin domain (ADR-029); silence sync + claim-based mutual exclusion | Federation is **cross-admin-domain** collaboration, orthogonal to and stackable with mesh (already reserved in mesh.md §4) |
 | Multi-tenant access | Domains separated by source (multi-tenant.md); single admin (ADR-015 — per-person routing deferred to v1.0, i.e. this draft) | Subscriptions introduce no account system (ADR-010 red line) |
 | Daily digest | Direct channel send, duplicate-send protection, hot reload | Personal digests / federation site digests reuse the same infrastructure |
@@ -115,13 +115,13 @@ member-site Bell (office) ──forward channel──▶       │
 
 ### 3.1 Motivation and positioning
 
-The web UI is already a responsive SPA, but **close the tab and nothing arrives**; ntfy/Bark require installing a third-party app or self-hosting a service; the Scout app is a full client but also needs installing. PWA push fills the gap with an **installation-free lightweight client**: open the phone browser once, add to home screen, enable notifications — from then on pushes arrive even offline, and a tap jumps straight to the event. It is the natural destination of per-person subscription ("my browser"), and the zero-install entry for the on-call person in a federation scenario.
+The web UI is already a responsive SPA, but **close the tab and nothing arrives**; ntfy/Bark require installing a third-party app or self-hosting a service. PWA push fills the gap with an **installation-free lightweight client**: open the phone browser once, add to home screen, enable notifications — from then on pushes arrive even offline, and a tap jumps straight to the event. It is the natural destination of per-person subscription ("my browser"), and the zero-install entry for the on-call person in a federation scenario.
 
 ### 3.2 The hard constraints, stated up front (ADR-004 perspective)
 
 Standard Web Push (VAPID) relays through browser vendors' push services: **the server needs no vendor account / key whatsoever** (VAPID is self-signed), payloads are end-to-end encrypted per RFC 8291, and the push service sees ciphertext only — compatible with the spirit of ADR-004 ("zero cloud dependency = no dependence on an operator's cloud service / account"), though third-party public infrastructure does sit on the path, which must be acknowledged honestly. **The more practical hard constraint is HTTPS**: Web Push works only in secure contexts — pure-LAN HTTP (the current mainstream deployment shape) cannot use it. Phasing therefore splits by deployment shape:
 
-- **LAN HTTP**: degrades to local notifications "while the page is open" (Notification API + SSE driven) — SSE already exists, only a front-end layer is missing; offline push keeps going through ntfy/Bark/Scout.
+- **LAN HTTP**: degrades to local notifications "while the page is open" (Notification API + SSE driven) — SSE already exists, only a front-end layer is missing; offline push keeps going through ntfy/Bark.
 - **HTTPS (gateway / tunnel / public network)**: full Web Push (subscription management + offline push + notification actions).
 
 ### 3.3 Proposal
@@ -144,8 +144,7 @@ Standard Web Push (VAPID) relays through browser vendors' push services: **the s
 ### 3.4 Open questions (need a ruling)
 
 1. **Deployment profile**: the remote-access shape of users (the owner included) — fnOS desktop-gateway HTTPS? a public domain? This directly decides M1's audience size and priority;
-2. Division of labor with Scout's offline push (web = lightweight, install-free / always available; app = full features / deep vendor-channel integration — complementary, not mutually exclusive; writing it into both docs suffices);
-3. VAPID key rotation strategy (rotation = every browser subscription is invalidated and must re-subscribe; default is no rotation + a note in the docs);
+2. VAPID key rotation strategy (rotation = every browser subscription is invalidated and must re-subscribe; default is no rotation + a note in the docs);
 4. How far to take notification action buttons (recommended: M2 does "mark read" only; silencing actions are done in the app / web page).
 
 ---
@@ -168,7 +167,7 @@ All three obey the standing red lines: ADR-004 (zero cloud dependency; PWA's bou
 
 ## 5. Review checklist (the owner ticks item by item)
 
-> **Review outcome (owner, 2026-11-09): all six items adopted as recommended** — subscription Option B first, federation M0 in parallel, PWA M1 deferred until an HTTPS deployment profile exists; implementation order "subscriptions → federation M0 → PWA M1".
+> **Review outcome (owner, 2026-11-09): all six items adopted as recommended** — subscription Option B first, federation M0 in parallel, PWA M1 deferred until an HTTPS deployment profile exists; implementation order "subscriptions → federation M0 → PWA M1".
 >
 > **Implementation status (2026-11-09, same day)**: subscriptions M0+M1 (PRs #43/#44), federation M0 (#45) and PWA M0 (#46) are merged to main; federation M1 (cross-site silences) and PWA M1 (offline push) are not started — see §2.3/§3.4 for their preconditions.
 

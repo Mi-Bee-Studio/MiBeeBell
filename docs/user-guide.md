@@ -9,7 +9,7 @@ MiBeeBell（蜂铃）是自托管的统一告警通知中心：你的各类系�
 **核心特性一览**：
 
 - **单一入口，多路分发**：七类兼容摄取入口（通用 Webhook / Alertmanager / Grafana / PagerDuty / ntfy-Gotify 形态 / Bark 兼容路由 / MQTT），一个收件箱管所有告警；
-- **十七类通知渠道**：IM 机器人（飞书/企微/钉钉/Slack/Discord/Telegram/Line）、推送（Bark/ntfy/PushOver/蜂探 App）、邮件、语音短信（Twilio）、工单（PagerDuty/Opsgenie）、企业微信应用、通用 Webhook；
+- **十六类通知渠道**：IM 机器人（飞书/企微/钉钉/Slack/Discord/Telegram/Line）、推送（Bark/ntfy/PushOver）、邮件、语音短信（Twilio）、工单（PagerDuty/Opsgenie）、企业微信应用、通用 Webhook；
 - **智能降噪**：持续 N 点确认（L0）、去重、冷却、相似聚合、共因归并、依赖抑制、EWMA 打标——误报风暴到不了你的手机；
 - **通知链路可视化**：实时数据流图，入口 → 路由 → 渠道全链路一眼可辨；
 - **AI 增强（可选）**：内嵌本地分诊模型或云端 LLM，自动给通知附摘要与标签；故障自动熔断，**只增强、不拦截**；
@@ -113,7 +113,7 @@ docker compose -f deploy/compose.cn.yml up -d
 
 - 输入密码（至少 8 位）并确认，点「设置密码并进入」，完成后自动登录；
 - 密码的加密哈希（bcrypt）保存在本机配置文件中，永不外传；
-- 飞牛应用形态下，管理员从飞牛桌面进入可免登录（网关身份透传）；本地密码用于直连端口访问与 App（蜂探）接入。
+- 飞牛应用形态下，管理员从飞牛桌面进入可免登录（网关身份透传）；本地密码用于直连端口访问。
 
 **日常登录**：直连端口访问时输入管理员密码即可。
 
@@ -239,7 +239,7 @@ curl -X POST http://<bell>:9080/api/ingest/webhook/<令牌> \
        "body":"已失联 10 分钟","source_ref":"cam-01"}'
 ```
 
-`severity` ∈ `info | warning | error | critical`；可选字段 `tags`（键值对，供规则匹配）、`resolved`（恢复配对）、`dedup_key`（自定义去重键）、`snapshot_url`（告警截图地址，蜂探 App 点开即看）。
+`severity` ∈ `info | warning | error | critical`；可选字段 `tags`（键值对，供规则匹配）、`resolved`（恢复配对）、`dedup_key`（自定义去重键）、`snapshot_url`（告警截图地址，客户端点开即看）。
 
 ### 4.1.1 源心跳监护（源头活着吗？）
 
@@ -344,7 +344,7 @@ curl -X POST http://<bell>:9080/api/ingest/webhook/<令牌> \
 
 ## 7. 通知渠道与路由规则详解
 
-### 7.1 内置渠道（17 类）
+### 7.1 内置渠道（16 类）
 
 | 分类 | 渠道 | 关键配置 |
 |---|---|---|
@@ -354,10 +354,7 @@ curl -X POST http://<bell>:9080/api/ingest/webhook/<令牌> \
 | | Slack / Discord | webhook 地址 |
 | | Telegram | bot token + chat_id |
 | | Line | channel token |
-| 推送 | 蜂探 App | 手机端蜂探直连通知中心 |
-| | Bark | 服务器地址 + 设备 key |
-| | ntfy | 服务器 + 主题（官方或自建） |
-| | PushOver | token + user |
+| 推送 | Bark / ntfy / PushOver | 对应平台的推送凭据 |
 | 邮件 | SMTP | 主机/端口/账号/收件人 |
 | 语音短信 | Twilio | SID + 号码 |
 | 工单 | PagerDuty / Opsgenie | routing/integration key |
@@ -424,7 +421,7 @@ curl -X POST http://<bell>:9080/api/ingest/webhook/<令牌> \
 单二进制零依赖：Linux（amd64 / arm64 / armv6，树莓派可跑）、Windows、Docker；飞牛原生包提供 arm64 与 x86 两种架构。
 
 **Q：为什么没有多用户/权限系统？**
-蜂铃定位是**基础设施组件**（和 NVR 一样单管理员模型），不是多人协作的 SaaS。生态集成（蜂探 App、飞牛网关）有自己的用户体系，蜂铃只对它们暴露受控的通知接口。
+蜂铃定位是**基础设施组件**（和 NVR 一样单管理员模型），不是多人协作的 SaaS。飞牛网关等宿主有自己的用户体系，蜂铃只对它们暴露受控的通知接口。
 
 **Q：AI 会拦掉我的告警吗？**
 默认不会——AI 只做摘要、打标与分诊建议；即使 AI 完全挂掉，告警照发（只是少了摘要）。会让 AI「拦」告警的管道介入能力默认关闭且要求先在观察模式验证。

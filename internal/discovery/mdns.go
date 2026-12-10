@@ -1,5 +1,5 @@
 // Package discovery implements the LAN ecosystem discovery contract the
-// MiBee Scout app defines (scout docs/02 §8): a well-known HTTP identity
+// MiBee Scout app defines (LAN discovery contract): a well-known HTTP identity
 // endpoint for subnet-scan classification and an mDNS service registration
 // so a single scan identifies every service type.
 package discovery
@@ -21,7 +21,7 @@ import (
 )
 
 // ServiceType is the DNS-SD service type this Bell announces on the LAN
-// (ecosystem registry, scout docs/02 §8.2). The TXT record is shaped
+// (ecosystem registry, LAN discovery contract). The TXT record is shaped
 // exactly like the NVR's _mibee-nvr._tcp (ver/id/name/tls/api) so the App
 // reuses its existing parser with zero new code paths.
 const ServiceType = "_mibee-bell._tcp"
@@ -39,12 +39,12 @@ const (
 
 // announceBursts is the number of unsolicited announcements at startup
 // (RFC 6762 §8.1 recommends at least two, spaced ≥1s), so already-running
-// resolvers (avahi, the Scout app's NSD) pick the service up without
+// resolvers (avahi, mDNS resolvers) pick the service up without
 // re-browsing.
 const announceBursts = 3
 
 // TXTRecords builds the announcement TXT list. Exported so the shape stays
-// test-pinned to the contract (scout docs/02 §3 / §8.2 + §8.6). meshID is the
+// test-pinned to the contract (LAN discovery contract). meshID is the
 // mesh cluster identity — empty (standalone) keeps the TXT at the original
 // five keys; mesh members append a sixth "mesh=" entry.
 func TXTRecords(deviceID, instanceName string, apiPort int, tlsEnabled bool, meshID string) []string {

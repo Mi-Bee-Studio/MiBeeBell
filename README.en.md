@@ -17,9 +17,9 @@
 [![License: AGPL-3.0-only](https://img.shields.io/badge/License-AGPL--3.0--only-blue?style=flat)](LICENSE)
 [![Contributors](https://img.shields.io/github/contributors/Mi-Bee-Studio/MiBeeBell?style=flat&label=Contributors)](https://github.com/Mi-Bee-Studio/MiBeeBell/graphs/contributors)
 
-The unified alert notification center of the MiBee ecosystem: **events in (generic Webhook / MQTT / Alertmanager-compatible / PagerDuty Events v2-compatible / Grafana native / simple JSON (ntfy·Gotify shape) / Bark-compatible route — seven ingest endpoint types, see the [Ingest Guide](docs/en/ingest-guide.md)) → dedup / cooldown / escalation / silence → notifications out (multi-channel for China and abroad + the MiBeeScout closed loop)**.
+A lightweight self-hosted alert hub (the notification backbone of the MiBee ecosystem): **events in (generic Webhook / MQTT / Alertmanager-compatible / PagerDuty Events v2-compatible / Grafana native / simple JSON (ntfy·Gotify shape) / Bark-compatible route — seven ingest endpoint types, see the [Ingest Guide](docs/en/ingest-guide.md)) → dedup / cooldown / escalation / silence → notifications out (multi-channel for China and abroad)**.
 
-> Status: the project kicked off on 2026-10-23; **v0.1.0 has been released (2026-11-04, see Releases)**. Open-source preparation is complete (leak cleanup / history convergence / CI gating).
+> Status: the project kicked off on 2026-10-23; **v0.2.0 has been released (2026-11-11, see Releases)**. Open-source preparation is complete (leak cleanup / history convergence / CI gating).
 > Rationale: the 2026-10-22 internet-wide survey and build-it-ourselves assessment (internal archive).
 
 ## Why MiBeeBell (the survival niche)
@@ -32,9 +32,8 @@ Conclusion of the 2026-10 internet-wide survey: no open-source project simultane
 | Alert pipeline (dedup/aggregation/cooldown/silence/escalation) | ❌ | ❌ | ✅ | ✅ | ✅ |
 | Chinese channels (WeCom/DingTalk/Feishu) | ❌ | ❌ | ✅ | ❌ | ✅ |
 | MQTT ingest as a first-class citizen | ❌ | ❌ | ❌ | ❌ | ✅ |
-| Own-app closed loop | Official app | Android only | ❌ | ❌ | MiBeeScout |
 
-Meanwhile, the space is in a window of turmoil: Opsgenie ends service in 2027-04, Grafana OnCall's self-hosted edition has been archived, PushDeer is no longer maintained — **"a lightweight self-hosted alert center that is still alive" has itself become a scarce label**.
+Meanwhile, the space is in a window of turmoil: Opsgenie has announced it shuts down in December 2027 (Atlassian only points customers to Jira Service Management), Grafana OnCall's self-hosted edition was archived (2026-03), and PushDeer is feature-frozen — **"a lightweight self-hosted alert center that is still alive" has itself become a scarce label**.
 
 ## Design iron rules (from competitor post-mortems)
 
@@ -42,16 +41,16 @@ Meanwhile, the space is in a window of turmoil: Opsgenie ends service in 2027-04
 2. **One codebase, open source is the product**: fully open-sourced under AGPL-3.0, no community-edition/enterprise-edition dual track.
 3. **Replaceable channel layer**: one channel, one file, one interface; when any channel platform changes its policy, only that adapter dies, not the project.
 4. **AI only augments, never gates**: the pure-algorithm L0 layer is always on; L1/L2 are pluggable and can be turned off; what degradation loses is the "augmentation", never the event.
-5. **Minimal maintenance surface**: no monitoring, no probing, no on-call scheduling, no first-party app client (Scout fills that niche).
+5. **Minimal maintenance surface**: no monitoring, no probing, no on-call scheduling, no first-party mobile client.
 
 ## Roadmap
 
 | Version | Scope | Acceptance criteria |
 |---|---|---|
 | **v0.1** | MQTT + generic webhook + Alertmanager-compatible + Bark-compatible-route ingest; WeCom/DingTalk/Feishu/SMTP + Telegram/Slack/Discord channels; dedup/cooldown/silence; the full L0 algorithm layer; SQLite history + SSE + embedded UI (rules/channels/history) | Camera goes offline → WeCom/TG receive it without duplicate spam; Raspberry Pi 3B resident memory < 80MB; 30 motion-detection alerts in 30 seconds → 1 aggregated notification |
-| **v0.2** | escalation chains; Bark/ntfy/Pushover channels; MiBeeScout online push + notification center API; per-channel outbound proxy; /metrics | Scout receives a detection notification and a tap jumps to NVR playback; a China-side instance sends to TG successfully via proxy |
-| **v0.3** | Paid critical channels (Twilio/PagerDuty/Opsgenie); WeCom app messages; LINE Messaging API; Scout overseas edition with FCM+APNs; AI enhancement pack (~~L1 embedded clustering~~ → **delivered early as the L1 System One decision model: embedded distilled student + remote laya, two form factors**; L2 LLM summaries via openai_compat) | Full channel coverage domestic and abroad; overseas real-device push; AI circuit-breaker drill passes (**already landed**: analyzer-level circuit breaker/isolation/annotation + OTel end-to-end tracing, see the [observability doc](docs/en/observability.md)) |
-| **v1.0** | Notification grouping with per-person routing, multi-Bell federation, bilingual Chinese/English docs, GitHub Release + Docker + install.sh (**the release surface has landed**: three-architecture images + a checksum-verifying one-step install script, see [User Guide §1](docs/en/user-guide.md)); **going public** (P2 has landed per the owner review of the [P2 design discussion draft](docs/en/p2-design.md): per-person subscriptions M0+M1 (subscription-layer fan-out / quiet-hours summaries / escalation @persons / per-person views, [api.md §2.9](docs/en/api.md)), federation M0 (the bell-forward channel, federation section of [multi-tenant.md](docs/en/multi-tenant.md)), and PWA M0 (manifest + in-page browser notifications + deep links); federation M1 (cross-site silences) has landed; PWA M1 (offline push) is deferred to v0.3 — the HTTPS posture stays as-is (plain-LAN HTTP), and mobile offline push is covered by the App/ntfy channels) | Zero-cost onboarding for users in China and abroad |
+| **v0.2** | escalation chains; Bark/ntfy/Pushover channels; notification center API (any client can pull notifications and read state); per-channel outbound proxy; /metrics | An external client pulls notifications and marks them read; a China-side instance sends to TG successfully via proxy |
+| **v0.3** | Paid critical channels (Twilio/PagerDuty/Opsgenie); WeCom app messages; LINE Messaging API; AI enhancement pack (~~L1 embedded clustering~~ → **delivered early as the L1 System One decision model: embedded distilled student + remote laya, two form factors**; L2 LLM summaries via openai_compat) | Full channel coverage domestic and abroad; overseas channels reachable from real devices; AI circuit-breaker drill passes (**already landed**: analyzer-level circuit breaker/isolation/annotation + OTel end-to-end tracing, see the [observability doc](docs/en/observability.md)) |
+| **v1.0** | Notification grouping with per-person routing, multi-Bell federation, bilingual Chinese/English docs, GitHub Release + Docker + install.sh (**the release surface has landed**: three-architecture images + a checksum-verifying one-step install script, see [User Guide §1](docs/en/user-guide.md)); **going public** (P2 has landed per the owner review of the [P2 design discussion draft](docs/en/p2-design.md): per-person subscriptions M0+M1 (subscription-layer fan-out / quiet-hours summaries / escalation @persons / per-person views, [api.md §2.9](docs/en/api.md)), federation M0 (the bell-forward channel, federation section of [multi-tenant.md](docs/en/multi-tenant.md)), and PWA M0 (manifest + in-page browser notifications + deep links); federation M1 (cross-site silences) has landed; PWA M1 (offline push) is deferred to v0.3 — the HTTPS posture stays as-is (plain-LAN HTTP), and mobile offline push is covered by the ntfy/Bark channels) | Zero-cost onboarding for users in China and abroad |
 
 ## Tech stack
 
@@ -87,7 +86,7 @@ See the [AI capability roadmap](docs/en/ai-roadmap.md) and the [ADRs](docs/en/de
 ## Quick verification (v0.1 design goal)
 
 ```bash
-curl -X POST "http://192.168.1.10:9080/api/ingest/webhook/steward-xxxx" \
+curl -X POST "http://192.0.2.10:9080/api/ingest/webhook/steward-xxxx" \
   -H "Content-Type: application/json" \
   -d '{"type":"device_lost","severity":"warning","title":"Living-room camera offline",
        "body":"NVR-01 has been unreachable for 10 minutes","source_ref":"cam-livingroom"}'

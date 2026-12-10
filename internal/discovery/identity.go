@@ -1,8 +1,8 @@
 // Package discovery implements the LAN ecosystem discovery contract the
-// MiBee Scout app defines (scout docs/02 §8): a well-known HTTP identity
+// MiBee Scout app defines (LAN discovery contract): a well-known HTTP identity
 // endpoint for subnet-scan classification and an mDNS service registration
 // so a single scan identifies every service type. The device identity is
-// generated on first boot and persisted — it is the App-side binding anchor,
+// generated on first boot and persisted — it is the client-side binding anchor,
 // stable across restarts, upgrades and IP changes (same semantics as the
 // NVR's first-boot device_id).
 package discovery
@@ -20,7 +20,7 @@ import (
 )
 
 // ServiceName is this service's type in the ecosystem registry
-// (scout docs/02 §8.4): well-known "service" value.
+// (LAN discovery contract): well-known "service" value.
 const ServiceName = "bell"
 
 // DeviceIDKey is the meta table key holding the stable device identity.
@@ -39,7 +39,7 @@ type Identity struct {
 	MeshName string `json:"mesh_name,omitempty"` // mesh display name (optional)
 }
 
-// MeshClusterID resolves the mesh group identity (scout docs/02 §8.6).
+// MeshClusterID resolves the mesh group identity (LAN discovery contract).
 // ONLY an explicit mesh.cluster_id config is authoritative: deriving an id
 // from the member set is unreliable across nodes (self is a node name while
 // peers are host:port — the two sides of the mesh see different member

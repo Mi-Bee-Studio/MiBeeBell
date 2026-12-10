@@ -31,7 +31,7 @@ flowchart LR
     end
     P --> R[i18n template rendering<br/>zh-CN / en-US]
     R --> D[Dispatcher dispatch queue<br/>per-channel token bucket]
-    D --> C1[WeCom/DingTalk/Feishu] & C2[SMTP] & C3[Telegram/Slack/Discord] & C4[Generic Webhook] & C5[Scout placeholder]
+    D --> C1[WeCom/DingTalk/Feishu] & C2[SMTP] & C3[Telegram/Slack/Discord] & C4[Generic Webhook]
     D --> DB[(SQLite<br/>WAL · modernc)]
     P --> DB
     subgraph egress[Egress]
@@ -60,7 +60,7 @@ sequenceDiagram
     ING->>BUS: Event{type:health.lost, severity:error, dedup_key:"mibee-nvr/health.lost/cam-01"}
     BUS->>PL: take event
     PL->>PL: silence check → dedup window → cooldown check (rule×mibee-nvr×cam-01)
-    PL->>DSP: Notification (rendered) → channel group [wecom-ops, scout]
+    PL->>DSP: Notification (rendered) → channel group [wecom-ops]
     DSP->>CH: WeCom robot send (rate limit 18/60s, exponential backoff retry ×5)
     CH-->>DSP: 200 OK
     DSP->>DSP: delivery persisted + SSE broadcast
@@ -84,7 +84,7 @@ MiBeeBell/
 │   ├── rule/                # Rule matching (source×type×severity×tags → channel group), pure functions
 │   ├── pipeline/            # Processor chain + built-in gates and L0 (ewma, simagg, commoncause, dependency, ai_gate_*) — the core; pure functions, table-drivable tests
 │   ├── dispatch/            # Dispatcher: retry backoff, token-bucket rate limiting, delivery audit, channel health probing
-│   ├── channel/             # Channel plugins (17 types): wecom_robot/ dingtalk_robot/ feishu_robot/ smtp/ telegram/ slack_webhook/ discord_webhook/ webhook/ scout/ bark/ ntfy/ pushover/ wecom_app/ twilio/ pagerduty/ opsgenie/ line + registry.go
+│   ├── channel/             # Channel plugins (16 types): wecom_robot/ dingtalk_robot/ feishu_robot/ smtp/ telegram/ slack_webhook/ discord_webhook/ webhook/ bark/ ntfy/ pushover/ wecom_app/ twilio/ pagerduty/ opsgenie/ line + registry.go
 │   ├── ai/                  # Analyzer hook + openai_compat provider (L2, works from config alone) + decision.go (L1 remote laya) + ai/embedded (L1 embedded distilled student, compiled into the binary)
 │   ├── store/               # database/sql repositories (modernc sqlite driver; postgres reserved) + migration runner
 │   ├── render/              # i18n templates (go:embed templates/, zh-CN/en-US, severity mapping)

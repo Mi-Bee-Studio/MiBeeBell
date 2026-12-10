@@ -9,7 +9,7 @@
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
-| POST | `/api/ingest/webhook/{token}` | 通用事件：`{"type","severity","title","body","source_ref","tags":{},"resolved":false,"dedup_key":"","snapshot_url":""}`；token 在 `ingest.webhook_tokens` 注册，`source` 取 token 绑定值。`dedup_key` 覆盖默认去重键（`source/type/source_ref`）——配对型告警（故障↔恢复）两侧必须同 key；`snapshot_url` 原样进通知（含 `?api_key=` 类查询串，渠道/Scout 直接可拉）。两者均为 v0.1 已实现字段（2026-10 核码补录） |
+| POST | `/api/ingest/webhook/{token}` | 通用事件：`{"type","severity","title","body","source_ref","tags":{},"resolved":false,"dedup_key":"","snapshot_url":""}`；token 在 `ingest.webhook_tokens` 注册，`source` 取 token 绑定值。`dedup_key` 覆盖默认去重键（`source/type/source_ref`）——配对型告警（故障↔恢复）两侧必须同 key；`snapshot_url` 原样进通知（含 `?api_key=` 类查询串，所有渠道可直接拉取）。两者均为 v0.1 已实现字段（2026-10 核码补录） |
 | POST | `/api/ingest/alertmanager` | Alertmanager webhook JSON 原生格式（Prometheus/Grafana 免改造）；**无独立鉴权**（仅 `ingest.alertmanager` 开关，应部署于内网或反代之后）；`firing→error\|warning`（按 label severity 映射），`resolved` 配对 `groupKey` |
 | POST | `/api/ingest/pagerduty` | PagerDuty Events API v2 兼容（`ingest.pagerduty` 开关） |
 | POST | `/api/ingest/grafana` | Grafana 告警原生格式（`ingest.grafana` 开关） |
@@ -242,7 +242,7 @@ GET /api/stream?token=<stream_token>&since=<unix-ms>
 
 - `stream_token`：登录返回，5 分钟有效，可通过 `POST /api/v1/auth/stream-token` 刷新（EventSource 无法带 header、不便轮换主 JWT，故独立短票）。
 - 事件类型（SSE `event:` 字段）：
-  - `notification` —— 新通知（含 title/body/severity/snapshot_url，Scout 前台消费同一流）
+  - `notification` —— 新通知（含 title/body/severity/snapshot_url；任意客户端消费同一流）
   - `delivery` —— 送达状态变更（渠道 ok/degraded）
   - `silence` / `escalation` —— 窗口生效/升级触发（UI 实时徽标）
   - `ai_gate` —— ADR-036 AI 管道介入审计（shadow 或执行中的每次抑制/聚合/分发判断，数据流图 AI 节点实时消费）
@@ -274,21 +274,21 @@ GET /api/stream?token=<stream_token>&since=<unix-ms>
 }
 ```
 
-- `ReadAt`：`null`=未读（`POST /api/v1/notifications/{id}/read` 标记后落时间戳，蜂探未读列表即按此过滤）；
+- `ReadAt`：`null`=未读（`POST /api/v1/notifications/{id}/read` 标记后落时间戳，客户端未读列表即按此过滤）；
 - `Resolved`：`true` = 恢复通知（其事件带 `resolved_at`）。`Severity` 仍是原告警级别（说明"什么恢复了"），客户端应按恢复样式展示、不计入告警/严重统计；SSE `notification` 事件同样携带该字段。迁移 008 已把升级前的历史恢复通知回填为 `true`；
 - `AIStatus`：AI 降级标注，**空串 = 健康**（非空说明该通知发出时 AI 层处于熔断/降级，摘要缺失）；
 - `TraceID`：OTel 管道 trace（未开启 telemetry 时为空），与日志 trace_id 对应，用于端到端排障。
 
-## 4. Scout 通知中心 API（M8 已实现）
+## 4. 通知中心 API（客户端拉取，M8 已实现）
 
 - `GET /api/v1/notifications?since=&unread=1` 分页拉取：`unread=1` 只返回未读；行内含 `SnapshotURL`/`Source`/`SourceRef`（稳定承诺字段）与 `ReadAt`（null=未读）。
 - `POST /api/v1/notifications/{id}/read` 标记已读（幂等；未知 id 404）。
 - SSE `notification` 事件（§3）与上述行字段一致（同一结构序列化）。
-- Scout 深链协议（点击跳 NVR 回放）在 Scout 侧定义，Bell 只保证 `snapshot_url` 与事件源引用字段稳定。
+- 深链（点击跳事件源/回放）由客户端自行定义，Bell 只保证 `snapshot_url` 与事件源引用字段稳定。
 
 ## 5. 生态服务发现（LAN ecosystem discovery）
 
-MiBee 生态的局域网发现契约（蜂探 App docs/02 §8）：一次扫描识别所有服务类型，
+MiBee 生态的局域网发现契约：一次扫描识别所有服务类型，
 Bell 侧三件套中的两件（UDP 广播路径端口未登记，暂不实现——mDNS + 身份端点已够用）。
 
 - `GET /.well-known/mibee-service` —— **无鉴权身份端点**（最小披露，无任何敏感字段）：
@@ -297,22 +297,22 @@ Bell 侧三件套中的两件（UDP 广播路径端口未登记，暂不实现�
   {"service":"bell","name":"<实例名>","ver":"<构建版本>","id":"<稳定设备ID>"}
   ```
 
-  - `id` 首启生成 UUIDv4 并持久化（DB meta 表），重启/升级/换 IP 不变——App 侧绑定与归并的锚点；
+  - `id` 首启生成 UUIDv4 并持久化（DB meta 表），重启/升级/换 IP 不变——客户端绑定与归并的锚点；
   - `name` = `server.device_name`（可选配置），缺省取主机名；
-  - 子网扫描命中即按 `service` 分类，未实现该端点的服务由 App 侧按既有指纹兜底。
-  - **mesh 组键（scout docs/02 §8.6）**：mesh 组网实例广播 `mesh`（组标识）与
-    `mesh_name`（组显示名，可选）——App 把同 `mesh` 的实例折叠为一个逻辑服务
-    条目（成员抽屉选节点绑定 + 同密码候选 failover）。**组标识只认显式
+  - 子网扫描命中即按 `service` 分类，未实现该端点的服务由客户端按既有指纹兜底。
+  - **mesh 组键**：mesh 组网实例广播 `mesh`（组标识）与
+    `mesh_name`（组显示名，可选）——客户端把同 `mesh` 的实例折叠为一个逻辑服务
+    条目（选节点绑定 + 同密码候选 failover）。**组标识只认显式
     `mesh.cluster_id` 配置**（同一 mesh 的所有节点配置同一个值；不派生——
     成员集跨节点视角不一致，派生必分叉，联调实证 2026-11-10）；未配置时
     两键省略（单机语义，宁缺毋错）。mDNS TXT 第 6 键 `mesh=<cluster_id>`
     同步（仅显式配置时）。
 - **mDNS**：注册 `_mibee-bell._tcp`（TXT 与 NVR 的 `_mibee-nvr._tcp` 同形：
-  `ver=1` / `id` / `name`（URL 编码）/ `tls=0|1` / `api=<HTTP端口>`），App 解析器零新路径复用。
+  `ver=1` / `id` / `name`（URL 编码）/ `tls=0|1` / `api=<HTTP端口>`），客户端解析器零新路径复用。
   `server.discovery.mdns.enabled: false` 可关（缺省开）；广播失败只记日志不阻塞服务。
 - `tls` 反映 `server.base_url` 是否 https（Bell 自身不终结 TLS，反代场景为 1）。
 
 ## 6. 兼容性承诺
 
 - 摄取端点（§1）从 v0.1 起视为**对外稳定契约**：字段只增不改语义。
-- `/api/v1/*` 在 v0.x 阶段允许破坏性调整（生态内唯一消费者是 Scout/UI），v1.0 起冻结。
+- `/api/v1/*` 在 v0.x 阶段允许破坏性调整（仅 Web UI 与生态内工具消费），v1.0 起冻结。

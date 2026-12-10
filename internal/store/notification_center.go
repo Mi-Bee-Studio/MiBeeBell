@@ -8,7 +8,7 @@ import (
 	"time"
 )
 
-// Feedback is a notification reaction (Scout buttons / UI, api.md §2).
+// Feedback is a notification reaction (notification buttons / UI, api.md §2).
 type Feedback struct {
 	ID             int64
 	NotificationID string

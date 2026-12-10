@@ -50,7 +50,7 @@
 | Task | Output |
 |---|---|
 | Dispatcher | exponential-backoff retries, per-channel token bucket, delivery audit, health probing, daily budget |
-| 8 channels | wecom/dingtalk/feishu/smtp/telegram/slack/discord/webhook + scout placeholder (three httptest mock cases per channel) |
+| 8 channels | wecom/dingtalk/feishu/smtp/telegram/slack/discord/webhook (three httptest mock cases per channel) |
 | Rendering | i18n template matrix (severity×family×lang), snapshot links, timezone |
 
 **Acceptance**: WeCom + TG receive on real devices (including ×N aggregation and snapshots); an event storm under rate limiting loses no critical notifications (queued, not blocked).
@@ -77,7 +77,7 @@ New hard requirement added by the owner on 2026-10-23, "alert notification must 
 
 ## v0.2 continued: M7 = channel credential encryption at rest (ADR-030)
 
-Paying down the hard-constraint debt left over from v0.1 ("all credentials stored encrypted locally"): `internal/secret` (AES-256-GCM, self-describing `enc:` prefix) + encrypt/decrypt on writes and reads in the store layer + `crypto.key`/`MIBEEBELL_KEY` + the `mibee-bell encrypt-config` subcommand for migrating existing data. Acceptance: migration idempotent; no key = plaintext pass-through; wrong key = fail-fast; API always masked; the delivery path receives decrypted config. Next, M8 = the Scout notification-center API (api.md §4).
+Paying down the hard-constraint debt left over from v0.1 ("all credentials stored encrypted locally"): `internal/secret` (AES-256-GCM, self-describing `enc:` prefix) + encrypt/decrypt on writes and reads in the store layer + `crypto.key`/`MIBEEBELL_KEY` + the `mibee-bell encrypt-config` subcommand for migrating existing data. Acceptance: migration idempotent; no key = plaintext pass-through; wrong key = fail-fast; API always masked; the delivery path receives decrypted config. Next, M8 = the notification-center API (api.md §4).
 
 ## v0.2 continued: M9 = the http_enrich processor (the ADR-028 runtime HTTP axis)
 

@@ -100,7 +100,7 @@ CREATE TABLE notifications (
     created_at INTEGER NOT NULL
 );
 CREATE INDEX idx_notifications_time ON notifications(created_at DESC);
--- 迁移 002 追加：snapshot_url / source / source_ref / read_at（Scout 通知中心）
+-- 迁移 002 追加：snapshot_url / source / source_ref / read_at（通知中心）
 -- 迁移 003 追加：ai_status（ADR-032 降级标注，空=健康）/ trace_id（ADR-033 管道 trace，索引 idx_notifications_trace）
 -- 迁移 008 追加：resolved INTEGER NOT NULL DEFAULT 0（1 = 恢复通知：渠道按恢复渲染/事故类关单，UI/日报不计入告警；迁移时按配对事件 resolved_at 回填历史）
 -- 迁移 004 新表 ingest_tokens（ADR-034：webhook 摄取令牌 DB 化，web 增删热生效；yaml 仅首启种子）：
@@ -147,7 +147,7 @@ CREATE TABLE cooldown_deferrals (
 CREATE INDEX idx_cooldown_deferrals_due ON cooldown_deferrals(due_at);
 CREATE INDEX idx_notifications_event ON notifications(event_id);  -- "用户最后看到什么"按去重键回查
 
--- 反馈（v0.2 Scout 按钮 / UI 确认；v0.1 建表预留）
+-- 反馈（v0.2 按人查看 / UI 确认；v0.1 建表预留）
 CREATE TABLE feedback (
     id              INTEGER PRIMARY KEY AUTOINCREMENT,
     notification_id TEXT NOT NULL REFERENCES notifications(id),
@@ -202,7 +202,7 @@ storage:
 
 ingest:
   mqtt:                   # 列表：可订阅多个 broker
-    - broker: "tcp://192.168.1.10:1883"
+    - broker: "tcp://192.0.2.10:1883"
       topic_prefix: "mibee"
       username: ""
       password: "enc:..."

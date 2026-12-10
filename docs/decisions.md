@@ -35,7 +35,7 @@
 | ADR-018 | SSE 鉴权 | 5 分钟 stream_token（可刷新）；不引入内网免鉴权模式 |
 | ADR-019 | 升级计时 | 持久化 `escalations` 表，重启恢复 |
 | ADR-020 | 保留策略 | events 30d / notifications 90d / deliveries 30d / feedback 永久，每日清理 |
-| ADR-021 | v0.1 渠道 | 8 个：wecom/dingtalk/feishu 机器人、SMTP、Telegram、Slack、Discord、通用 Webhook + `scout` 占位 |
+| ADR-021 | v0.1 渠道 | 8 个：wecom/dingtalk/feishu 机器人、SMTP、Telegram、Slack、Discord、通用 Webhook |
 | ADR-022 | 前端 | Svelte 5 + Vite + go:embed，暗色优先，zh/en，三页 + 登录 |
 | ADR-023 | CI | GitHub Actions：lint → vet → test+coverage 门禁 → build 矩阵；tag 触发 goreleaser；Gitea 端无 CI |
 | ADR-024 | 验收环境 | 局域网 ARM64 小主机双节点（端口 9080 与其他服务不冲突）承载 v0.1 端到端验收 |

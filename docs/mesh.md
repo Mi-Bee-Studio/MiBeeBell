@@ -44,7 +44,7 @@ flowchart TB
 - 节点间心跳：memberlist SWIM（默认 1s probe / 5s suspicion / 二次确认）。
 - peer 确认死亡 → 幸存者发 **`bell.node_down`（critical）**事件走自己的渠道；恢复发 `bell.node_up`（info）——"看门狗互相咬"。
 - 误报抑制：node_down 延迟 30s 且需第二 peer 佐证（网络分区两侧各活着时互不冤告）。
-- **全灭兜底**（mesh 自己也全挂）：外部监控服务上加定时探测任务（dead man's switch 三指标先例），经独立渠道告警；Scout 端直连检测列 v0.3。
+- **全灭兜底**（mesh 自己也全挂）：外部监控服务上加定时探测任务（dead man's switch 三指标先例），经独立渠道告警；客户端直连检测列 v0.3。
 
 ## 4. 数据一致性分级（不同步的东西决定 mesh 是不是摆设）
 

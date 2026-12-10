@@ -120,7 +120,7 @@ service:
 1. **确认**：`GET /api/v1/ai/status` 看 `analyzers[].state` 与 `last_error`；或 UI 设置页健康卡片。
 2. **不需要做任何事来保住告警流**——降级是设计内行为，通知一直在发（带 [AI增强降级] 标注）。
 3. 修复端点（key/网络/base_url）后，等熔断冷却（默认 60s）自动半开试探；成功即恢复，标注消失。也可重启进程立即重置熔断器。
-4. 自告警要通知到人：加一条规则，例如 source=`mibee-bell` → 运维渠道（scout/ntfy-ops）。
+4. 自告警要通知到人：加一条规则，例如 source=`mibee-bell` → 运维渠道（ntfy-ops）。
 5. 想彻底关掉某个 analyzer：settings/ai 里移除对应 provider（重启生效）；`breaker_failure_threshold: -1` 可关闭熔断器（不建议）。
 
 ## 4. 相关

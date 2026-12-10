@@ -125,7 +125,7 @@ func (h *Handler) Register(mux *http.ServeMux) {
 	mux.HandleFunc("/api/v1/federation/sites", h.authed(h.federationSites))
 	mux.HandleFunc("/api/ingest/federation/silence", h.federationSilencePush)
 	mux.HandleFunc("/api/stream", h.stream)
-	// Ecosystem identity endpoint (scout docs/02 §8.1): unauthenticated and
+	// Ecosystem identity endpoint (LAN discovery contract): unauthenticated and
 	// minimal by design — it exists precisely so LAN scanners can classify
 	// this host without credentials. Nil identity (tests, embeds that opted
 	// out) leaves the route unmounted: 404, App falls back to fingerprints.
@@ -972,7 +972,7 @@ func parseMS(s string) int64 {
 	return v
 }
 
-// notificationsByID serves the Scout notification-center sub-resources
+// notificationsByID serves the notification-center sub-resources
 // (api.md §4): POST /api/v1/notifications/{id}/read.
 func (h *Handler) notificationsByID(w http.ResponseWriter, r *http.Request) {
 	rest := strings.Trim(strings.TrimPrefix(r.URL.Path, "/api/v1/notifications/"), "/")
@@ -993,7 +993,7 @@ func (h *Handler) notificationsByID(w http.ResponseWriter, r *http.Request) {
 }
 
 // eventsByID serves GET /api/v1/events/{id} (one event with type and tags)
-// and POST /api/v1/events/{id}/feedback (api.md §2, Scout reaction
+// and POST /api/v1/events/{id}/feedback (api.md §2, notification reaction
 // buttons). The event's latest notification receives the feedback
 // (feedback.notification_id FK, ADR-020).
 func (h *Handler) eventsByID(w http.ResponseWriter, r *http.Request) {

@@ -44,7 +44,7 @@ disk_pct > 90
 | 维度 | 设计 |
 |---|---|
 | 匹配器 | `match`（source/type/tags 子集匹配 + 可选 `expr` 条件表达式，同规则语法，见 §1.1）+ 时间窗（`starts_at`~`ends_at`，或 cron 表达式周期窗口，如 `0 2 * * *` 每晚 2-3 点） |
-| 创建途径 | REST API（一键静默：按 dedup_key 生成 1h 静默）、Web UI、Scout 通知按钮（v0.2） |
+| 创建途径 | REST API（一键静默：按 dedup_key 生成 1h 静默）、Web UI、通知按钮（v0.2） |
 | 恢复事件穿透 | `resolved` 事件**不受静默影响**（恢复必须可见，否则静默期结束时会有一波假告警） |
 
 ### 2.2 dedup（去抖聚合）

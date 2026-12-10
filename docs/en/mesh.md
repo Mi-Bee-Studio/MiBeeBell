@@ -44,7 +44,7 @@ Every node receives every event and runs the pipeline; **the right to notify is 
 - Inter-node heartbeats: memberlist SWIM (defaults: 1s probe / 5s suspicion / second confirmation).
 - A peer confirmed dead → the survivors emit a **`bell.node_down` (critical)** event through their own channels; recovery emits `bell.node_up` (info) — "the watchdogs bite each other".
 - False-positive suppression: node_down is delayed 30s and requires corroboration from a second peer (when both sides of a network partition are alive, neither falsely accuses the other).
-- **Total-blackout fallback** (the mesh itself fully down): add a scheduled probe task to an external monitoring service (the dead man's switch three-metric precedent), alerting through an independent channel; Scout-side direct detection is listed for v0.3.
+- **Total-blackout fallback** (the mesh itself fully down): add a scheduled probe task to an external monitoring service (the dead man's switch three-metric precedent), alerting through an independent channel; client-side direct detection is listed for v0.3.
 
 ## 4. Data consistency tiers (what does not sync decides whether the mesh is just for show)
 

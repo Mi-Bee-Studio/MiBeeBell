@@ -39,8 +39,6 @@ func Register(typeName string, f Factory)
 | `discord` | Discord Webhook | 5 / 60s（官方 50/min） | |
 | `webhook` | 通用 Webhook | 10 / 60s | JSON POST + 可选 HMAC-SHA256 签名头；国内外共用 |
 
-`scout` 渠道在 v0.1 注册为**占位实现**（日志输出 + 事件落库，供通知中心 API 消费）；真正在线推送 v0.2。
-
 ## 2a. v0.2 渠道（3 个，2026-10-29 落地）
 
 | type | 渠道 | 限速声明（默认） | 备注 |
@@ -61,7 +59,7 @@ func Register(typeName string, f Factory)
 | `opsgenie` | Opsgenie | 60 / 60s | `GenieKey` 头；severity→P1（critical）/P2（error）/P3（warning）/P4（info）；告警以 `alias` = dedup_key 创建（同一告警未关闭时重复通知在 Opsgenie 侧合并计数）；**恢复 = 按 alias 关闭**（`POST /v2/alerts/{alias}/close?identifierType=alias`）；**建议只挂 `escalate_to`** |
 | `line` | LINE Messaging API | 60 / 60s | Bearer token 文本 push（5000 字截断）；`to` = 用户/群组 ID |
 
-五者均支持 `proxy` 出站代理与 `api_base` 覆盖。至此 v0.1–v0.3 路线图渠道（8+1+3+5 = 17 类）全部接线；长尾经 nikoksr/notify 兜底适配器另行扩展（外包其 Send，自控重试/审计，见调研 §2.3）。
+五者均支持 `proxy` 出站代理与 `api_base` 覆盖。至此 v0.1–v0.3 路线图渠道（8+3+5 = 16 类）全部接线；长尾经 nikoksr/notify 兜底适配器另行扩展（外包其 Send，自控重试/审计，见调研 §2.3）。
 
 ## 3. 分发器职责（适配器不管的事）
 

@@ -141,4 +141,4 @@ func (s *smtpChannel) Send(_ context.Context, msg bellapi.RenderedMessage) error
 	return s.send(s.host+":"+s.port, s.username, s.password, s.from, s.to, []byte(mail))
 }
 
-// ── MiBeeScout: see scout_channel.go ───────────────────────────────────
+// ── reserved ecosystem channel: see scout_channel.go ───────────────────────────────────

@@ -42,7 +42,6 @@ The English documentation uses these terms consistently. UI labels follow the En
 | 管理密码 | admin password | Created on the first visit. |
 | 飞牛（fnOS） | fnOS | The NAS operating system. |
 | 桌面网关 | desktop gateway | fnOS's single sign-on reverse proxy. |
-| 蜂探 | MiBeeScout (Scout) | The mobile app. |
 | 集群 / 网格 | mesh (cluster) | Active-active HA of several Bell nodes. |
 | 联邦 | federation | Bells of different admin domains forwarding to each other. |
 | 分诊 | triage | AI annotation of an event. |

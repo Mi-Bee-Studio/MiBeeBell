@@ -44,7 +44,7 @@ Events inside a maintenance window are simply stored, marked `silenced`, and pro
 | Dimension | Design |
 |---|---|
 | Matcher | `match` (source/type/tags subset match + optional `expr` condition expression, same syntax as rules, see §1.1) + a time window (`starts_at`~`ends_at`, or a cron-expression recurring window, e.g. `0 2 * * *` for 2–3 AM every night) |
-| Creation paths | REST API (one-click silence: generates a 1h silence by `dedup_key`), web UI, Scout notification button (v0.2) |
+| Creation paths | REST API (one-click silence: generates a 1h silence by `dedup_key`), web UI, notification button (v0.2) |
 | Recovery events pass through | `resolved` events are **unaffected by silences** (recoveries must stay visible, otherwise a wave of false alarms appears when the silence ends) |
 
 ### 2.2 Dedup

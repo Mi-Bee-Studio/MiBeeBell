@@ -120,7 +120,7 @@ service:
 1. **Confirm**: check `analyzers[].state` and `last_error` via `GET /api/v1/ai/status`; or the health card on the UI settings page.
 2. **Nothing needs to be done to keep the alert stream alive** — degradation is designed-in behavior; notifications keep being sent (with the [AI增强降级] marker).
 3. After fixing the endpoint (key / network / base_url), wait out the breaker cooldown (default 60s) for the automatic half-open probe; on success everything recovers and the marker disappears. Restarting the process also immediately resets the breaker.
-4. To get self-alerts through to a person: add a rule, e.g. source=`mibee-bell` → an ops channel (scout/ntfy-ops).
+4. To get self-alerts through to a person: add a rule, e.g. source=`mibee-bell` → an ops channel (ntfy-ops).
 5. To shut an analyzer off completely: remove the corresponding provider under settings/ai (effective after restart); `breaker_failure_threshold: -1` disables the breaker (not recommended).
 
 ## 4. Related

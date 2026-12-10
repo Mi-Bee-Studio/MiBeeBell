@@ -124,7 +124,7 @@ type RenderedMessage struct {
 	Type      string
 	Tags      map[string]string
 	// DeepLink is an optional client-side destination carried to push
-	// channels (MiBeeScout). Bell carries it opaquely: the scheme/host/path
+	// channels (the ecosystem client). Bell carries it opaquely: the scheme/host/path
 	// table belongs to the App (#5 open point 2). Empty = field absent.
 	DeepLink string
 }

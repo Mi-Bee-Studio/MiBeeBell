@@ -9,7 +9,7 @@
 
 | Method | Path | Notes |
 |---|---|---|
-| POST | `/api/ingest/webhook/{token}` | General events: `{"type","severity","title","body","source_ref","tags":{},"resolved":false,"dedup_key":"","snapshot_url":""}`; the token is registered in `ingest.webhook_tokens` and `source` takes the token's bound value. `dedup_key` overrides the default dedup key (`source/type/source_ref`) — both sides of a paired alert (fault ↔ recovery) must use the same key; `snapshot_url` goes into the notification verbatim (including `?api_key=`-style query strings, so channels/Scout can fetch it directly). Both are fields implemented as of v0.1 (code-verified and back-filled to this doc, 2026-10) |
+| POST | `/api/ingest/webhook/{token}` | General events: `{"type","severity","title","body","source_ref","tags":{},"resolved":false,"dedup_key":"","snapshot_url":""}`; the token is registered in `ingest.webhook_tokens` and `source` takes the token's bound value. `dedup_key` overrides the default dedup key (`source/type/source_ref`) — both sides of a paired alert (fault ↔ recovery) must use the same key; `snapshot_url` goes into the notification verbatim (including `?api_key=`-style query strings, so any channel can fetch it directly). Both are fields implemented as of v0.1 (code-verified and back-filled to this doc, 2026-10) |
 | POST | `/api/ingest/alertmanager` | Native Alertmanager webhook JSON (Prometheus/Grafana work unmodified); **no separate authentication** (only the `ingest.alertmanager` switch — should be deployed on an intranet or behind a reverse proxy); `firing→error\|warning` (mapped from the label severity), `resolved` pairs on `groupKey` |
 | POST | `/api/ingest/pagerduty` | PagerDuty Events API v2 compatible (`ingest.pagerduty` switch) |
 | POST | `/api/ingest/grafana` | Grafana native alerting format (`ingest.grafana` switch) |
@@ -248,7 +248,7 @@ GET /api/stream?token=<stream_token>&since=<unix-ms>
 
 - `stream_token`: returned by login, valid 5 minutes, refreshable via `POST /api/v1/auth/stream-token` (EventSource cannot carry headers and rotating the main JWT is impractical, hence a separate short-lived ticket).
 - Event types (the SSE `event:` field):
-  - `notification` — a new notification (with title/body/severity/snapshot_url; Scout's foreground consumes the same stream)
+  - `notification` — a new notification (with title/body/severity/snapshot_url; any client consumes the same stream)me stream)
   - `delivery` — delivery status change (channel ok/degraded)
   - `silence` / `escalation` — window takes effect / escalation triggered (live UI badges)
   - `ai_gate` — ADR-036 AI pipeline intervention audit (every suppress/aggregate/dispatch judgment, in shadow or executing; consumed live by the data-flow graph's AI node)
@@ -282,21 +282,21 @@ GET /api/stream?token=<stream_token>&since=<unix-ms>
 
 (The Chinese sample strings read: Title — "Server CPU temperature too high"; Body — "CPU 82°C has exceeded the 75°C threshold for 5 minutes".)
 
-- `ReadAt`: `null` = unread (a timestamp lands once marked via `POST /api/v1/notifications/{id}/read`; MiBeeScout's unread list filters on exactly this);
+- `ReadAt`: `null` = unread (a timestamp lands once marked via `POST /api/v1/notifications/{id}/read`; clients' unread lists filter on exactly this);filters on exactly this);
 - `Resolved`: `true` = a recovery notification (its event carries `resolved_at`). `Severity` stays at the original alert's level (it says "what recovered"); clients should render it in the recovery style and keep it out of alert/critical counts; the SSE `notification` event carries the field too. Migration 008 backfilled pre-upgrade historical recovery notifications to `true`;
 - `AIStatus`: AI degradation annotation, **empty string = healthy** (non-empty means the AI layer was breaker-open/degraded when this notification was emitted, so the summary is missing);
 - `TraceID`: the OTel pipeline trace (empty when telemetry is off); matches the log trace_id, for end-to-end debugging.
 
-## 4. Scout notification center API (implemented in M8)
+## 4. Notification center API (client pull, implemented in M8)
 
 - `GET /api/v1/notifications?since=&unread=1` paginated pull: `unread=1` returns unread only; rows carry `SnapshotURL`/`Source`/`SourceRef` (stability-promised fields) and `ReadAt` (null = unread).
 - `POST /api/v1/notifications/{id}/read` marks read (idempotent; unknown id 404).
 - The SSE `notification` event (§3) matches the row fields above (the same struct serialized).
-- The Scout deep-link protocol (tap to jump into NVR playback) is defined on the Scout side; Bell only guarantees that `snapshot_url` and the event source reference fields stay stable.
+- Deep links (tap to jump into the event source / playback) are defined by the client; Bell only guarantees that `snapshot_url` and the event source reference fields stay stable.
 
 ## 5. Ecosystem service discovery (LAN)
 
-The MiBee ecosystem LAN-discovery contract (Scout app docs/02 §8): one scan
+The MiBee ecosystem LAN-discovery contract: one scan
 classifies every service type. Bell implements two of the three pieces (the
 UDP broadcast path has no registered port yet — mDNS + the identity endpoint
 suffice).
@@ -309,14 +309,14 @@ suffice).
   ```
 
   - `id` is a UUIDv4 generated on first boot and persisted (DB meta table);
-    stable across restarts, upgrades and IP changes — the App-side binding
+    stable across restarts, upgrades and IP changes — the client-side binding
     anchor;
   - `name` = `server.device_name` (optional config), defaults to the hostname;
   - a subnet scan classifies by `service`; services without this endpoint
-    fall back to the App's existing fingerprints.
+    fall back to the client's existing fingerprints.
 - **mDNS**: announces `_mibee-bell._tcp` (TXT shaped exactly like the NVR's
   `_mibee-nvr._tcp`: `ver=1` / `id` / `name` (URL-encoded) / `tls=0|1` /
-  `api=<HTTP port>`), so the App reuses its parser as-is.
+  `api=<HTTP port>`), so the client reuses its parser as-is.
   `server.discovery.mdns.enabled: false` turns it off (default on);
   announcement failures are logged and never block the service.
 - `tls` mirrors whether `server.base_url` is https (Bell never terminates
@@ -325,4 +325,4 @@ suffice).
 ## 6. Compatibility promises
 
 - The ingest endpoints (§1) are treated as an **externally stable contract from v0.1**: fields are only ever added, never semantically changed.
-- `/api/v1/*` may break during v0.x (its only in-ecosystem consumers are Scout/UI); frozen from v1.0 on.
+- `/api/v1/*` may break during v0.x (only the Web UI and ecosystem tools consume it); frozen from v1.0 on.

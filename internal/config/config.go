@@ -103,7 +103,7 @@ type Server struct {
 	Discovery  Discovery `yaml:"discovery"`
 }
 
-// Discovery controls LAN ecosystem discovery (scout app docs/02 §8): the
+// Discovery controls LAN ecosystem discovery (LAN discovery contract): the
 // well-known identity endpoint is always on (stateless, minimal disclosure);
 // mDNS multicast can be switched off for multicast-hostile networks.
 type Discovery struct {
@@ -266,7 +266,7 @@ type Crypto struct {
 }
 
 // Mesh is the HA configuration (ADR-029); v0.1 only accepts disabled state.
-// ClusterID/ClusterName feed the discovery layer (scout docs/02 §8.6): the
+// ClusterID/ClusterName feed the discovery layer (LAN discovery contract): the
 // App folds mesh members into one logical service by the cluster id.
 // ClusterID empty = derived from the member set (self + peers, order- and
 // node-stable); ClusterName empty = the App falls back to a member-count

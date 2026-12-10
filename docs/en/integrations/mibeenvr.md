@@ -5,7 +5,7 @@
 MiBeeNvr (the open-source NVR) ships a built-in "alert notification" outbound capability: it POSTs camera offline/frame freeze, storage health, motion detection, AI events, doorbell, GB28181 alarms and more as `mibee-alert/1` JSON payloads to a webhook receiver. MiBeeBell is that receiver, out of the box — direct, zero conversion.
 
 ```
-NVR ──POST /api/ingest/webhook/{token}──▶ MiBeeBell pipeline ──▶ channels (WeCom/TG/email…) + Scout
+NVR ──POST /api/ingest/webhook/{token}──▶ MiBeeBell pipeline ──▶ channels (WeCom/TG/email…)
 ```
 
 ## 1. Register an ingest token
@@ -71,7 +71,7 @@ Bell's ingest mapping: `type/severity/title/body/tags` pass through; `source_ref
 | `camera.added` | Camera added | — |
 | `notify.test` | NVR test button | — |
 
-**Snapshot links**: `snapshot_url` is an image URL directly GET-able on the NVR side (the key rides in the query string). AI/doorbell frames are immutable and cacheable; the `camera.motion` one is a live frame (fetching it always gets the latest). Notification channels and Scout can both display it directly.
+**Snapshot links**: `snapshot_url` is an image URL directly GET-able on the NVR side (the key rides in the query string). AI/doorbell frames are immutable and cacheable; the `camera.motion` one is a live frame (fetching it always gets the latest). All notification channels can display it directly.
 
 ## 3. Recommended rule pack
 

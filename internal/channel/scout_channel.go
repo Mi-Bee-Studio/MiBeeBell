@@ -9,7 +9,7 @@ import (
 	"github.com/Mi-Bee-Studio/MiBeeBell/pkg/bellapi"
 )
 
-// scoutDevice is one App registration on this channel. Credential is the
+// scoutDevice is one device registration on this channel. Credential is the
 // push credential (vendor token or stream credential); at rest the whole
 // `devices` config value is encrypted by secret.SensitiveKeys, so it reaches
 // this struct in plaintext only after the store layer decrypts it.
@@ -37,12 +37,12 @@ func scoutPayload(m bellapi.RenderedMessage) map[string]any {
 	return p
 }
 
-// scoutChannel is the MiBeeScout push channel. Part A (#60) defines the
-// device registration config and the per-device fan-out contract; the actual
-// transport (M1 SSE long-lived push / M2 vendor push) plugs into `deliver`
-// later once the App team settles the open points in #5. Until a transport is
-// installed, Send is a no-op success — the v0.1 "land in notification table"
-// behavior, so upgrading never changes delivery.
+// scoutChannel is a reserved ecosystem channel kept for backward compatibility
+// with existing configs. The device registration config and per-device fan-out
+// contract are defined; the actual transport plugs into `deliver` if an
+// integration ever needs it. Until a transport is installed, Send is a no-op
+// success — the v0.1 "land in notification table" behavior, so upgrading never
+// changes delivery. It is deliberately not offered in the Web UI picker.
 type scoutChannel struct {
 	name    string
 	devices []scoutDevice

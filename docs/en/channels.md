@@ -39,8 +39,6 @@ Constraints:
 | `discord` | Discord Webhook | 5 / 60s (official 50/min) | |
 | `webhook` | Generic Webhook | 10 / 60s | JSON POST + optional HMAC-SHA256 signature header; shared by China and overseas instances |
 
-The `scout` channel is registered in v0.1 as a **placeholder implementation** (log output + events persisted for the notification-center API to consume); real online push comes in v0.2.
-
 ## 2a. v0.2 channels (3 channels, landed 2026-10-29)
 
 | type | Channel | Rate-limit declaration (default) | Notes |
@@ -61,7 +59,7 @@ All three support the `proxy` outbound proxy and self-hosted server overrides.
 | `opsgenie` | Opsgenie | 60 / 60s | `GenieKey` header; severity→P1 (critical)/P2 (error)/P3 (warning)/P4 (info); alerts are created with `alias` = dedup_key (repeat notifications for an unclosed alert are merged and counted on the Opsgenie side); **recovery = close by alias** (`POST /v2/alerts/{alias}/close?identifierType=alias`); **recommended for `escalate_to` only** |
 | `line` | LINE Messaging API | 60 / 60s | Bearer-token text push (truncated at 5000 characters); `to` = user/group ID |
 
-All five support the `proxy` outbound proxy and `api_base` overrides. With this, every v0.1–v0.3 roadmap channel (8+1+3+5 = 17 types) is wired; the long tail is extended separately via nikoksr/notify fallback adapters (Send is delegated to the library, while retry/audit stay in our own hands; see survey §2.3).
+All five support the `proxy` outbound proxy and `api_base` overrides. With this, every v0.1–v0.3 roadmap channel (8+3+5 = 16 types) is wired; the long tail is extended separately via nikoksr/notify fallback adapters (Send is delegated to the library, while retry/audit stay in our own hands; see survey §2.3).
 
 ## 3. Dispatcher responsibilities (what adapters do not handle)
 

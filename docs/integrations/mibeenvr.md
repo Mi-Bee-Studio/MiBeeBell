@@ -5,7 +5,7 @@
 MiBeeNvr（开源 NVR）内置「告警通知」外发能力：把相机离线/画面冻结、存储健康、移动侦测、AI 事件、门铃、GB28181 告警等以 `mibee-alert/1` JSON 报文 POST 到 webhook 接收端。MiBeeBell 是它开箱即用的接收端——零转换直连。
 
 ```
-NVR ──POST /api/ingest/webhook/{token}──▶ MiBeeBell 管道 ──▶ 渠道（企微/TG/邮件…）+ Scout
+NVR ──POST /api/ingest/webhook/{token}──▶ MiBeeBell 管道 ──▶ 渠道（企微/TG/邮件…）
 ```
 
 ## 1. 注册摄取 token
@@ -71,7 +71,7 @@ Bell 的摄取映射：`type/severity/title/body/tags` 直传；`source_ref` 直
 | `camera.added` | 相机接入 | — |
 | `notify.test` | NVR 测试按钮 | — |
 
-**快照链接**：`snapshot_url` 是 NVR 侧可直接 GET 的图片 URL（key 在 query 串里）。AI/门铃帧不可变可缓存；`camera.motion` 的是实时帧（拉取即最新）。通知渠道与 Scout 均可直接展示。
+**快照链接**：`snapshot_url` 是 NVR 侧可直接 GET 的图片 URL（key 在 query 串里）。AI/门铃帧不可变可缓存；`camera.motion` 的是实时帧（拉取即最新）。所有通知渠道均可直接展示。
 
 ## 3. 推荐规则包
 

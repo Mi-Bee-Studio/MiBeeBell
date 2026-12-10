@@ -50,7 +50,7 @@
 | 任务 | 产出 |
 |---|---|
 | 分发器 | 指数退避重试、per-channel 令牌桶、投递审计、健康探测、日预算 |
-| 8 渠道 | wecom/dingtalk/feishu/smtp/telegram/slack/discord/webhook + scout 占位（每渠道 httptest mock 三例） |
+| 8 渠道 | wecom/dingtalk/feishu/smtp/telegram/slack/discord/webhook（每渠道 httptest mock 三例） |
 | 渲染 | i18n 模板矩阵（severity×family×lang）、快照链接、时区 |
 
 **验收**：企微+TG 双渠道真机收到（含 ×N 聚合与快照）；限速下事件风暴不丢关键通知（排队不阻塞）。
@@ -77,7 +77,7 @@ owner 2026-10-23 新增硬需求"告警通知的不能挂"：memberlist 组网 +
 
 ## v0.2 续：M7 = 渠道凭证落库加密（ADR-030）
 
-补齐 v0.1 遗留的硬约束欠账（"凭证全部本地加密存储"）：`internal/secret`（AES-256-GCM，`enc:` 前缀自描述）+ store 层写读加解密 + `crypto.key`/`MIBEEBELL_KEY` + `mibee-bell encrypt-config` 存量迁移子命令。验收：迁移幂等、无密钥直通、错密钥 fail-fast、API 恒脱敏、投递路径拿到解密后配置。后续 M8 = Scout 通知中心 API（api.md §4）。
+补齐 v0.1 遗留的硬约束欠账（"凭证全部本地加密存储"）：`internal/secret`（AES-256-GCM，`enc:` 前缀自描述）+ store 层写读加解密 + `crypto.key`/`MIBEEBELL_KEY` + `mibee-bell encrypt-config` 存量迁移子命令。验收：迁移幂等、无密钥直通、错密钥 fail-fast、API 恒脱敏、投递路径拿到解密后配置。后续 M8 = 通知中心 API（api.md §4）。
 
 ## v0.2 续：M9 = http_enrich processor（ADR-028 运行时 HTTP 轴）
 

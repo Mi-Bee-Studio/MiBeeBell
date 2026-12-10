@@ -157,9 +157,9 @@ func run(args []string) int {
 		}
 	}
 
-	// Ecosystem discovery identity (scout app contract docs/02 §8): first-boot
+	// Ecosystem discovery identity (LAN discovery contract): first-boot
 	// UUID persisted in the meta table — stable across restarts, upgrades and
-	// IP changes; it is the App-side binding anchor. instanceName prefers an
+	// IP changes; it is the client-side binding anchor. instanceName prefers an
 	// explicit server.device_name and falls back to the host name.
 	deviceID, err := discovery.EnsureDeviceID(ctx, db, logger)
 	if err != nil {
@@ -170,7 +170,7 @@ func run(args []string) int {
 	if instanceName == "" {
 		instanceName = node
 	}
-	// Discovery mesh keys (scout docs/02 §8.6): ONLY an explicit
+	// Discovery mesh keys (LAN discovery contract): ONLY an explicit
 	// mesh.cluster_id is announced — deriving ids from the member set proved
 	// unreliable across nodes (joint-testing 2026-11-10: node names vs
 	// peer spellings diverge), and diverging ids in one mesh are worse than
@@ -764,7 +764,7 @@ func run(args []string) int {
 		logger.Info("gateway unix socket listening", "path", cfg.Server.UnixSocket)
 	}
 
-	// LAN ecosystem discovery (scout app contract docs/02 §8.2): announce
+	// LAN ecosystem discovery (LAN discovery contract): announce
 	// _mibee-bell._tcp. Best-effort by design — multicast-restricted
 	// networks or a resident avahi on 5353 just means no announcement; the
 	// App still reaches us via the well-known endpoint and manual entry.

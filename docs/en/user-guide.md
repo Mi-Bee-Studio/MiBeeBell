@@ -8,7 +8,7 @@ MiBeeBell is a self-hosted unified alert notification center: your various syste
 **Core features at a glance**:
 
 - **One entry point, multi-channel fan-out**: seven compatible ingest endpoints (generic webhook / Alertmanager / Grafana / PagerDuty / ntfy-Gotify shape / Bark compat route / MQTT) — one inbox for every alert;
-- **Seventeen notification channels**: IM robots (Feishu/WeCom/DingTalk/Slack/Discord/Telegram/Line), push (Bark/ntfy/PushOver/Scout app), email, voice & SMS (Twilio), ticketing (PagerDuty/Opsgenie), WeCom app, generic webhook;
+- **Sixteen notification channels**: IM robots (Feishu/WeCom/DingTalk/Slack/Discord/Telegram/Line), push (Bark/ntfy/PushOver), email, voice & SMS (Twilio), ticketing (PagerDuty/Opsgenie), WeCom app, generic webhook;
 - **Smart noise reduction**: sustained-N confirmation (L0), dedup, cooldown, similarity aggregation, common-cause grouping, dependency suppression, EWMA tagging — false-alarm storms never reach your phone;
 - **Notification-path visualization**: a live data-flow graph makes the whole ingest → routing → channel chain clear at a glance;
 - **AI enhancement (optional)**: an embedded local triage model or a cloud LLM automatically attaches summaries and tags to notifications; failures trip a circuit breaker automatically — **augmentation only, never blocking**;
@@ -112,7 +112,7 @@ The first time you open the web UI after a fresh install, you land on the "**Set
 
 - Enter a password (at least 8 characters) and confirm it, click "Set password and sign in" — you are logged in automatically once done;
 - The password's cryptographic hash (bcrypt) is stored in the local config file and never leaves the machine;
-- On the fnOS app, admins entering from the fnOS desktop skip login (the gateway forwards their identity); the local password is for direct-port access and app (Scout) sign-in.
+- On the fnOS app, admins entering from the fnOS desktop skip login (the gateway forwards their identity); the local password is for direct-port access.
 
 **Everyday login**: when accessing the port directly, just enter the admin password.
 
@@ -124,7 +124,7 @@ After the password is set for the first time, the "**Setup wizard**" opens autom
 
 | Step | What you do | Notes |
 |---|---|---|
-| ① Channel | Pick a type (IM / email / app — 17 kinds) and fill in the key parameters | A test message is sent automatically after saving to verify connectivity |
+| ① Channel | Pick a type (IM / email / push / SMS — 16 kinds) and fill in the key parameters | A test message is sent automatically after saving to verify connectivity |
 | ② Rule | Create a catch-all "every event → selected channels" rule | Just pick the channels and the optional minimum severity; fine-grained matching is left for the Rules page |
 | ③ Ingest | Generate a push token | The token is shown exactly once, along with a ready-to-copy `curl` example |
 | ④ Self test | One-click test alert | Runs the real ingest → rules → channels → notification center chain, with the round-trip confirmed live over SSE |
@@ -244,7 +244,7 @@ curl -X POST http://<bell>:9080/api/ingest/webhook/<token> \
        "body":"no contact for 10 minutes","source_ref":"cam-01"}'
 ```
 
-`severity` ∈ `info | warning | error | critical`; optional fields: `tags` (key-value pairs for rule matching), `resolved` (recovery pairing), `dedup_key` (a custom dedup key), and `snapshot_url` (the alert snapshot URL — the Scout app opens it on tap).
+`severity` ∈ `info | warning | error | critical`; optional fields: `tags` (key-value pairs for rule matching), `resolved` (recovery pairing), `dedup_key` (a custom dedup key), and `snapshot_url` (the alert snapshot URL — clients open it on tap).
 
 ### 4.1.1 Source heartbeat monitoring (is the source still alive?)
 
@@ -349,7 +349,7 @@ At the bottom of "AI & budget" sits a red-warning section: let the AI directly j
 
 ## 7. Channels and Routing Rules in Depth
 
-### 7.1 Built-in channels (17 kinds)
+### 7.1 Built-in channels (16 kinds)
 
 | Category | Channel | Key configuration |
 |---|---|---|
@@ -359,10 +359,7 @@ At the bottom of "AI & budget" sits a red-warning section: let the AI directly j
 | | Slack / Discord | webhook URL |
 | | Telegram | bot token + chat_id |
 | | Line | channel token |
-| Push | Scout app | Scout on the phone connects straight to the notification center |
-| | Bark | server address + device key |
-| | ntfy | server + topic (official or self-hosted) |
-| | PushOver | token + user |
+| Push | Bark / ntfy / PushOver | server address, topic, token & user key |
 | Email | SMTP | host/port/account/recipients |
 | Voice & SMS | Twilio | SID + numbers |
 | Ticketing | PagerDuty / Opsgenie | routing/integration key |
@@ -429,7 +426,7 @@ No. Data and config live in the app data directory and survive upgrades; to migr
 A single dependency-free binary: Linux (amd64 / arm64 / armv6 — runs on a Raspberry Pi), Windows, Docker; the native fnOS package comes in arm64 and x86.
 
 **Q: Why is there no multi-user / permission system?**
-MiBeeBell is positioned as an **infrastructure component** (a single-admin model, like the NVR), not a multi-user SaaS. Ecosystem integrations (the Scout app, the fnOS gateway) have their own user systems; MiBeeBell only exposes a controlled notification interface to them.
+MiBeeBell is positioned as an **infrastructure component** (a single-admin model, like the NVR), not a multi-user SaaS. Hosts such as the fnOS gateway have their own user systems; MiBeeBell only exposes a controlled notification interface to them.
 
 **Q: Will the AI swallow my alerts?**
 Not by default — the AI only summarizes, tags, and suggests triage; even a fully dead AI leaves alerts flowing (just without summaries). The pipeline-intervention capability that would let the AI "block" alerts is off by default and requires validation in shadow mode first.

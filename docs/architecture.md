@@ -31,7 +31,7 @@ flowchart LR
     end
     P --> R[i18n 模板渲染<br/>zh-CN / en-US]
     R --> D[分发器 dispatch queue<br/>per-channel 令牌桶]
-    D --> C1[企微/钉钉/飞书] & C2[SMTP] & C3[TG/Slack/Discord] & C4[通用 Webhook] & C5[Scout 占位]
+    D --> C1[企微/钉钉/飞书] & C2[SMTP] & C3[TG/Slack/Discord] & C4[通用 Webhook]
     D --> DB[(SQLite<br/>WAL · modernc)]
     P --> DB
     subgraph egress[出口]
@@ -60,7 +60,7 @@ sequenceDiagram
     ING->>BUS: Event{type:health.lost, severity:error, dedup_key:"mibee-nvr/health.lost/cam-01"}
     BUS->>PL: 取事件
     PL->>PL: 静默检查 → 去抖窗口 → 冷却检查(rule×mibee-nvr×cam-01)
-    PL->>DSP: Notification（渲染后）→ 渠道组 [wecom-ops, scout]
+    PL->>DSP: Notification（渲染后）→ 渠道组 [wecom-ops]
     DSP->>CH: 企微机器人 send（限速 18/60s，指数退避重试×5）
     CH-->>DSP: 200 OK
     DSP->>DSP: delivery 落库 + SSE 广播
@@ -84,7 +84,7 @@ MiBeeBell/
 │   ├── rule/                # 规则匹配（source×type×severity×tags → 渠道组），纯函数
 │   ├── pipeline/            # Processor 链 + 内置闸门与 L0（ewma, simagg, commoncause, dependency, ai_gate_*）——核心，纯函数可表驱动测试
 │   ├── dispatch/            # 分发器：重试退避、令牌桶限速、投递审计、渠道健康探测
-│   ├── channel/             # 渠道插件（17 类）：wecom_robot/ dingtalk_robot/ feishu_robot/ smtp/ telegram/ slack_webhook/ discord_webhook/ webhook/ scout/ bark/ ntfy/ pushover/ wecom_app/ twilio/ pagerduty/ opsgenie/ line + registry.go
+│   ├── channel/             # 渠道插件（16 类）：wecom_robot/ dingtalk_robot/ feishu_robot/ smtp/ telegram/ slack_webhook/ discord_webhook/ webhook/ bark/ ntfy/ pushover/ wecom_app/ twilio/ pagerduty/ opsgenie/ line + registry.go
 │   ├── ai/                  # Analyzer 挂点 + openai_compat provider（L2 配置即用）+ decision.go（L1 远端 laya）+ ai/embedded（L1 内嵌蒸馏学生，编译进二进制）
 │   ├── store/               # database/sql 仓储（modernc sqlite 实现；postgres 预留）+ 迁移执行器
 │   ├── render/              # i18n 模板（go:embed templates/，zh-CN/en-US，severity 映射）

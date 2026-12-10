@@ -35,7 +35,7 @@
 | ADR-018 | SSE authentication | 5-minute stream_token (refreshable); no unauthenticated-LAN mode will be introduced |
 | ADR-019 | Escalation timers | Persisted `escalations` table, restored on restart |
 | ADR-020 | Retention policy | events 30d / notifications 90d / deliveries 30d / feedback forever, daily cleanup |
-| ADR-021 | v0.1 channels | 8 of them: wecom/dingtalk/feishu robots, SMTP, Telegram, Slack, Discord, generic Webhook + the `scout` placeholder |
+| ADR-021 | v0.1 channels | 8 of them: wecom/dingtalk/feishu robots, SMTP, Telegram, Slack, Discord, generic Webhook |
 | ADR-022 | Frontend | Svelte 5 + Vite + go:embed, dark-first, zh/en, three pages + login |
 | ADR-023 | CI | GitHub Actions: lint → vet → test+coverage gate → build matrix; tags trigger goreleaser; no CI on the Gitea side |
 | ADR-024 | Acceptance environment | Two LAN ARM64 mini-host nodes (port 9080 clashes with no other service) host the v0.1 end-to-end acceptance |
