@@ -130,20 +130,51 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Build fnOS fpk (arm64 + x86)
+      - name: Download fnpack 1.3.4 (SHA-256 pinned)
         run: |
-          # official fnpack (linux-amd64) — same tool the fnOS box runs
+          # 官方 fnpack（linux-amd64）。1.3.4 起支持开发者证书签名——商店提审包必须签名。
+          # 哈希在可信机器预校验（2026-12-10，Gitea #10）；升级版本时 URL+哈希一起换。
           curl -fsSL -o "$RUNNER_TEMP/fnpack" \
-            https://static2.fnnas.com/fnpack/fnpack-1.2.3-linux-amd64
+            https://static2.fnnas.com/fnpack/fnpack-1.3.4-linux-amd64
+          echo "f1c8579c161b4dea79cbe193343a32a52b238a77312c73ade7672880408a0269  $RUNNER_TEMP/fnpack" | sha256sum -c -
           chmod +x "$RUNNER_TEMP/fnpack"
+          echo "FNPACK_BIN=$RUNNER_TEMP/fnpack" >> "$GITHUB_ENV"
+
+      - name: Import fnOS developer certificate (fail-fast if secrets missing)
+        env:
+          FNOS_SIGNING_KEY: ${{ secrets.FNOS_SIGNING_KEY }}
+          FNOS_SIGNING_CERT: ${{ secrets.FNOS_SIGNING_CERT }}
+        run: |
+          # 商店提审包必须签名；secrets 不可见（组织 Secrets 未授权给本仓，Gitea #10）时
+          # 快速失败，绝不产出未签名 fpk。私钥即用即删；证书留在 runner 供 build 默认引用。
+          if [ -z "$FNOS_SIGNING_KEY" ] || [ -z "$FNOS_SIGNING_CERT" ]; then
+            echo "::error::FNOS_SIGNING_KEY / FNOS_SIGNING_CERT 不可见——组织 Secrets 未授权给本仓（Gitea #10）。授权后重跑本 job 即可，无需重新打 tag。"
+            exit 1
+          fi
+          mkdir -p "$RUNNER_TEMP/fnos-signing"
+          printf '%s' "$FNOS_SIGNING_KEY" | base64 -d > "$RUNNER_TEMP/fnos-signing/developer.key"
+          printf '%s' "$FNOS_SIGNING_CERT" | base64 -d > "$RUNNER_TEMP/fnos-signing/developer.crt"
+          "$RUNNER_TEMP/fnpack" cert import -key "$RUNNER_TEMP/fnos-signing/developer.key" -crt "$RUNNER_TEMP/fnos-signing/developer.crt"
+          "$RUNNER_TEMP/fnpack" cert status
+          rm -f "$RUNNER_TEMP/fnos-signing/developer.key"
+
+      - name: Build fnOS fpk (signed, arm64 + x86)
+        run: |
           VER="${GITHUB_REF_NAME#v}"
           for ARCH in arm64 amd64; do
             FNOS_ARCH=$ARCH bash deploy/fnos/build.sh "$VER"
-            ( cd "deploy/fnos/out/mibee-bell-${ARCH}" && "$RUNNER_TEMP/fnpack" build -d . )
+            ( cd "deploy/fnos/out/mibee-bell-${ARCH}" && "$FNPACK_BIN" build -d . )
             mv "deploy/fnos/out/mibee-bell-${ARCH}/mibee-bell.fpk" \
                "deploy/fnos/out/mibee-bell-fnos-${VER}-${ARCH}.fpk"
           done
           ls -la deploy/fnos/out/*.fpk
+
+      - name: Cleanup signing material
+        if: always()
+        run: |
+          rm -rf "$RUNNER_TEMP/fnos-signing"
+          # runner 为一次性环境，导入的证书随其配置目录自然销毁；显式兜底清理：
+          rm -rf "$HOME/.fnpack" "$HOME/.config/fnpack" 2>/dev/null || true
 
       - name: Attach fpk packages + install.sh to the Release
         env:
