@@ -23,6 +23,11 @@ import (
 	"syscall"
 	"time"
 
+	// Embed the IANA tz database: Windows and minimal containers have no
+	// /usr/share/zoneinfo, so the default render.timezone (Asia/Shanghai)
+	// would fail validation and the binary would not start at all.
+	_ "time/tzdata"
+
 	"github.com/Mi-Bee-Studio/MiBeeBell/internal/ai"
 	"github.com/Mi-Bee-Studio/MiBeeBell/internal/ai/embedded"
 	"github.com/Mi-Bee-Studio/MiBeeBell/internal/api"
