@@ -27,7 +27,7 @@ import (
 	"go.opentelemetry.io/otel/propagation"
 	sdkresource "go.opentelemetry.io/otel/sdk/resource"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
-	semconv "go.opentelemetry.io/otel/semconv/v1.43.0"
+	semconv "go.opentelemetry.io/otel/semconv/v1.45.0"
 	"go.opentelemetry.io/otel/trace"
 )
 
@@ -77,9 +77,14 @@ func Setup(ctx context.Context, o Options) (ShutdownFunc, error) {
 		o.SampleRatio = 1
 	}
 
+	// Schemaless custom resource: resource.Merge rejects differing schema
+	// URLs, and sdkresource.Default() bumps its bundled schema every few
+	// otel minors (1.47→1.48 moved 1.43.0→1.45.0 and broke NewWithAttributes
+	// with a pinned semconv.SchemaURL). Merging a schemaless resource takes
+	// Default()'s schema and is immune to those bumps.
 	res, err := sdkresource.Merge(
 		sdkresource.Default(),
-		sdkresource.NewWithAttributes(semconv.SchemaURL,
+		sdkresource.NewSchemaless(
 			semconv.ServiceName(o.ServiceName),
 			semconv.ServiceVersion(o.ServiceVer),
 		),
