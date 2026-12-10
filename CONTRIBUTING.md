@@ -76,3 +76,12 @@ Chinese and English (`docs/` and `docs/en/`).
   closed with a note. A clear reproduction and a minimal patch move things
   fastest.
 - Security reports: see [SECURITY.md](SECURITY.md) — never in a public issue.
+
+## Licensing of contributions
+
+MiBeeBell is dual-licensed (AGPL-3.0-only by default; closed-source/OEM
+embedding is reserved to the copyright holder — see the License section of the
+README). By submitting a contribution you agree that it is licensed under
+**AGPL-3.0-only** and that the copyright holder may additionally relicense it
+under those commercial terms. There is no separate CLA to sign; this file is
+the record of that agreement.

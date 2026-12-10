@@ -1,6 +1,6 @@
-# MiBeeBell 蜂铃
+# MiBeeBell (蜂铃)
 
-**中文** | [English](README.en.md)
+**English** | [中文](README.zh-CN.md)
 
 <p align="center">
   <img src="web/public/favicon.svg" width="120" alt="MiBeeBell logo" />
@@ -13,48 +13,48 @@
 [![MQTT](https://img.shields.io/badge/MQTT-660066?style=flat)](https://mqtt.org/)
 [![Docker](https://img.shields.io/badge/Docker-2496ED?style=flat&logo=docker&logoColor=white)](https://www.docker.com/)
 [![ARM](https://img.shields.io/badge/ARM-0091BD?style=flat&logo=arm&logoColor=white)](https://www.arm.com/)
-[![Coverage](https://img.shields.io/badge/Coverage-85%25%2B_gate-2ea44f?style=flat)](docs/quality.md)
+[![Coverage](https://img.shields.io/badge/Coverage-85%25%2B_gate-2ea44f?style=flat)](docs/en/quality.md)
 [![License: AGPL-3.0-only](https://img.shields.io/badge/License-AGPL--3.0--only-blue?style=flat)](LICENSE)
 [![Contributors](https://img.shields.io/github/contributors/Mi-Bee-Studio/MiBeeBell?style=flat&label=Contributors)](https://github.com/Mi-Bee-Studio/MiBeeBell/graphs/contributors)
 
-轻量自托管告警通知中心（MiBee 生态的通知中枢）：**事件进（通用 Webhook / MQTT / Alertmanager 兼容 / PagerDuty Events v2 兼容 / Grafana 原生 / 简单 JSON（ntfy·Gotify 形）/ Bark 兼容路由——七类入口见 [接入指南](docs/ingest-guide.md)）→ 去抖 / 冷却 / 升级 / 静默 → 通知出（国内外多渠道）**。
+A lightweight self-hosted alert hub (the notification backbone of the MiBee ecosystem): **events in (generic Webhook / MQTT / Alertmanager-compatible / PagerDuty Events v2-compatible / Grafana native / simple JSON (ntfy·Gotify shape) / Bark-compatible route — seven ingest endpoint types, see the [Ingest Guide](docs/en/ingest-guide.md)) → dedup / cooldown / escalation / silence → notifications out (multi-channel for China and abroad)**.
 
-> 状态：立项于 2026-10-23，**v0.2.0 已发布（2026-11-11，见 Releases）**。开源整备已完成（泄密清理 / 历史收敛 / CI 门禁）。
-> 立项依据：2026-10-22 全网调研与自建评估（内部存档）。
+> Status: the project kicked off on 2026-10-23; **v0.2.0 has been released (2026-11-11, see Releases)**. Open-source preparation is complete (leak cleanup / history convergence / CI gating).
+> Rationale: the 2026-10-22 internet-wide survey and build-it-ourselves assessment (internal archive).
 
-## 为什么是 MiBeeBell（生存位）
+## Why MiBeeBell (the survival niche)
 
-2026-10 全网调研结论：没有任何一个开源项目同时占据以下位置——
+Conclusion of the 2026-10 internet-wide survey: no open-source project simultaneously occupies all of the following positions —
 
-| 能力 | ntfy | Gotify | 夜莺 | Alertmanager | **MiBeeBell** |
+| Capability | ntfy | Gotify | Nightingale | Alertmanager | **MiBeeBell** |
 |---|---|---|---|---|---|
-| 单二进制 SQLite，树莓派可跑 | ✅ | ✅ | ❌ 需 MySQL+Redis | ✅ | ✅ |
-| 告警管道（去抖/聚合/冷却/静默/升级） | ❌ | ❌ | ✅ | ✅ | ✅ |
-| 国内渠道（企微/钉钉/飞书） | ❌ | ❌ | ✅ | ❌ | ✅ |
-| MQTT 摄取一等公民 | ❌ | ❌ | ❌ | ❌ | ✅ |
+| Single binary + SQLite, runs on a Raspberry Pi | ✅ | ✅ | ❌ needs MySQL+Redis | ✅ | ✅ |
+| Alert pipeline (dedup/aggregation/cooldown/silence/escalation) | ❌ | ❌ | ✅ | ✅ | ✅ |
+| Chinese channels (WeCom/DingTalk/Feishu) | ❌ | ❌ | ✅ | ❌ | ✅ |
+| MQTT ingest as a first-class citizen | ❌ | ❌ | ❌ | ❌ | ✅ |
 
-同时，赛道正值动荡窗口：Opsgenie 已宣布 2027-12 停服（官方只导向 Jira Service Management）、Grafana OnCall 自托管版已归档（2026-03）、PushDeer 功能停滞——**"还活着的轻量自托管告警中心"本身成了稀缺标签**。
+Meanwhile, the space is in a window of turmoil: Opsgenie has announced it shuts down in December 2027 (Atlassian only points customers to Jira Service Management), Grafana OnCall's self-hosted edition was archived (2026-03), and PushDeer is feature-frozen — **"a lightweight self-hosted alert center that is still alive" has itself become a scarce label**.
 
-## 设计铁律（来自竞品尸检）
+## Design iron rules (from competitor post-mortems)
 
-1. **真自托管 = 零云依赖**：任何功能不依赖运营方云服务中转；渠道凭证全部落用户本地磁盘。本软件的每个功能在**断网、官方域名失效、公司消失**三种情况下依然完整可用。
-2. **单一代码库，开源即产品**：AGPL-3.0 全量开源，无社区版/企业版双轨。
-3. **渠道层可替换**：一个渠道一个文件一个接口；任何渠道平台政策变化，死的只是那个适配器，不是项目。
-4. **AI 只做增强不做闸门**：L0 纯算法层永远在线；L1/L2 可插拔可关闭；降级丢的是"增强"，不丢事件。
-5. **最小维护面**：不做监控、不做拨测、不做 on-call 排班、不做自研移动客户端。
+1. **Truly self-hosted = zero cloud dependency**: no feature relies on the operator's cloud service as a relay; channel credentials all land on the user's local disk. Every feature of this software remains fully usable in all three scenarios: **the network is cut off, the official domain goes dark, the company disappears**.
+2. **One codebase, open source is the product**: fully open-sourced under AGPL-3.0, no community-edition/enterprise-edition dual track.
+3. **Replaceable channel layer**: one channel, one file, one interface; when any channel platform changes its policy, only that adapter dies, not the project.
+4. **AI only augments, never gates**: the pure-algorithm L0 layer is always on; L1/L2 are pluggable and can be turned off; what degradation loses is the "augmentation", never the event.
+5. **Minimal maintenance surface**: no monitoring, no probing, no on-call scheduling, no first-party mobile client.
 
-## 路线图
+## Roadmap
 
-| 版本 | 范围 | 验收标准 |
+| Version | Scope | Acceptance criteria |
 |---|---|---|
-| **v0.1** | MQTT + 通用 webhook + Alertmanager 兼容 + Bark 兼容路由摄取；企微/钉钉/飞书/SMTP + Telegram/Slack/Discord 渠道；dedup/cooldown/silence；L0 算法层全量；SQLite 历史 + SSE + 嵌入式 UI（规则/渠道/历史） | 摄像头离线 → 企微/TG 收到且不重复轰炸；树莓派 3B 常驻内存 < 80MB；30 秒 30 条移动侦测 → 1 条聚合通知 |
-| **v0.2** | escalation 升级链；Bark/ntfy/Pushover 渠道；通知中心 API（任意客户端可拉取通知与已读状态）；渠道级出站代理；/metrics | 外部客户端拉取到通知并可标记已读；国内实例经代理发 TG 成功 |
-| **v0.3** | 付费 critical 通道（Twilio/PagerDuty/Opsgenie）；企微应用消息；LINE Messaging API；AI 增强包（~~L1 嵌入聚类~~ → **已提前落地为 L1 System One 决策模型：内嵌蒸馏学生 + 远端 laya 双形态**；L2 LLM 摘要走 openai_compat） | 国内外全渠道；海外渠道真机可达；AI 熔断演练通过（**已落地**：analyzer 级熔断/隔离/标注 + OTel 全链 trace，见 [可观测性文档](docs/observability.md)） |
-| **v1.0** | 通知分组按人路由、多 Bell 联邦、中英双语文档、GitHub Release + Docker + install.sh（**发布面已落地**：三架构镜像 + 校验型一键安装脚本，见[用户手册 §1](docs/user-guide.md)）；**转公开**（P2 按 [P2 设计讨论稿](docs/p2-design.md) owner 评审结论已落地：按人订阅 M0+M1（订阅层扇出/免打扰汇总/升级链 @人/按人视图，[api.md §2.9](docs/api.md)）、联邦 M0（bell-forward 转发渠道，[multi-tenant.md](docs/multi-tenant.md) 联邦节）、PWA M0（manifest+页面内浏览器通知+深链）；联邦 M1（跨站静默，已落地）已并入；PWA M1（离线推送）裁定挪 v0.3——HTTPS 画像维持现状，移动端离线推送由 ntfy/Bark 渠道覆盖） | 国内外用户零成本起步 |
+| **v0.1** | MQTT + generic webhook + Alertmanager-compatible + Bark-compatible-route ingest; WeCom/DingTalk/Feishu/SMTP + Telegram/Slack/Discord channels; dedup/cooldown/silence; the full L0 algorithm layer; SQLite history + SSE + embedded UI (rules/channels/history) | Camera goes offline → WeCom/TG receive it without duplicate spam; Raspberry Pi 3B resident memory < 80MB; 30 motion-detection alerts in 30 seconds → 1 aggregated notification |
+| **v0.2** | escalation chains; Bark/ntfy/Pushover channels; notification center API (any client can pull notifications and read state); per-channel outbound proxy; /metrics | An external client pulls notifications and marks them read; a China-side instance sends to TG successfully via proxy |
+| **v0.3** | Paid critical channels (Twilio/PagerDuty/Opsgenie); WeCom app messages; LINE Messaging API; AI enhancement pack (~~L1 embedded clustering~~ → **delivered early as the L1 System One decision model: embedded distilled student + remote laya, two form factors**; L2 LLM summaries via openai_compat) | Full channel coverage domestic and abroad; overseas channels reachable from real devices; AI circuit-breaker drill passes (**already landed**: analyzer-level circuit breaker/isolation/annotation + OTel end-to-end tracing, see the [observability doc](docs/en/observability.md)) |
+| **v1.0** | Notification grouping with per-person routing, multi-Bell federation, bilingual Chinese/English docs, GitHub Release + Docker + install.sh (**the release surface has landed**: three-architecture images + a checksum-verifying one-step install script, see [User Guide §1](docs/en/user-guide.md)); **going public** (P2 has landed per the owner review of the [P2 design discussion draft](docs/en/p2-design.md): per-person subscriptions M0+M1 (subscription-layer fan-out / quiet-hours summaries / escalation @persons / per-person views, [api.md §2.9](docs/en/api.md)), federation M0 (the bell-forward channel, federation section of [multi-tenant.md](docs/en/multi-tenant.md)), and PWA M0 (manifest + in-page browser notifications + deep links); federation M1 (cross-site silences) has landed; PWA M1 (offline push) is deferred to v0.3 — the HTTPS posture stays as-is (plain-LAN HTTP), and mobile offline push is covered by the ntfy/Bark channels) | Zero-cost onboarding for users in China and abroad |
 
-## 技术栈
+## Tech stack
 
-Go 1.26 · `CGO_ENABLED=0` 单二进制 · [modernc.org/sqlite](https://github.com/modernc.org/sqlite)（纯 Go）· paho.mqtt.golang · Svelte 5 + `go:embed` 嵌入式 UI · AGPL-3.0
+Go 1.26 · `CGO_ENABLED=0` single binary · [modernc.org/sqlite](https://github.com/modernc.org/sqlite) (pure Go) · paho.mqtt.golang · Svelte 5 + `go:embed` embedded UI · AGPL-3.0
 
 ```bash
 go build -o mibee-bell ./cmd/mibee-bell
@@ -62,56 +62,61 @@ go build -o mibee-bell ./cmd/mibee-bell
 curl http://127.0.0.1:9080/healthz
 ```
 
-**管理员密码**：首次打开 Web 界面会进入「设置管理员密码」页（≥8 位，哈希落盘 config.yaml，后续在设置里随时改）；CLI 备选 `./mibee-bell hash-password` 手工填 `auth.password_hash`。未配置密码时 API 登录返回 `setup_required`，登录功能关闭。
+**Admin password**: the first time you open the web UI you land on the "Set admin password" page (≥8 characters; the hash is stored in config.yaml, and it can be changed anytime later in settings); the CLI alternative is `./mibee-bell hash-password` and filling in `auth.password_hash` by hand. While no password is configured, API login returns `setup_required` and sign-in is disabled.
 
-**初始化向导**：设密后自动弹出，四步配齐整条告警管道——建渠道（保存即发测试消息）→ 建兜底规则 → 生成推送令牌（附可复制 `curl`）→ 一键发送测试告警做端到端自检（SSE 实时确认回流）。每步可跳过，通知中心的「初始化进度」卡会持续引导直至四件套配齐。
+**Setup wizard**: pops up automatically after the password is set, and wires up the whole alert pipeline in four steps — create a channel (a test message is sent on save) → create a fallback rule → generate a push token (with a copyable `curl`) → send a test alert with one click for an end-to-end self-check (real-time confirmation flows back over SSE). Each step can be skipped; the "Setup progress" card in the Notification Center keeps guiding you until all four items are in place.
 
-**源心跳监护（dead man's switch）**：设备离线时往往什么都不再推送——给摄取令牌设一个心跳超时，源定期 `POST /api/ingest/heartbeat/<令牌>`，超时自动产生 error 级告警走正常管道（规则/静默/渠道照常生效），恢复自动配对 resolved；首次心跳前不告警。指标 `bell_heartbeat_*`。
+**Source heartbeat monitoring (dead man's switch)**: when a device goes offline it usually stops pushing anything — set a heartbeat timeout on an ingest token and have the source periodically `POST /api/ingest/heartbeat/<token>`; on timeout an error-level alert is raised automatically and travels the normal pipeline (rules/silences/channels apply as usual), and a recovery is auto-paired as resolved; no alert before the first heartbeat. Metrics: `bell_heartbeat_*`.
 
-**定时摘要（日报）**：每天设定时刻把昨日通知聚合（严重度/主要来源/严重条目）直发所选渠道——报告不过规则管道；少于 N 条自动跳过；重启不重发（当日槽位持久化）；支持「试发」即时验收。指标 `bell_digest_sent_total{channel,result}`。
+**Scheduled digest (daily report)**: every day at a set hour, yesterday's notifications are aggregated (severity breakdown / top sources / critical entries) and sent straight to the selected channel — the report bypasses the rule pipeline; it is skipped automatically when there are fewer than N items; it is never re-sent after a restart (the day's slot is persisted); a "Test send" is supported for instant verification. Metric: `bell_digest_sent_total{channel,result}`.
 
-**渠道自动巡检**：投递路径只在真实流量时才知道渠道健康——设置→系统与留存开启定时巡检（默认关，间隔下限 5 分钟），安静期也能发现凭证过期/被踢的渠道；失败/恢复自动产生自告警（同 dedup key 配对），结果写渠道卡健康点。指标 `bell_channel_checks_total{channel,result}`。
+**Automatic channel health checks**: the delivery path only learns a channel's health from real traffic — enable scheduled checks under Settings → System & retention (off by default, minimum interval 5 minutes), so that even in quiet periods you catch channels whose credentials have expired or been revoked; failure/recovery automatically raises a self-alert (paired via the same dedup key), and the result updates the health dot on the channel card. Metric: `bell_channel_checks_total{channel,result}`.
 
-## AI 能力（全部默认关闭，故障自动熔断、告警照发）
+## AI capabilities (all off by default; faults trip the circuit breaker automatically and alerts still go out)
 
-- **分诊注解**：L1 本地决策模型（编译进二进制，零外接）+ L2 云端 LLM（OpenAI 兼容端点，日预算+熔断+缓存）；摘要/标签/降级提示只注解不拦截
-- **AI 问答查询**：通知中心一句话查历史（"昨天摄像头的严重告警"）——LLM 只翻译过滤器，**永不接触告警内容**
-- **根因关联**：近期告警聚成事件簇 + 一句话最可能原因（算法簇 + 可选 LLM 注解）
-- **文案重写**：投递前 LLM 改写得简洁可执行；原文永久在库，失败回退模板
-- **管道介入（高危，ADR-036）**：AI 参与抑制/聚合/分发决策——默认全关；观察模式（shadow）先记录不执行，界面逐项红色风险提示，fail-open（AI 故障绝不吞告警），每决策全量审计（SSE + Prometheus）
-- **检测桥接预设**：任何说 Bell 打标契约的 HTTP 服务（如 NVR AI 检测）可把检测结果标签注入通知
+- **Triage annotations**: L1 local decision model (compiled into the binary, zero external calls) + L2 cloud LLM (OpenAI-compatible endpoint, daily budget + circuit breaker + cache); summaries/tags/degradation hints only annotate, never intercept
+- **AI Q&A queries**: query history in the Notification Center with one sentence ("yesterday's critical alerts from the cameras") — the LLM only translates the filter and **never touches alert content**
+- **Root-cause correlation**: recent alerts are clustered into event groups plus a one-line most-likely cause (algorithmic clustering + optional LLM annotation)
+- **Message rewriting**: before delivery, an LLM rewrites the text to be concise and actionable; the original stays in the database forever, and failures fall back to the template
+- **Pipeline intervention (high risk, ADR-036)**: AI takes part in suppress/aggregate/dispatch decisions — all off by default; shadow mode records decisions first without executing, the UI shows a red risk warning per item, fail-open (an AI fault never swallows an alert), and every decision is fully audited (SSE + Prometheus)
+- **Detection-bridging presets**: any HTTP service that speaks the Bell tagging contract (e.g. NVR AI detection) can inject its detection-result tags into notifications
 
-详见 [AI 能力路线图](docs/ai-roadmap.md) 与 [ADR](docs/decisions.md)（ADR-031/032/036/037）。
+See the [AI capability roadmap](docs/en/ai-roadmap.md) and the [ADRs](docs/en/decisions.md) (ADR-031/032/036/037) for details.
 
-## 快速验证（v0.1 设计目标）
+## Quick verification (v0.1 design goal)
 
 ```bash
 curl -X POST "http://192.0.2.10:9080/api/ingest/webhook/steward-xxxx" \
   -H "Content-Type: application/json" \
-  -d '{"type":"device_lost","severity":"warning","title":"客厅摄像头离线",
-       "body":"NVR-01 已失联 10 分钟","source_ref":"cam-livingroom"}'
+  -d '{"type":"device_lost","severity":"warning","title":"Living-room camera offline",
+       "body":"NVR-01 has been unreachable for 10 minutes","source_ref":"cam-livingroom"}'
 ```
 
-## 文档
+## Documentation
 
-全部文档中英双语：每篇顶部可切换语言，英文版在 [docs/en/](docs/en/)（术语对照见 [术语表](docs/en/glossary.md)）。
+Every document exists in English and Chinese: the language switch sits at the top of each page, and the English tree lives in [docs/en/](docs/en/) (terminology in the [glossary](docs/en/glossary.md)).
 
-**用户侧：**
+**User side:**
 
-- [用户手册](docs/user-guide.md)（安装/首装/界面导览/接入/FAQ，随发版附带）
-- [升级与迁移指南](docs/upgrade.md)（备份/升级/跨机迁移）
-- [故障排除手册](docs/troubleshooting.md)（按症状定位的展开版 runbook）
+- [User Guide](docs/en/user-guide.md) (installation / first-run setup / interface tour / ingest / FAQ; ships with every release)
+- [Upgrade & Migration Guide](docs/en/upgrade.md) (backup / upgrade / cross-machine migration)
+- [Troubleshooting Manual](docs/en/troubleshooting.md) (an expanded runbook organized by symptom)
 
-**设计与开发侧（2026-10-23 owner 评审拍板，ADR 全量见决策记录）：**
+**Design & development side (finalized at the 2026-10-23 owner review; the full ADR set is in the decision record):**
 
-- [总体架构](docs/architecture.md) · [管道设计（闸门 + L0 算法层）](docs/pipeline.md) · [渠道适配器规范](docs/channels.md)
-- [扩展架构（渠道/算法/AI 接入模型）](docs/extensibility.md) · [质量规范（TDD + 85% 覆盖率门禁）](docs/quality.md) · [Mesh 高可用设计](docs/mesh.md)
-- [数据模型与配置](docs/data-model.md)（含 PostgreSQL 可迁移约束）· [API 契约](docs/api.md) · [v0.1 任务分解](docs/roadmap-v0.1.md)
-- [接入指南](docs/ingest-guide.md)（七类摄取入口 + Bell 信封契约 + 业界系统适配矩阵）
-- [可观测性](docs/observability.md)（OTel 接入 + AI 降级契约与熔断 runbook）
-- [决策记录 ADR](docs/decisions.md) · [AI 增强路线（L0/L1/L2 + 受控介入）](docs/ai-roadmap.md) · [内嵌决策模型](docs/decision-model.md)
-- [集成指南：MiBeeNvr](docs/integrations/mibeenvr.md)（告警摄取直连 + 推荐规则包）· [多团队接入约定](docs/multi-tenant.md)
+- [Overall architecture](docs/en/architecture.md) · [Pipeline design (gates + L0 algorithm layer)](docs/en/pipeline.md) · [Channel adapter specification](docs/en/channels.md)
+- [Extensibility architecture (channel/algorithm/AI integration models)](docs/en/extensibility.md) · [Quality spec (TDD + 85% coverage gate)](docs/en/quality.md) · [Mesh high-availability design](docs/en/mesh.md)
+- [Data model & configuration](docs/en/data-model.md) (incl. PostgreSQL migration constraints) · [API contract](docs/en/api.md) · [v0.1 task breakdown](docs/en/roadmap-v0.1.md)
+- [Ingest Guide](docs/en/ingest-guide.md) (seven ingest endpoint types + the Bell envelope contract + an adaptation matrix for industry systems)
+- [Observability](docs/en/observability.md) (OTel integration + the AI degradation contract and circuit-breaker runbook)
+- [Decision records (ADR)](docs/en/decisions.md) · [AI enhancement roadmap (L0/L1/L2 + controlled intervention)](docs/en/ai-roadmap.md) · [Embedded decision model](docs/en/decision-model.md)
+- [Integration guide: MiBeeNvr](docs/en/integrations/mibeenvr.md) (direct alert ingest + recommended rule pack) · [Multi-team access conventions](docs/en/multi-tenant.md)
 
 ## License
 
-AGPL-3.0（与 MiBeeNvr / MiBeeSteward 一致）
+Dual-licensed. Copyright (c) Mi-Bee Studio.
+
+- **AGPL-3.0-only** — the default for everyone: use it, modify it, self-host it, redistribute it. Any modification you distribute must stay AGPL-3.0 and open.
+- **Commercial / OEM license** — embedding MiBeeBell (or derivatives) into closed-source firmware, appliances or products is **reserved to the copyright holder** and is not granted by AGPL. Third parties need prior written approval from Mi-Bee Studio — open a GitHub issue labeled `licensing` to start that conversation.
+
+By contributing you agree that your contributions are licensed under AGPL-3.0-only and may additionally be relicensed by the copyright holder under the commercial terms above.

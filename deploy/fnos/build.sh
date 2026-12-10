@@ -8,7 +8,7 @@
 set -euo pipefail
 
 VERSION="${1:-0.1.0}"
-# Target architecture: "arm64" (fnOS platform=arm — aarch64 NAS, the R4S
+# Target architecture: "arm64" (fnOS platform=arm — aarch64 NAS (e.g. NanoPi-R4S class box), the
 # class) or "amd64" (fnOS platform=x86). fnpack accepts platform values
 # x86 / arm / loongarch / risc-v / all.
 ARCH="${FNOS_ARCH:-arm64}"
@@ -51,7 +51,7 @@ cp "${HERE}/ICON.PNG" "${HERE}/ICON_256.PNG" "${OUT}/"
 # bello_* matches app/ui/config's icon pattern. bell_* aliases keep legacy
 # registrations working after in-place upgrades: fnOS snapshots ui/config's
 # icon path at install time and never re-reads it, so a renamed pattern on a
-# box registered with the old name 404s the desktop icon (R4S lesson,
+# box registered with the old name 404s the desktop icon (a real-box lesson,
 # 2026-10-31) until the app is fully reinstalled.
 cp "${HERE}/app/ui/images/bello_64.png" "${HERE}/app/ui/images/bello_256.png" "${OUT}/app/ui/images/"
 cp "${HERE}/app/ui/images/bello_64.png" "${OUT}/app/ui/images/bell_64.png"

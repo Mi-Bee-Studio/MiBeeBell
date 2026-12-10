@@ -60,4 +60,4 @@ MinConfidence 0.8；tier-2 云端仅在 tier-1 置信度不足且预算允许时
 - 后续候选（未排期）：按标签条件路由的规则表达式、correlate 事件树跨源扩展（网络设备联动）、
   nl-query 多轮追问、rewrite 按渠道差异化风格。
 - 验收口径：全关时行为与 v0.1.2 完全一致（回归钉死）；任一 gate 开启后 shadow 统计可见；
-  fail-open 注入演练（杀掉分析器服务，通知照发）——均已实测过（R4S shadow E2E + DNS 故障降级）。
+  fail-open 注入演练（杀掉分析器服务，通知照发）——均已实测过（真机 shadow E2E + DNS 故障降级）。

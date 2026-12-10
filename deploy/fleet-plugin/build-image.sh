@@ -4,7 +4,7 @@
 # 前置：WSL 已构建 build/mibee-bell-linux-amd64（GOOS=linux GOARCH=amd64
 # CGO_ENABLED=0，含 go:embed 的 web/dist）。
 #
-# 用法（在能免密操作 incus 的宿主上执行，如 n100-server）：
+# 用法（在能免密操作 incus 的宿主上执行）：
 #   ./build-image.sh <宿主上二进制路径> [别名]     # 默认别名 mibeebell-test
 #
 # 流程：起临时 debian/13 构建容器 → 推入二进制与 unit → 提交 → 停止 →
