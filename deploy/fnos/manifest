@@ -1,7 +1,7 @@
 appname               = mibee-bell
 version               = 0.1.0
 display_name          = MiBeeBell
-desc                  = MiBee ecosystem alert center: ingest (MQTT/webhook/Alertmanager/Bark) -> dedup/cooldown/silence/escalate -> channels (WeCom/DingTalk/Feishu/TG/SMTP...) + MiBee Scout.
+desc                  = Lightweight self-hosted alert hub: ingest (MQTT/webhook/Alertmanager/PagerDuty/Grafana/Bark) -> dedup/cooldown/silence/escalate -> 16 channels (WeCom/DingTalk/Feishu/TG/SMTP/Bark/ntfy/...).
 platform              = arm
 source                = thirdparty
 maintainer            = Mi-Bee Studio

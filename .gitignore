@@ -6,6 +6,7 @@
 coverage.out
 /dist/
 /web/node_modules/
+/node_modules/
 *.log
 config.local.yaml
 bin/

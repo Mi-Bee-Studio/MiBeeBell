@@ -22,9 +22,13 @@
 #   BELL_RELEASES_FEED  releases atom feed (fallback when the API is rate-limited)
 set -eu
 
-REPO_RELEASES="https://github.com/mickeyzzc/releases/releases/download"
-REPO_API="https://api.github.com/repos/mickeyzzc/releases/releases?per_page=100"
-REPO_FEED="https://github.com/mickeyzzc/releases/releases.atom"
+# Release source. Releases published before the repository was made public live
+# in the legacy `mickeyzzc/releases` repo — point BELL_DOWNLOAD_BASE /
+# BELL_RELEASES_API / BELL_RELEASES_FEED at it (or pass --version) to install
+# those; the defaults below are the project's own releases.
+REPO_RELEASES="https://github.com/Mi-Bee-Studio/MiBeeBell/releases/download"
+REPO_API="https://api.github.com/repos/Mi-Bee-Studio/MiBeeBell/releases?per_page=100"
+REPO_FEED="https://github.com/Mi-Bee-Studio/MiBeeBell/releases.atom"
 
 version="${BELL_VERSION:-}"
 port="${BELL_PORT:-9080}"

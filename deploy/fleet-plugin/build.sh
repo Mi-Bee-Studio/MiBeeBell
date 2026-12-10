@@ -8,7 +8,7 @@ cd "$(dirname "$0")"
 
 VERSION=$(grep -E '^version:' manifest.yaml | awk '{print $2}')
 OUT="bell-${VERSION}.fleetplugin"
-FLEET_PACK="${FLEET_PACK:-/d/Repository/github.com/mickeyzzc/incus-fleet/scripts/pack-plugin.sh}"
+FLEET_PACK="${FLEET_PACK:-$(command -v pack-plugin.sh || true)}"
 
 if [ -x "$FLEET_PACK" ] || [ -f "$FLEET_PACK" ]; then
   bash "$FLEET_PACK" "$(pwd)" "$OUT"
