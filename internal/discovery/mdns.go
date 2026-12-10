@@ -1,5 +1,5 @@
 // Package discovery implements the LAN ecosystem discovery contract the
-// MiBee Scout app defines (LAN discovery contract): a well-known HTTP identity
+// The LAN discovery contract defines a well-known HTTP identity
 // endpoint for subnet-scan classification and an mDNS service registration
 // so a single scan identifies every service type.
 package discovery

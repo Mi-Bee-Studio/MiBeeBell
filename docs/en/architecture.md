@@ -3,7 +3,7 @@
 [中文](../architecture.md) | **English**
 
 > Status: **DESIGN-DRAFT** — discuss and finalize first, then build. Companions: [Pipeline design](pipeline.md) · [Channel specification](channels.md) · [Data model](data-model.md) · [API contract](api.md) · [Decision records](decisions.md) · [v0.1 task breakdown](roadmap-v0.1.md)
-> Basis: project-initiation survey (2026-10-22, internal archive) §4–§6
+> Basis: project-initiation survey (2026-10-22) §4–§6
 
 ## 1. One-sentence architecture
 
@@ -27,7 +27,7 @@ flowchart LR
         P2 --> P3[dedup<br/>merged ×N]
         P3 --> P4[cooldown window<br/>rule × source × source_ref<br/>re-open after resolved → deferred send at expiry]
         P4 --> P5[escalation timer<br/>persistent · cancellable by resolved]
-        P5 -.L0 enhancement.-> P6[EWMA baseline · simagg signature aggregation<br/>common-cause grouping · dependency suppression]
+        P5 -. L0 enhancement .-> P6[EWMA baseline · simagg signature aggregation<br/>common-cause grouping · dependency suppression]
     end
     P --> R[i18n template rendering<br/>zh-CN / en-US]
     R --> D[Dispatcher dispatch queue<br/>per-channel token bucket]

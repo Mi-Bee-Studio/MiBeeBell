@@ -19,12 +19,12 @@
 
 轻量自托管告警通知中心（MiBee 生态的通知中枢）：**事件进（通用 Webhook / MQTT / Alertmanager 兼容 / PagerDuty Events v2 兼容 / Grafana 原生 / 简单 JSON（ntfy·Gotify 形）/ Bark 兼容路由——七类入口见 [接入指南](docs/ingest-guide.md)）→ 去抖 / 冷却 / 升级 / 静默 → 通知出（国内外多渠道）**。
 
-> 状态：立项于 2026-10-23，**v0.2.0 已发布（2026-11-11，见 Releases）**。开源整备已完成（泄密清理 / 历史收敛 / CI 门禁）。
-> 立项依据：2026-10-22 全网调研与自建评估（内部存档）。
+> 状态：立项于 2026-10-23，**v0.2.1 已发布（2026-12-10，首个公开版本，见 Releases）**。
+> 立项依据：2026-10-22 全网调研与自建评估。
 
 ## 为什么是 MiBeeBell（生存位）
 
-2026-10 全网调研结论：没有任何一个开源项目同时占据以下位置——
+2026-10 全网调研结论（对比快照已于 2026-12 复核，范围限单二进制自托管形态）：没有任何一个开源项目同时占据以下位置——
 
 | 能力 | ntfy | Gotify | 夜莺 | Alertmanager | **MiBeeBell** |
 |---|---|---|---|---|---|
@@ -50,7 +50,7 @@
 | **v0.1** | MQTT + 通用 webhook + Alertmanager 兼容 + Bark 兼容路由摄取；企微/钉钉/飞书/SMTP + Telegram/Slack/Discord 渠道；dedup/cooldown/silence；L0 算法层全量；SQLite 历史 + SSE + 嵌入式 UI（规则/渠道/历史） | 摄像头离线 → 企微/TG 收到且不重复轰炸；树莓派 3B 常驻内存 < 80MB；30 秒 30 条移动侦测 → 1 条聚合通知 |
 | **v0.2** | escalation 升级链；Bark/ntfy/Pushover 渠道；通知中心 API（任意客户端可拉取通知与已读状态）；渠道级出站代理；/metrics | 外部客户端拉取到通知并可标记已读；国内实例经代理发 TG 成功 |
 | **v0.3** | 付费 critical 通道（Twilio/PagerDuty/Opsgenie）；企微应用消息；LINE Messaging API；AI 增强包（~~L1 嵌入聚类~~ → **已提前落地为 L1 System One 决策模型：内嵌蒸馏学生 + 远端 laya 双形态**；L2 LLM 摘要走 openai_compat） | 国内外全渠道；海外渠道真机可达；AI 熔断演练通过（**已落地**：analyzer 级熔断/隔离/标注 + OTel 全链 trace，见 [可观测性文档](docs/observability.md)） |
-| **v1.0** | 通知分组按人路由、多 Bell 联邦、中英双语文档、GitHub Release + Docker + install.sh（**发布面已落地**：三架构镜像 + 校验型一键安装脚本，见[用户手册 §1](docs/user-guide.md)）；**转公开**（P2 按 [P2 设计讨论稿](docs/p2-design.md) owner 评审结论已落地：按人订阅 M0+M1（订阅层扇出/免打扰汇总/升级链 @人/按人视图，[api.md §2.9](docs/api.md)）、联邦 M0（bell-forward 转发渠道，[multi-tenant.md](docs/multi-tenant.md) 联邦节）、PWA M0（manifest+页面内浏览器通知+深链）；联邦 M1（跨站静默，已落地）已并入；PWA M1（离线推送）裁定挪 v0.3——HTTPS 画像维持现状，移动端离线推送由 ntfy/Bark 渠道覆盖） | 国内外用户零成本起步 |
+| **v1.0** | 通知分组按人路由、多 Bell 联邦、中英双语文档、GitHub Release + Docker + install.sh（**发布面已落地**：三架构镜像 + 校验型一键安装脚本，见[用户手册 §1](docs/user-guide.md)）；✅ **转公开已达成（2026-12-10 开源）**（P2 按 [P2 设计讨论稿](docs/p2-design.md) owner 评审结论已落地：按人订阅 M0+M1（订阅层扇出/免打扰汇总/升级链 @人/按人视图，[api.md §2.9](docs/api.md)）、联邦 M0（bell-forward 转发渠道，[multi-tenant.md](docs/multi-tenant.md) 联邦节）、PWA M0（manifest+页面内浏览器通知+深链）；联邦 M1（跨站静默，已落地）已并入；PWA M1（离线推送）裁定挪 v0.3——HTTPS 画像维持现状，移动端离线推送由 ntfy/Bark 渠道覆盖） | 国内外用户零成本起步 |
 
 ## 技术栈
 

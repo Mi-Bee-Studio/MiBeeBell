@@ -3,7 +3,7 @@
 **中文** | [English](en/architecture.md)
 
 > 状态：**DESIGN-DRAFT** —— 先讨论定稿，再开发。配套：[管道设计](pipeline.md) · [渠道规范](channels.md) · [数据模型](data-model.md) · [API 契约](api.md) · [决策记录](decisions.md) · [v0.1 任务分解](roadmap-v0.1.md)
-> 依据：立项调研（2026-10-22，内部存档）§4–§6
+> 依据：立项调研（2026-10-22）§4–§6
 
 ## 1. 一句话架构
 
@@ -27,7 +27,7 @@ flowchart LR
         P2 --> P3[dedup 去抖聚合<br/>×N 合并]
         P3 --> P4[cooldown 冷却窗口<br/>rule × source × source_ref<br/>恢复后复发 → 期满补发]
         P4 --> P5[escalation 升级计时<br/>持久化 · 可被 resolved 取消]
-        P5 -.L0 增强.-> P6[EWMA 基线 · simagg 签名聚合<br/>共因归并 · 依赖抑制]
+        P5 -. L0 增强 .-> P6[EWMA 基线 · simagg 签名聚合<br/>共因归并 · 依赖抑制]
     end
     P --> R[i18n 模板渲染<br/>zh-CN / en-US]
     R --> D[分发器 dispatch queue<br/>per-channel 令牌桶]

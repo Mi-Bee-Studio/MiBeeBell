@@ -19,12 +19,12 @@
 
 A lightweight self-hosted alert hub (the notification backbone of the MiBee ecosystem): **events in (generic Webhook / MQTT / Alertmanager-compatible / PagerDuty Events v2-compatible / Grafana native / simple JSON (ntfy·Gotify shape) / Bark-compatible route — seven ingest endpoint types, see the [Ingest Guide](docs/en/ingest-guide.md)) → dedup / cooldown / escalation / silence → notifications out (multi-channel for China and abroad)**.
 
-> Status: the project kicked off on 2026-10-23; **v0.2.0 has been released (2026-11-11, see Releases)**. Open-source preparation is complete (leak cleanup / history convergence / CI gating).
-> Rationale: the 2026-10-22 internet-wide survey and build-it-ourselves assessment (internal archive).
+> Status: the project kicked off on 2026-10-23; **v0.2.1 has been released (2026-12-10, the first public release — see Releases)**.
+> Rationale: the 2026-10-22 internet-wide survey and build-it-ourselves assessment.
 
 ## Why MiBeeBell (the survival niche)
 
-Conclusion of the 2026-10 internet-wide survey: no open-source project simultaneously occupies all of the following positions —
+Conclusion of the 2026-10 internet-wide survey (re-checked 2026-12; comparison limited to single-binary self-hosted shapes): no open-source project simultaneously occupies all of the following positions —
 
 | Capability | ntfy | Gotify | Nightingale | Alertmanager | **MiBeeBell** |
 |---|---|---|---|---|---|
@@ -50,7 +50,7 @@ Meanwhile, the space is in a window of turmoil: Opsgenie has announced it shuts 
 | **v0.1** | MQTT + generic webhook + Alertmanager-compatible + Bark-compatible-route ingest; WeCom/DingTalk/Feishu/SMTP + Telegram/Slack/Discord channels; dedup/cooldown/silence; the full L0 algorithm layer; SQLite history + SSE + embedded UI (rules/channels/history) | Camera goes offline → WeCom/TG receive it without duplicate spam; Raspberry Pi 3B resident memory < 80MB; 30 motion-detection alerts in 30 seconds → 1 aggregated notification |
 | **v0.2** | escalation chains; Bark/ntfy/Pushover channels; notification center API (any client can pull notifications and read state); per-channel outbound proxy; /metrics | An external client pulls notifications and marks them read; a China-side instance sends to TG successfully via proxy |
 | **v0.3** | Paid critical channels (Twilio/PagerDuty/Opsgenie); WeCom app messages; LINE Messaging API; AI enhancement pack (~~L1 embedded clustering~~ → **delivered early as the L1 System One decision model: embedded distilled student + remote laya, two form factors**; L2 LLM summaries via openai_compat) | Full channel coverage domestic and abroad; overseas channels reachable from real devices; AI circuit-breaker drill passes (**already landed**: analyzer-level circuit breaker/isolation/annotation + OTel end-to-end tracing, see the [observability doc](docs/en/observability.md)) |
-| **v1.0** | Notification grouping with per-person routing, multi-Bell federation, bilingual Chinese/English docs, GitHub Release + Docker + install.sh (**the release surface has landed**: three-architecture images + a checksum-verifying one-step install script, see [User Guide §1](docs/en/user-guide.md)); **going public** (P2 has landed per the owner review of the [P2 design discussion draft](docs/en/p2-design.md): per-person subscriptions M0+M1 (subscription-layer fan-out / quiet-hours summaries / escalation @persons / per-person views, [api.md §2.9](docs/en/api.md)), federation M0 (the bell-forward channel, federation section of [multi-tenant.md](docs/en/multi-tenant.md)), and PWA M0 (manifest + in-page browser notifications + deep links); federation M1 (cross-site silences) has landed; PWA M1 (offline push) is deferred to v0.3 — the HTTPS posture stays as-is (plain-LAN HTTP), and mobile offline push is covered by the ntfy/Bark channels) | Zero-cost onboarding for users in China and abroad |
+| **v1.0** | Notification grouping with per-person routing, multi-Bell federation, bilingual Chinese/English docs, GitHub Release + Docker + install.sh (**the release surface has landed**: three-architecture images + a checksum-verifying one-step install script, see [User Guide §1](docs/en/user-guide.md)); ✅ **going public — done (open-sourced 2026-12-10)** (P2 has landed per the owner review of the [P2 design discussion draft](docs/en/p2-design.md): per-person subscriptions M0+M1 (subscription-layer fan-out / quiet-hours summaries / escalation @persons / per-person views, [api.md §2.9](docs/en/api.md)), federation M0 (the bell-forward channel, federation section of [multi-tenant.md](docs/en/multi-tenant.md)), and PWA M0 (manifest + in-page browser notifications + deep links); federation M1 (cross-site silences) has landed; PWA M1 (offline push) is deferred to v0.3 — the HTTPS posture stays as-is (plain-LAN HTTP), and mobile offline push is covered by the ntfy/Bark channels) | Zero-cost onboarding for users in China and abroad |
 
 ## Tech stack
 

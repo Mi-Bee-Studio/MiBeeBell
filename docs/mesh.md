@@ -21,7 +21,7 @@ flowchart TB
         STE[MiBeeSteward / 任意 webhook] -- "调用方配 2+ Bell 端点" --> B1 & B2
     end
     subgraph mesh[Mesh 2–5 节点 · memberlist SWIM gossip]
-        B1[Bell A 家庭主机<br/>全量管道+SQLite] <-.心跳/claim/silences 同步.-> B2[Bell B NAS<br/>全量管道+SQLite]
+        B1[Bell A 家庭主机<br/>全量管道+SQLite] <-. 心跳/claim/silences 同步 .-> B2[Bell B NAS<br/>全量管道+SQLite]
         B2 <-.-> B3[Bell C VPS<br/>全量管道+SQLite]
     end
     B1 & B2 & B3 --> CH[各自独立渠道配置<br/>（任一节点活着就能通知）]

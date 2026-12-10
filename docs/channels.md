@@ -26,7 +26,7 @@ func Register(typeName string, f Factory)
 - 每渠道独立配置 `proxy` / `timeout`（默认 10s）——国内实例发 Telegram 走渠道级出站代理（调研 §5.4）。
 - 凭证字段（key/token/secret/webhook url）由 store 层加密，适配器收到的是解密后配置。
 
-## 2. v0.1 渠道名单（8 个，见 decisions.md OPEN-8 确认）
+## 2. v0.1 渠道名单（8 个，见 decisions.md ADR-021）
 
 | type | 渠道 | 限速声明（默认） | 备注 |
 |---|---|---|---|

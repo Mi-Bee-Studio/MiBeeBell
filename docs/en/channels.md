@@ -26,7 +26,7 @@ Constraints:
 - Each channel independently configures `proxy` / `timeout` (default 10s) — a China-based instance sends Telegram through a channel-level outbound proxy (survey §5.4).
 - Credential fields (key/token/secret/webhook url) are encrypted by the store layer; adapters receive the decrypted configuration.
 
-## 2. v0.1 channel list (8 channels, confirmed in decisions.md OPEN-8)
+## 2. v0.1 channel list (8 channels, confirmed in decisions.md ADR-021)
 
 | type | Channel | Rate-limit declaration (default) | Notes |
 |---|---|---|---|

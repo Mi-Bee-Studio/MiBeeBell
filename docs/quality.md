@@ -55,7 +55,7 @@ flowchart LR
     TAG[tag v*] --> REL[job4 release\ngoreleaser draft]
 ```
 
-分支保护（转公开前配置）：PR 必须 CI 全绿 + squash merge（mibee-docs 同款治理）。
+分支保护（公开仓已可配置，待 owner 开启）：PR 必须 CI 全绿 + squash merge（mibee-docs 同款治理）。
 
 ## 4. 测试策略分层
 

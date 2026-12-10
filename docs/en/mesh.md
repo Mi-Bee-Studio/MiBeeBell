@@ -21,7 +21,7 @@ flowchart TB
         STE[MiBeeSteward / any webhook] -- "the caller configures 2+ Bell endpoints" --> B1 & B2
     end
     subgraph mesh[Mesh of 2–5 nodes · memberlist SWIM gossip]
-        B1[Bell A home server<br/>full pipeline+SQLite] <-.heartbeat/claim/silences sync.-> B2[Bell B NAS<br/>full pipeline+SQLite]
+        B1[Bell A home server<br/>full pipeline+SQLite] <-. heartbeat/claim/silences sync .-> B2[Bell B NAS<br/>full pipeline+SQLite]
         B2 <-.-> B3[Bell C VPS<br/>full pipeline+SQLite]
     end
     B1 & B2 & B3 --> CH[independent channel config per node<br/>(any live node can notify)]
