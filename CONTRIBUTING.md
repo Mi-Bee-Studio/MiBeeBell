@@ -22,7 +22,7 @@ below. Read this before opening a PR.
 
 ## Development setup
 
-Requirements: Go 1.26+, Node 20+ (only if you touch `web/`).
+Requirements: Go 1.27+, Node 20+ (only if you touch `web/`).
 
 ```bash
 go build -o mibee-bell ./cmd/mibee-bell

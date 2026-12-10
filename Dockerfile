@@ -6,7 +6,7 @@
 # the built-in frontend covers everything used here, and pulling the
 # external frontend image fails behind many registry mirrors.
 
-FROM --platform=$BUILDPLATFORM golang:1.26-alpine AS build
+FROM --platform=$BUILDPLATFORM golang:1.27-alpine AS build
 ARG TARGETOS TARGETARCH TARGETVARIANT
 ARG VERSION=dev
 # regional mirror if proxy.golang.org is slow: --build-arg GOPROXY=https://goproxy.cn,direct

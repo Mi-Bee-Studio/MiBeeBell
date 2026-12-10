@@ -54,7 +54,7 @@ Meanwhile, the space is in a window of turmoil: Opsgenie has announced it shuts 
 
 ## Tech stack
 
-Go 1.26 · `CGO_ENABLED=0` single binary · [modernc.org/sqlite](https://github.com/modernc.org/sqlite) (pure Go) · paho.mqtt.golang · Svelte 5 + `go:embed` embedded UI · AGPL-3.0
+Go 1.27 · `CGO_ENABLED=0` single binary · [modernc.org/sqlite](https://github.com/modernc.org/sqlite) (pure Go) · paho.mqtt.golang · Svelte 5 + `go:embed` embedded UI · AGPL-3.0
 
 ```bash
 go build -o mibee-bell ./cmd/mibee-bell

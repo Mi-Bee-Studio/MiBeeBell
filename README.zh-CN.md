@@ -54,7 +54,7 @@
 
 ## 技术栈
 
-Go 1.26 · `CGO_ENABLED=0` 单二进制 · [modernc.org/sqlite](https://github.com/modernc.org/sqlite)（纯 Go）· paho.mqtt.golang · Svelte 5 + `go:embed` 嵌入式 UI · AGPL-3.0
+Go 1.27 · `CGO_ENABLED=0` 单二进制 · [modernc.org/sqlite](https://github.com/modernc.org/sqlite)（纯 Go）· paho.mqtt.golang · Svelte 5 + `go:embed` 嵌入式 UI · AGPL-3.0
 
 ```bash
 go build -o mibee-bell ./cmd/mibee-bell
