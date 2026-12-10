@@ -439,7 +439,7 @@
       <div class="field-grid" style="margin-top:8px">
         <div>
           <label class="lbl" for="lf13">{t(lang, 'baseUrl')}<span class="req">*</span></label>
-          <input id="lf13" bind:value={ai.decision.base_url} placeholder="http://192.168.1.10:8000" />
+          <input id="lf13" bind:value={ai.decision.base_url} placeholder="http://192.0.2.10:8000" />
         </div>
         <div>
           <label class="lbl" for="lf14">{t(lang, 'model')}</label>

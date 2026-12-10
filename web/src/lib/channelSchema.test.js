@@ -13,7 +13,6 @@ describe('channelSchemas required keys match backend factories', () => {
     slack_webhook: ['url'],
     discord_webhook: ['url'],
     smtp: ['host', 'from', 'to'],
-    scout: [],
     bark: ['key'],
     ntfy: ['topic'],
     pushover: ['token', 'user'],

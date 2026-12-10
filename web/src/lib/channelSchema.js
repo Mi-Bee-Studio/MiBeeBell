@@ -87,14 +87,6 @@ export const channelSchemas = {
       { key: 'password', type: 'secret', label: { zh: '密码 / 授权码（可选）', en: 'Password / auth code (optional)' } },
     ],
   },
-  scout: {
-    icon: 'smartphone',
-    label: { zh: '蜂探 App', en: 'MiBee Scout' },
-    desc: { zh: '投递到蜂探通知中心（随通知表落库）', en: 'Deliver to the Scout notification center (stored in the notifications table)' },
-    fields: [
-      { key: 'name', type: 'text', label: { zh: '站点名（可选）', en: 'Site name (optional)' }, placeholder: 'scout' },
-    ],
-  },
   bark: {
     icon: 'bell',
     label: { zh: 'Bark (iOS)', en: 'Bark (iOS)' },

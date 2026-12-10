@@ -277,7 +277,7 @@
         ← {t(lang, 'wizRepickType')}
       </button>
       <label class="lbl" for="wz-ch-name">{t(lang, 'wizChannelName')}<span class="req">*</span></label>
-      <input id="wz-ch-name" bind:value={chName} placeholder="scout" />
+      <input id="wz-ch-name" bind:value={chName} placeholder="ops-ntfy" />
       {#each schemaFor(chPicked)?.fields ?? [] as f}
         <label class="lbl" for="wz-fld-{f.key}">{fieldLabel(f, lang)}{#if f.required}<span class="req">*</span>{/if}</label>
         <input id="wz-fld-{f.key}"
