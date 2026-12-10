@@ -1,6 +1,6 @@
 appname               = mibee-bell
 version               = 0.1.0
-display_name          = MiBeeBell
+display_name          = 蜂铃 MiBeeBell
 desc                  = Lightweight self-hosted alert hub: ingest (MQTT/webhook/Alertmanager/PagerDuty/Grafana/Bark) -> dedup/cooldown/silence/escalate -> 16 channels (WeCom/DingTalk/Feishu/TG/SMTP/Bark/ntfy/...).
 platform              = arm
 source                = thirdparty
