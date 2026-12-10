@@ -1,0 +1,83 @@
+# Changelog
+
+All notable changes to this project are documented here. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
+[semantic versioning](https://semver.org/).
+
+## [Unreleased]
+
+### Changed
+
+- Channel picker no longer offers the reserved `scout` ecosystem channel; the
+  backend keeps it registered so existing configurations keep working.
+- Documentation and marketing copy no longer reference a mobile app — the
+  project has no app plan. Mobile delivery is covered by Bark / ntfy / Pushover.
+- README positioning tightened to "lightweight self-hosted alert hub"; the
+  competitor table and the Opsgenie end-of-service date are corrected.
+- `install.sh` downloads from the project's own releases by default.
+- Repository hygiene: build/agent-specific paths and `node_modules` caches are
+  no longer tracked; example addresses in docs/tests use documentation ranges.
+
+### Added
+
+- `SECURITY.md`, `CONTRIBUTING.md`, `CODE_OF_CONDUCT.md`, this changelog, and
+  issue/PR templates.
+
+## [0.2.0] — 2026-11-11
+
+### Added
+
+- **Per-person subscriptions**: a subscription layer after the gates — rules
+  decide *whether* to alert, subscriptions decide *who, where, when* receives
+  it. Quiet hours (crossing midnight) with deferred summaries, `critical`
+  pass-through, recovery pairing, per-person views, and per-subscriber
+  destinations with independent health.
+- **Escalation to a person**: `escalate_to` accepts `@subscription`, calling
+  that person on their own destination and bypassing quiet hours.
+- **Federation M0/M1**: `bell-forward` channel pushes already-notified events
+  to an aggregator (zero changes on the aggregator side); members accept
+  cross-site silence pushes (TLS + origin allow-list + duration cap, default
+  off) and the aggregator shows a per-site overview card.
+- **Ecosystem discovery**: mDNS `_mibee-bell._tcp` (hand-written RFC 6762
+  responder) and `/.well-known/mibee-service` with a stable device id.
+- **PWA M0**: manifest, no-cache service worker, in-page browser notifications
+  and notification deep links.
+- **AI annotation extensions**: text rewrite, root-cause correlation,
+  natural-language history query, and detection-bridge presets.
+- Per-source heartbeat (dead man's switch), scheduled daily digest, and
+  scheduled channel health checks were completed in this cycle.
+
+### Fixed
+
+- Cooldown no longer swallows "recovered, then failed again"; re-opened alerts
+  are deferred to the end of the window and delivered.
+- Recovery notifications are a complete path: rendered as `✅ resolved`,
+  carry `dedup_key`, close PagerDuty/Opsgenie incidents, follow the alert's
+  escalation targets, and are excluded from alert/critical counts.
+- Retention no longer gets stuck on foreign-key children.
+- `GET` requests without a password hash no longer dead-lock first-run setup.
+
+## [0.1.2] — 2026-11-04
+
+### Added
+
+- Release surface: three-architecture container images, checksum-verifying
+  `install.sh`, fnOS packages for arm64/amd64, bilingual documentation set.
+- Setup wizard, setup-password page, and an end-to-end self-check.
+
+## [0.1.1] — 2026-11-04
+
+### Added
+
+- Automated release pipeline (tag → lint/test/coverage → cross-platform
+  binaries → fnOS packages → published release assets).
+
+## [0.1.0] — 2026-11-04
+
+### Added
+
+- First release: seven ingest endpoints (generic webhook, Alertmanager,
+  PagerDuty Events v2, Grafana, simple JSON, Bark-compatible route, MQTT);
+  dedup / cooldown / silence / escalation pipeline; L0 algorithms; SQLite
+  history + SSE + embedded Web UI; eight channels (WeCom, DingTalk, Feishu,
+  SMTP, Telegram, Slack, Discord, generic webhook); single static binary.
