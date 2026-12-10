@@ -1,0 +1,30 @@
+#!/bin/sh
+# postinst: create the service account and data dir, then register the unit.
+# The first start runs zero-config; the web setup flow writes bell.yaml into
+# /var/lib/mibee-bell (the unit runs with ProtectSystem=strict, so the config
+# lives in the data dir).
+set -e
+
+case "$1" in
+  configure)
+    if ! getent group bell >/dev/null; then
+      addgroup --system bell
+    fi
+    if ! getent passwd bell >/dev/null; then
+      adduser --system --ingroup bell --home /var/lib/mibee-bell \
+        --no-create-home --shell /usr/sbin/nologin bell
+    fi
+    install -d -o bell -g bell /var/lib/mibee-bell
+
+    if command -v systemctl >/dev/null 2>&1; then
+      systemctl daemon-reload >/dev/null || true
+      # Restart on upgrade only if it was running; first install just enables.
+      if systemctl is-active --quiet mibee-bell; then
+        systemctl restart mibee-bell || true
+      fi
+      systemctl enable mibee-bell >/dev/null || true
+    fi
+    ;;
+esac
+
+exit 0

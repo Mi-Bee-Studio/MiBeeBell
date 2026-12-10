@@ -177,12 +177,58 @@ jobs:
           # runner 为一次性环境，导入的证书随其配置目录自然销毁；显式兜底清理：
           rm -rf "$HOME/.fnpack" "$HOME/.config/fnpack" 2>/dev/null || true
 
-      - name: Attach fpk packages + install.sh to the Release
+      # ---- 原生 Linux 包（deb/rpm，MiBeeNvr release.yml 同款产线）-------------
+      # nfpm 从一份 spec 双格式双架构出包；dpkg-deb/rpm 上传前自检元数据。
+      - name: Build Linux packages (deb/rpm)
+        run: |
+          go install github.com/goreleaser/nfpm/v2/cmd/nfpm@v2.48.0
+          export PATH="$(go env GOPATH)/bin:$PATH"
+          VER="${GITHUB_REF_NAME#v}"
+          mkdir -p pkgstage
+          for ARCH in amd64 arm64; do
+            BIN=$(find dist -type f -name "mibee-bell-${ARCH}" | head -1)
+            [ -n "$BIN" ] || { echo "::error::dist 里找不到 ${ARCH} 二进制"; exit 1; }
+            cp "$BIN" pkgstage/mibee-bell
+            sed -e "s/__VERSION__/${VER}/g" -e "s/__ARCH__/${ARCH}/g" \
+              deploy/packaging/nfpm.yaml > pkgstage/nfpm.yaml
+            nfpm package -f pkgstage/nfpm.yaml -p deb \
+              -t "mibee-bell_${VER}-1_${ARCH}.deb"
+            RPMARCH=$([ "$ARCH" = "amd64" ] && echo x86_64 || echo aarch64)
+            nfpm package -f pkgstage/nfpm.yaml -p rpm \
+              -t "mibee-bell-${VER}-1.${RPMARCH}.rpm"
+          done
+          dpkg-deb -f mibee-bell_${VER}-1_amd64.deb Package Version Architecture
+          dpkg-deb --info "mibee-bell_${VER}-1_amd64.deb" postinst >/dev/null
+          ls -la mibee-bell_*.deb mibee-bell-*.rpm
+
+      # ---- 发布资产与校验和（MiBeeNvr 同款：checksums 全量 + ed25519 签名降级）
+      # RELEASE_SIGNING_KEY 未设置时 checksums.txt 照常上传（无签名）——
+      # 缺 secret 永不阻塞发版（NVR 同策略）。签名可用时由 internal 侧公钥校验。
+      - name: Attach release assets + checksums (+ signature if key present)
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          SIGNING_KEY: ${{ secrets.RELEASE_SIGNING_KEY }}
         run: |
           VER="${GITHUB_REF_NAME#v}"
-          gh release upload "v${VER}" deploy/fnos/out/*.fpk docs/user-guide.md deploy/install.sh --clobber
+          BINARIES=$(find dist -type f \( -name "mibee-bell-*" -o -name "mibee-bell-windows-amd64.exe" \))
+          # 全量校验和覆盖所有发布资产（goreleaser 的 checksums 只覆盖二进制）
+          sha256sum $BINARIES \
+            deploy/fnos/out/*.fpk mibee-bell_*.deb mibee-bell-*.rpm \
+            docs/user-guide.md deploy/install.sh > checksums.txt
+          cat checksums.txt
+          if [ -n "${SIGNING_KEY}" ]; then
+            printf '%s' "$SIGNING_KEY" | base64 -d > "$RUNNER_TEMP/release-signing.key"
+            openssl pkeyutl -sign -inkey "$RUNNER_TEMP/release-signing.key" \
+              -rawin -in checksums.txt -out checksums.txt.sig
+            rm -f "$RUNNER_TEMP/release-signing.key"
+            echo "checksums.txt.sig created"
+          else
+            echo "::warning::RELEASE_SIGNING_KEY secret not set — checksums.txt uploaded WITHOUT ed25519 signature"
+          fi
+          rm -rf pkgstage
+          ASSETS=(deploy/fnos/out/*.fpk mibee-bell_*.deb mibee-bell-*.rpm checksums.txt docs/user-guide.md deploy/install.sh)
+          [ -f checksums.txt.sig ] && ASSETS+=(checksums.txt.sig)
+          gh release upload "v${VER}" "${ASSETS[@]}" --clobber
 
       # 容器镜像：X.Y.Z / X.Y / latest 三标签。GHCR 包首次推送后默认私有，
       # 需 owner 在包设置里一次性改为 Public（见 docs/user-guide.md §1.3）。

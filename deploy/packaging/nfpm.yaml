@@ -1,0 +1,52 @@
+# nfpm spec for the native Linux packages (deb + rpm) built by the release job
+# (ci.yml) — mirrors MiBeeNvr's deploy/packaging/nfpm.yaml.
+#
+# One spec serves both formats and both release architectures: the CI step
+# renders this file with sed (__VERSION__, __ARCH__) and stages the arch's
+# binary at pkgstage/mibee-bell, then runs `nfpm package -p deb` / `-p rpm`.
+# Placeholders instead of nfpm env-templates on purpose — contents[].src is
+# globbed before templating, so a templated source path never resolves.
+# nfpm converts the arch to the format-native name (amd64 -> x86_64,
+# arm64 -> aarch64) automatically.
+#
+# Layout: the service runs as the system user `bell` with data AND config
+# under /var/lib/mibee-bell (ProtectSystem=strict makes /etc read-only; the
+# first-boot setup flow writes bell.yaml into the writable data dir). The app
+# is zero-config — no example config is shipped, settings are managed from the
+# embedded web UI.
+name: mibee-bell
+arch: "__ARCH__"
+version: "__VERSION__"
+release: 1
+section: net
+priority: optional
+maintainer: "MiBee Studio <mi-bee-studio@users.noreply.github.com>"
+description: |
+  MiBeeBell (蜂铃) — lightweight self-hosted alert hub.
+  Seven ingest formats (MQTT / webhook / Alertmanager / PagerDuty / Grafana /
+  simple JSON / Bark-compatible route), dedup / cooldown / silence /
+  escalation pipeline, 16 notification channels, per-person subscriptions,
+  federation and mesh HA. Single static binary, zero cloud dependency,
+  runs on amd64 / arm64 Linux servers, NAS and SBC boards.
+homepage: https://github.com/Mi-Bee-Studio/MiBeeBell
+license: AGPL-3.0-only
+
+contents:
+  - src: pkgstage/mibee-bell
+    dst: /usr/bin/mibee-bell
+    file_info:
+      mode: 0755
+  - src: deploy/packaging/mibee-bell.service
+    dst: /usr/lib/systemd/system/mibee-bell.service
+  - src: LICENSE
+    dst: /usr/share/doc/mibee-bell/LICENSE
+
+overrides:
+  deb:
+    scripts:
+      postinstall: deploy/packaging/deb/postinst
+      preremove: deploy/packaging/deb/prerm
+  rpm:
+    scripts:
+      postinstall: deploy/packaging/rpm/post
+      preremove: deploy/packaging/rpm/preun

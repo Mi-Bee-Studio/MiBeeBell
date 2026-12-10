@@ -1,0 +1,34 @@
+# Package variant of ../../mibee-bell.service — the only difference is the
+# binary path: package-managed installs put it at /usr/bin, while the
+# install.sh convention keeps /opt/mibee-bell. Keep the two units in sync
+# when hardening changes land.
+[Unit]
+Description=MiBeeBell - lightweight self-hosted alert hub
+After=network.target
+Requires=network.target
+# Crash-loop fuse: a fatal config error (e.g. a hand-edited YAML) must not
+# hammer the box forever — 5 restarts within 2 minutes stop the unit until an
+# operator intervenes (`journalctl -u mibee-bell` shows the validation error).
+StartLimitIntervalSec=120
+StartLimitBurst=5
+
+[Service]
+Type=simple
+User=bell
+Group=bell
+ExecStart=/usr/bin/mibee-bell -config /var/lib/mibee-bell/bell.yaml -listen :9080
+Restart=on-failure
+RestartSec=5s
+WorkingDirectory=/var/lib/mibee-bell
+LimitNOFILE=65536
+
+# Security hardening. The first-boot setup flow writes bell.yaml into the
+# data dir (ReadWritePaths) — /etc is never touched.
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/mibee-bell
+
+[Install]
+WantedBy=multi-user.target

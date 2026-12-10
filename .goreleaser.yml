@@ -1,10 +1,12 @@
-# Release builds (five targets, CGO-free). Triggered ONLY by an owner tag —
-# agents never tag (see AGENTS.md).
+# Release builds (mirrors the MiBeeNvr release surface for a headless server
+# app: linux amd64/arm64/armv6/armv7 + darwin amd64/arm64 + windows amd64,
+# CGO-free). Triggered ONLY by an owner tag — agents never tag (see AGENTS.md).
 #
 # Bare binaries as release assets (MiBeeNvr release convention — no archives):
-#   mibee-bell-amd64 / mibee-bell-arm64 / mibee-bell-armv6 /
-#   mibee-bell-windows-amd64.exe (+ checksums.txt; fpk packages are built
-#   and attached by the ci.yml release job — fnpack is x86-only upstream).
+#   mibee-bell-amd64 / -arm64 / -armv6 / -armv7 / -darwin-amd64 /
+#   -darwin-arm64 / mibee-bell-windows-amd64.exe (+ checksums.txt; fpk
+#   packages are signed and attached by the ci.yml release job, deb/rpm are
+#   built by nfpm there too — see deploy/packaging/).
 version: 2
 project_name: mibee-bell
 builds:
@@ -13,9 +15,16 @@ builds:
     env: [CGO_ENABLED=0]
     goos: [linux]
     goarch: [arm64, arm, amd64]
-    goarm: ["6"]
+    goarm: ["6", "7"]
     ldflags: ["-s -w -X main.version={{.Version}}"]
     binary: "mibee-bell-{{ .Arch }}{{ with .Arm }}v{{ . }}{{ end }}"
+  - id: darwin
+    main: ./cmd/mibee-bell
+    env: [CGO_ENABLED=0]
+    goos: [darwin]
+    goarch: [amd64, arm64]
+    ldflags: ["-s -w -X main.version={{.Version}}"]
+    binary: "mibee-bell-darwin-{{ .Arch }}"
   - id: windows
     main: ./cmd/mibee-bell
     env: [CGO_ENABLED=0]
@@ -25,11 +34,13 @@ builds:
     binary: "mibee-bell-windows-{{ .Arch }}"
 archives:
   - formats: [binary]
-    # bare-binary asset name: mibee-bell-amd64 / -arm64 / -armv6 /
-    # mibee-bell-windows-amd64(.exe added by goreleaser on windows)
+    # bare-binary asset name: mibee-bell-amd64 / -arm64 / -armv6 / -armv7 /
+    # -darwin-amd64 / -darwin-arm64 / mibee-bell-windows-amd64
+    # (.exe added by goreleaser on windows)
     name_template: >-
       {{- .ProjectName }}-
       {{- if eq .Os "windows" }}windows-{{ .Arch }}
+      {{- else if eq .Os "darwin" }}darwin-{{ .Arch }}
       {{- else }}{{ .Arch }}{{ with .Arm }}v{{ . }}{{ end }}{{ end -}}
 checksum:
   name_template: checksums.txt
