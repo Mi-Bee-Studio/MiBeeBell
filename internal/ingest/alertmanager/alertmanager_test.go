@@ -39,13 +39,13 @@ const firingPayload = `{
   "alerts": [
     {
       "status": "firing",
-      "labels": {"alertname": "HighCPU", "severity": "critical", "instance": "10.0.0.5:9100"},
+      "labels": {"alertname": "HighCPU", "severity": "critical", "instance": "192.0.2.5:9100"},
       "annotations": {"summary": "CPU 高于 90%", "description": "node5 CPU 95% 持续 5 分钟"},
       "startsAt": "2026-10-23T01:02:03Z"
     },
     {
       "status": "firing",
-      "labels": {"alertname": "HighCPU", "instance": "10.0.0.6:9100"},
+      "labels": {"alertname": "HighCPU", "instance": "192.0.2.6:9100"},
       "annotations": {"summary": "CPU 高于 90%"},
       "startsAt": "2026-10-23T01:02:04Z"
     }
@@ -59,7 +59,7 @@ const resolvedPayload = `{
   "alerts": [
     {
       "status": "resolved",
-      "labels": {"alertname": "HighCPU", "severity": "critical", "instance": "10.0.0.5:9100"},
+      "labels": {"alertname": "HighCPU", "severity": "critical", "instance": "192.0.2.5:9100"},
       "annotations": {"summary": "CPU 高于 90%"},
       "startsAt": "2026-10-23T01:02:03Z",
       "endsAt": "2026-10-23T01:10:00Z"
@@ -82,7 +82,7 @@ func TestFiringGroupProducesOneEventPerAlert(t *testing.T) {
 	assert.Equal(t, "prometheus", first.Source)
 	assert.Equal(t, "alert.HighCPU", first.Type)
 	assert.Equal(t, bellapi.SeverityCritical, first.Severity, "explicit severity label respected")
-	assert.Equal(t, "10.0.0.5:9100", first.SourceRef)
+	assert.Equal(t, "192.0.2.5:9100", first.SourceRef)
 	assert.Equal(t, "HighCPU: CPU 高于 90%", first.Title)
 	assert.Equal(t, "node5 CPU 95% 持续 5 分钟", first.Body)
 	assert.Equal(t, "prometheus/{}:{alertname=\"HighCPU\"}/HighCPU", first.DedupKey)

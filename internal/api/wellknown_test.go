@@ -28,7 +28,7 @@ func newWellKnownMux(t *testing.T, identity *discovery.Identity) *http.ServeMux 
 	return mux
 }
 
-// /.well-known/mibee-service (scout docs/02 §8.1): unauthenticated, exact
+// /.well-known/mibee-service (LAN discovery contract): unauthenticated, exact
 // four-key payload — service pinned to "bell", id non-empty, and nothing
 // beyond the contract leaks (an extra key would be a disclosure regression).
 func TestWellKnownService(t *testing.T) {

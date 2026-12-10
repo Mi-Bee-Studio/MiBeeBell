@@ -22,7 +22,7 @@ func openDB(t *testing.T) *store.DB {
 	return db
 }
 
-// The device identity is the App-side binding anchor: first boot generates,
+// The device identity is the client-side binding anchor: first boot generates,
 // every later boot must return the SAME id (restart/upgrade stability is the
 // whole point — a regenerating id would orphan App bindings).
 func TestEnsureDeviceIDStable(t *testing.T) {
@@ -52,7 +52,7 @@ func TestAPIPort(t *testing.T) {
 	}{
 		{":9080", 9080},
 		{"0.0.0.0:9090", 9090},
-		{"192.168.1.4:8080", 8080},
+		{"192.0.2.4:8080", 8080},
 		{"bell.local:443", 443},
 	} {
 		got, err := APIPort(c.in)
@@ -71,7 +71,7 @@ func TestTLSEnabled(t *testing.T) {
 	assert.False(t, TLSEnabled(""))
 }
 
-// mesh cluster identity (scout docs/02 §8.6): ONLY an explicit
+// mesh cluster identity (LAN discovery contract): ONLY an explicit
 // mesh.cluster_id config is announced. Derivation from the member set was
 // removed after joint testing proved it diverges across nodes (self is a
 // node name, peers are host:port — member-set views differ); two nodes of

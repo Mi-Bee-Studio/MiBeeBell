@@ -55,7 +55,7 @@ func TestLocalIPv4sUsable(t *testing.T) {
 	}
 }
 
-// mesh key (scout docs/02 §8.2 + §8.6): appended as the 6th TXT entry only
+// mesh key (LAN discovery contract): appended as the 6th TXT entry only
 // when the instance is part of a mesh — standalone TXT stays 5-entry, so
 // old App parsers are unaffected.
 func TestTXTRecordsMeshKey(t *testing.T) {

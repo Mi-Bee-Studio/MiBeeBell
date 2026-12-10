@@ -31,7 +31,7 @@ server:
   listen: ":9999"
 ingest:
   mqtt:
-    - broker: "tcp://10.0.0.5:1883"
+    - broker: "tcp://192.0.2.5:1883"
 storage:
   retention:
     events: 7d
@@ -40,7 +40,7 @@ storage:
 	c, err := Load(path)
 	require.NoError(t, err)
 	assert.Equal(t, ":9999", c.Server.Listen)
-	assert.Equal(t, "tcp://10.0.0.5:1883", c.Ingest.MQTT[0].Broker)
+	assert.Equal(t, "tcp://192.0.2.5:1883", c.Ingest.MQTT[0].Broker)
 	assert.Equal(t, "mibee", c.Ingest.MQTT[0].TopicPrefix, "topic_prefix default applied")
 	assert.Equal(t, "7d", c.Storage.Retention.Events)
 	assert.Equal(t, "90d", c.Storage.Retention.Notifications, "other retention defaults applied")
@@ -163,9 +163,9 @@ func TestValidate(t *testing.T) {
 		c := valid()
 		c.Mesh.Enabled = true
 		require.NoError(t, c.Validate(), "no peers is a valid single-seed node")
-		c.Mesh.Peers = []string{"192.168.1.5"}
+		c.Mesh.Peers = []string{"192.0.2.5"}
 		require.ErrorContains(t, c.Validate(), "host:port")
-		c.Mesh.Peers = []string{"192.168.1.5:7946"}
+		c.Mesh.Peers = []string{"192.0.2.5:7946"}
 		require.NoError(t, c.Validate())
 	})
 
@@ -226,7 +226,7 @@ func TestApplyDefaultsOnZeroConfig(t *testing.T) {
 	assert.Equal(t, "Asia/Shanghai", c.Render.Timezone)
 
 	var c2 Config
-	c2.Ingest.MQTT = []MQTTBroker{{Broker: "tcp://10.0.0.9:1883"}}
+	c2.Ingest.MQTT = []MQTTBroker{{Broker: "tcp://192.0.2.9:1883"}}
 	c2.ApplyDefaults()
 	assert.Equal(t, "mibee", c2.Ingest.MQTT[0].TopicPrefix)
 	require.NoError(t, c2.Validate())
@@ -418,7 +418,7 @@ func TestHealthCheckClamps(t *testing.T) {
 	assert.Equal(t, 60, (HealthCheck{TimeoutSeconds: 120}).ValidatedTimeout())
 }
 
-// Discovery switch (scout docs/02 §8): mDNS defaults ON with no yaml key, an
+// Discovery switch (LAN discovery contract): mDNS defaults ON with no yaml key, an
 // explicit false turns it off and survives the round-trip; device_name stays
 // opt-in and is never defaulted in memory (hostname fallback happens at the
 // use site, so persisted writes never capture a derived name).

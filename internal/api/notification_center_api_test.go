@@ -43,7 +43,7 @@ func TestNotificationCenterEndpoints(t *testing.T) {
 		SnapshotURL: "http://nvr/evt-1.jpg", Source: "mibee-nvr", SourceRef: "cam-1"}
 	require.NoError(t, db.InsertNotification(ctx, n1))
 
-	// unread pull: rows carry the Scout-stable fields (api.md §4)
+	// unread pull: rows carry the client-stable fields (api.md §4)
 	w, body := get(t, mux, token, "/api/v1/notifications?unread=1")
 	require.Equal(t, http.StatusOK, w.Code)
 	rows := body["notifications"].([]any)
