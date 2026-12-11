@@ -139,24 +139,27 @@ func InvokeServiceStop() {
 
 // buildOpenCmd returns the OS command that opens a URL or a folder in the
 // desktop's default handler (pure — tests assert the command shape).
+// G204: the variable arguments are the operator's own listen/base_url config
+// and the app's data dir — the whole point of this helper; no external input
+// flows in beyond what the operator already controls.
 func buildOpenCmd(goos string, url, folder string) *exec.Cmd {
 	if folder != "" {
 		switch goos {
 		case "windows":
-			return exec.Command("explorer", folder)
+			return exec.Command("explorer", folder) // #nosec G204 -- deliberate: see above
 		case "darwin":
-			return exec.Command("open", folder)
+			return exec.Command("open", folder) // #nosec G204 -- deliberate: see above
 		default:
-			return exec.Command("xdg-open", folder)
+			return exec.Command("xdg-open", folder) // #nosec G204 -- deliberate: see above
 		}
 	}
 	switch goos {
 	case "windows":
-		return exec.Command("rundll32", "url.dll,FileProtocolHandler", url)
+		return exec.Command("rundll32", "url.dll,FileProtocolHandler", url) // #nosec G204 -- deliberate: see above
 	case "darwin":
-		return exec.Command("open", url)
+		return exec.Command("open", url) // #nosec G204 -- deliberate: see above
 	default:
-		return exec.Command("xdg-open", url)
+		return exec.Command("xdg-open", url) // #nosec G204 -- deliberate: see above
 	}
 }
 

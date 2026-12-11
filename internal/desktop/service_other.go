@@ -8,7 +8,8 @@ import (
 	"os"
 )
 
-// IsServiceMode: the SCM only exists on Windows.
+// IsServiceMode reports whether the process runs under the Windows SCM —
+// always false off Windows (the guard that keeps `service run` portable).
 func IsServiceMode() bool { return false }
 
 // RunUnderSCM is unreachable on non-Windows (guarded by IsServiceMode).
