@@ -6,6 +6,17 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- **Windows service wrapper** (#63): `mibee-bell service install|uninstall|start|stop`
+  registers an auto-start service (config default `%ProgramData%\mibee-bell`),
+  with crash auto-restart and Application event-log lifecycle entries;
+  uninstall never touches data. `service run` is the SCM-internal entry.
+- **Desktop tray icon** (#62): Windows interactive and Linux desktop sessions
+  get a tray menu — open web UI / open data folder / version / graceful quit
+  (quit cancels the serve context, same shutdown cascade as Ctrl+C).
+  `-no-tray` disables it; darwin CGO-free builds ship without a tray.
+
 ### Changed
 
 - Channel picker no longer offers the reserved `scout` ecosystem channel; the

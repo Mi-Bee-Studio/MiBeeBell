@@ -19,6 +19,8 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"syscall"
 	"time"
@@ -35,6 +37,7 @@ import (
 	"github.com/Mi-Bee-Studio/MiBeeBell/internal/channel"
 	"github.com/Mi-Bee-Studio/MiBeeBell/internal/channelcheck"
 	"github.com/Mi-Bee-Studio/MiBeeBell/internal/config"
+	"github.com/Mi-Bee-Studio/MiBeeBell/internal/desktop"
 	"github.com/Mi-Bee-Studio/MiBeeBell/internal/digest"
 	"github.com/Mi-Bee-Studio/MiBeeBell/internal/discovery"
 	"github.com/Mi-Bee-Studio/MiBeeBell/internal/dispatch"
@@ -70,17 +73,50 @@ func main() {
 }
 
 func run(args []string) int {
-	if len(args) > 0 && args[0] == "hash-password" {
-		return runHashPassword(args[1:])
+	if len(args) > 0 {
+		switch args[0] {
+		case "hash-password":
+			return runHashPassword(args[1:])
+		case "encrypt-config":
+			return runEncryptConfig(args[1:])
+		case "service":
+			return runService(args[1:])
+		}
 	}
-	if len(args) > 0 && args[0] == "encrypt-config" {
-		return runEncryptConfig(args[1:])
+	return runServe(args)
+}
+
+// runService implements `mibee-bell service <action>` (Windows SCM wrapper,
+// issue #63). `run` is the SCM-only entry — refused for interactive use.
+func runService(args []string) int {
+	if len(args) == 0 {
+		fmt.Fprintln(os.Stderr, "usage: mibee-bell service install|uninstall|start|stop|run [--config path]")
+		return 2
 	}
+	switch args[0] {
+	case "run":
+		if !desktop.IsServiceMode() {
+			fmt.Fprintln(os.Stderr, "service run: only the Windows Service Control Manager may invoke this")
+			return 1
+		}
+		return desktop.RunUnderSCM(runServe)
+	case "install", "uninstall", "start", "stop":
+		return desktop.ServiceCommand(args[0], args[1:])
+	default:
+		fmt.Fprintf(os.Stderr, "unknown service action %q (want install|uninstall|start|stop)\n", args[0])
+		return 2
+	}
+}
+
+// runServe loads the config and runs the server until the context is
+// cancelled (Ctrl+C / SIGTERM / SCM stop / tray Quit).
+func runServe(args []string) int {
 
 	fs := flag.NewFlagSet("mibee-bell", flag.ExitOnError)
 	configPath := fs.String("config", "config.yaml", "config file path (missing file = zero-config defaults)")
 	listen := fs.String("listen", "", "override server.listen")
 	showVersion := fs.Bool("version", false, "print version and exit")
+	noTray := fs.Bool("no-tray", false, "disable the desktop tray icon (Windows/Linux desktop sessions)")
 	_ = fs.Parse(args)
 
 	if *showVersion {
@@ -148,6 +184,15 @@ func run(args []string) int {
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+
+	// Windows service mode (#63): the SCM stop request arrives as a change
+	// request, not a signal — the service wrapper cancels THIS context via
+	// the registered hook. The tray never runs in service mode: the SCM owns
+	// the process lifecycle.
+	svcMode := desktop.IsServiceMode()
+	if svcMode {
+		desktop.RegisterServiceStop(stop)
+	}
 
 	// First-boot seed (ADR-014)
 	if err := seed.Run(ctx, db, cfg, logger); err != nil {
@@ -791,6 +836,37 @@ func run(args []string) int {
 		"mqtt_brokers", len(subscribers), "bark_compat", cfg.Ingest.BarkCompat,
 		"api", cfg.Auth.PasswordHash != "")
 
+	// Desktop tray (#62): Windows interactive sessions and Linux desktop
+	// sessions (DISPLAY/WAYLAND/DBus detected) get a tray icon — open the
+	// web UI, open the data folder, quit gracefully. darwin CGO-free builds
+	// ship without a tray (stub); headless installs (systemd/deb/rpm/fpk/
+	// Docker) never see it. Quit cancels the serve context → the same
+	// graceful cascade as Ctrl+C.
+	var trayStop func()
+	if !svcMode && desktop.ShouldRunTray(os.Getenv, desktop.TrayOptions{
+		OS: runtime.GOOS, ServiceMode: svcMode, NoTray: *noTray,
+	}) {
+		uiURL := desktop.UIBaseURL(cfg.Server.Listen, cfg.Server.BaseURL)
+		cfgDir, derr := filepath.Abs(filepath.Dir(*configPath))
+		if derr != nil {
+			cfgDir = "."
+		}
+		tstop, terr := desktop.RunTray(desktop.TrayConfig{
+			Icon:    desktop.TrayIcon(),
+			Tooltip: "MiBeeBell " + version + " — " + uiURL,
+			UIURL:   uiURL,
+			DataDir: cfgDir,
+			Version: version,
+			OnQuit:  stop,
+		})
+		if terr != nil {
+			logger.Warn("tray disabled", "err", terr)
+		} else {
+			trayStop = tstop
+			logger.Info("desktop tray enabled", "ui", uiURL)
+		}
+	}
+
 	select {
 	case err := <-errCh:
 		if err != nil && !errors.Is(err, http.ErrServerClosed) {
@@ -798,6 +874,10 @@ func run(args []string) int {
 			return 1
 		}
 	case <-ctx.Done():
+	}
+
+	if trayStop != nil {
+		trayStop() // remove the icon on both exit paths (Ctrl+C and tray Quit)
 	}
 
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
