@@ -94,7 +94,33 @@ docker compose -f deploy/compose.cn.yml up -d
 - 镜像自带健康检查（容器内探 `/healthz`），`docker ps` 可见 healthy；
 - 国内拉取 ghcr.io 慢时，可用镜像加速域名替换镜像名前缀，或从源码构建：`docker build --build-arg GOPROXY=https://goproxy.cn,direct -t mibee-bell .`（构建只需 Go 工具链镜像，Web 界面使用仓库内已构建的产物）。
 
-### 1.4 系统要求
+### 1.4 Windows 服务与桌面托盘（裸二进制）
+
+Windows / macOS / 各架构裸二进制直接从 GitHub Release 下载（`mibee-bell-windows-amd64.exe`、`mibee-bell-darwin-*`、`mibee-bell-amd64` 等），双击/命令行即可运行。
+
+**Windows 服务（常驻部署推荐，需管理员权限）**：
+
+```bat
+mibee-bell service install                          :: 注册自启动服务（默认配置 %ProgramData%\mibee-bell\config.yaml）
+mibee-bell service install --config D:\bell\config.yaml  :: 指定配置文件
+mibee-bell service start
+mibee-bell service stop
+mibee-bell service uninstall
+```
+
+- 开机自动启动（无需任何用户登录会话）；崩溃自动重启（间隔 1 分钟，每天最多 3 次防抖）；
+- 启动/停止/异常写入 **Windows 事件查看器 → 应用程序日志**（来源 `mibee-bell`）；
+- `uninstall` 只删除服务注册——配置与数据库**永不触碰**（与 deb/rpm 卸载同一保证）；
+- `service run` 是仅供 SCM 调用的内部入口，手动执行会被拒绝。
+
+**桌面托盘**（Windows 交互会话 / Linux 桌面会话自动生效）：
+
+- 托盘菜单：**打开 Web 界面**（默认浏览器）、**打开数据文件夹**、版本号、**退出**；
+- 托盘「退出」= 优雅关停：在途投递完成、各后台任务排空后才退出，与 Ctrl+C 等价；
+- 无界面环境（systemd / deb / rpm / fpk / Docker / SSH 无 DISPLAY）不会出现托盘；用 `-no-tray` 参数可显式关闭；
+- macOS 构建为无 CGO 单二进制，暂不带托盘（命令行直接运行，开机自启可用 launchd）。
+
+### 1.5 系统要求
 
 | 项目 | 最低 | 说明 |
 |---|---|---|

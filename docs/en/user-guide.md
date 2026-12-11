@@ -93,7 +93,33 @@ docker compose -f deploy/compose.cn.yml up -d
 - The image includes a health check (probing `/healthz` inside the container) — `docker ps` shows healthy;
 - If pulling ghcr.io is slow from China, swap the image-name prefix for a registry-mirror domain, or build from source: `docker build --build-arg GOPROXY=https://goproxy.cn,direct -t mibee-bell .` (the build only needs the Go toolchain image; the web UI uses artifacts already built into the repository).
 
-### 1.4 System requirements
+### 1.4 Windows service & desktop tray (bare binaries)
+
+Windows / macOS bare binaries download straight from the GitHub Release assets (`mibee-bell-windows-amd64.exe`, `mibee-bell-darwin-*`, `mibee-bell-amd64`, …) and run as-is.
+
+**Windows service (recommended for always-on deployment; needs admin rights)**:
+
+```bat
+mibee-bell service install                          :: registers the autostart service (default config %ProgramData%\mibee-bell\config.yaml)
+mibee-bell service install --config D:\bell\config.yaml  :: explicit config path
+mibee-bell service start
+mibee-bell service stop
+mibee-bell service uninstall
+```
+
+- Auto-start at boot with no user session; auto-restart on crash (1-minute delay, max 3 attempts per day);
+- Start/stop/failures land in the **Windows Event Viewer → Application log** (source `mibee-bell`);
+- `uninstall` removes only the service registration — config and database are **never touched** (same guarantee as the deb/rpm scriptlets);
+- `service run` is an SCM-internal entry point; invoking it by hand is refused.
+
+**Desktop tray** (automatic in Windows interactive sessions and Linux desktop sessions):
+
+- Tray menu: **Open web UI** (default browser), **Open data folder**, version, **Quit**;
+- Tray "Quit" is a graceful shutdown: in-flight deliveries finish and background workers drain before exit — equivalent to Ctrl+C;
+- Headless environments (systemd / deb / rpm / fpk / Docker / SSH without DISPLAY) never show a tray; pass `-no-tray` to disable it explicitly;
+- The macOS build is a CGO-free single binary and ships without a tray for now (run from the command line; use launchd for auto-start).
+
+### 1.5 System requirements
 
 | Item | Minimum | Notes |
 |---|---|---|
