@@ -178,7 +178,7 @@ func (p *Poller) pollOnce(_ context.Context) {
 		p.logger.Warn("email ingest: dial failed", "addr", addr, "err", err)
 		return
 	}
-	defer c.Close()
+	defer func() { _ = c.Close() }()
 	if err := c.Login(p.cfg.Username, p.cfg.Password).Wait(); err != nil {
 		p.logger.Warn("email ingest: login failed", "user", p.cfg.Username, "err", err)
 		return
