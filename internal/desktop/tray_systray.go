@@ -38,7 +38,7 @@ func probeHealth(client *http.Client, uiURL string) bool {
 	if err != nil {
 		return false
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 512))
 	return resp.StatusCode == http.StatusOK
 }
