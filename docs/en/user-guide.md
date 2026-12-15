@@ -376,7 +376,7 @@ At the bottom of "AI & budget" sits a red-warning section: let the AI directly j
 
 ## 7. Channels and Routing Rules in Depth
 
-### 7.1 Built-in channels (16 kinds)
+### 7.1 Built-in channels (17 kinds)
 
 | Category | Channel | Key configuration |
 |---|---|---|
@@ -389,6 +389,7 @@ At the bottom of "AI & budget" sits a red-warning section: let the AI directly j
 | Push | Bark / ntfy / PushOver | server address, topic, token & user key |
 | Email | SMTP | host/port/account/recipients; **mailbox pool**: `accounts_json` with N sender mailboxes (per-mailbox hour/day/month quotas, batch min-interval) and `per_recipient_per_hour` for per-recipient frequency — see [mail-design.md](../en/mail-design.md) |
 | Voice & SMS | Twilio | SID + numbers |
+| | Aliyun SMS (plugin) | AccessKey + sign name + template (${content} variable) — see [plugin-dev.md](../plugin-dev.md) |
 | Ticketing | PagerDuty / Opsgenie | routing/integration key |
 | Enterprise app | WeCom app | corpid + app credentials (app messages instead of a robot) |
 | Universal | Webhook | any HTTP endpoint + optional HMAC signature |

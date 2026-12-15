@@ -151,7 +151,7 @@ mibee-bell service uninstall
 
 | 步骤 | 做什么 | 说明 |
 |---|---|---|
-| ① 渠道 | 选类型（IM / 邮件 / App 等 17 种）填关键参数 | 保存后自动发一条测试消息验证连通 |
+| ① 渠道 | 选类型（IM / 邮件 / App 等 18 种）填关键参数 | 保存后自动发一条测试消息验证连通 |
 | ② 规则 | 建一条「全部事件 → 所选渠道」的兜底规则 | 只选渠道和可选的最低严重级别即可；精细化匹配留给「路由规则」页 |
 | ③ 接入 | 生成推送令牌 | 令牌只显示一次，同时给出可直接复制的 `curl` 示例 |
 | ④ 自检 | 一键发送测试告警 | 走真实的 摄取 → 规则 → 渠道 → 通知中心 链路，SSE 实时确认回流 |
@@ -371,7 +371,7 @@ curl -X POST http://<bell>:9080/api/ingest/webhook/<令牌> \
 
 ## 7. 通知渠道与路由规则详解
 
-### 7.1 内置渠道（16 类）
+### 7.1 内置渠道（17 类）
 
 | 分类 | 渠道 | 关键配置 |
 |---|---|---|
@@ -384,6 +384,7 @@ curl -X POST http://<bell>:9080/api/ingest/webhook/<令牌> \
 | 推送 | Bark / ntfy / PushOver | 对应平台的推送凭据 |
 | 邮件 | SMTP | 主机/端口/账号/收件人；**多邮箱池**：`accounts_json` 配 N 个发信邮箱（每邮箱 时/天/月 限额、群发最小间隔），`per_recipient_per_hour` 限同一收件人频率——详见 [mail-design.md](mail-design.md) |
 | 语音短信 | Twilio | SID + 号码 |
+| | 阿里云短信（插件） | AccessKey + 签名 + 模板（${content} 变量），见 [plugin-dev.md](plugin-dev.md) |
 | 工单 | PagerDuty / Opsgenie | routing/integration key |
 | 企业应用 | 企业微信应用 | corpid + 应用凭据（走应用消息而非机器人） |
 | 万能 | Webhook | 任意 HTTP 端点 + 可选 HMAC 签名 |
