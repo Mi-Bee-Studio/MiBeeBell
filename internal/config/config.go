@@ -153,6 +153,35 @@ type WebhookToken struct {
 	DefaultSource string `yaml:"default_source"`
 }
 
+// EmailIngest is one IMAP mailbox polled for alert emails (#72): mails from
+// from_allowlist (designated senders) addressed to to_match (designated
+// recipient addresses) become events; both empty = accept everything.
+type EmailIngest struct {
+	Host     string `yaml:"host"`
+	Port     int    `yaml:"port"` // 0 = 993 (implicit TLS)
+	Username string `yaml:"username"`
+	Password string `yaml:"password"` // supports enc: (channel cipher)
+	Mailbox  string `yaml:"mailbox"`  // default INBOX
+
+	// TLSSkipVerify accepts self-signed server certificates (self-hosted
+	// mailbox servers on a LAN). Off by default.
+	TLSSkipVerify bool `yaml:"tls_skip_verify"`
+
+	PollSeconds int `yaml:"poll_seconds"` // default 60, floor 30
+
+	// 指定收发信人: from_allowlist matches the envelope sender, to_match
+	// matches any envelope recipient (catch-all inbox case). Both are
+	// case-insensitive exact address matches; empty = no restriction.
+	FromAllowlist []string `yaml:"from_allowlist"`
+	ToMatch       []string `yaml:"to_match"`
+
+	MarkSeen *bool `yaml:"mark_seen"` // default true: \Seen handled mails
+	// SeverityPrefix parses [CRIT]/【严重】-style subject prefixes into
+	// severity (stripped from the title); off = always warning.
+	SeverityPrefix bool   `yaml:"severity_prefix"`
+	Source         string `yaml:"source"` // event source label; default "email"
+}
+
 // Ingest configures all event sources.
 type Ingest struct {
 	MQTT          []MQTTBroker   `yaml:"mqtt"`
@@ -162,6 +191,7 @@ type Ingest struct {
 	PagerDuty     bool           `yaml:"pagerduty"`
 	Simple        bool           `yaml:"simple"`
 	Grafana       bool           `yaml:"grafana"`
+	Email         *EmailIngest   `yaml:"email"` // nil = email ingest off
 }
 
 // Render holds i18n rendering defaults.

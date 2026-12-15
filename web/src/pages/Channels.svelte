@@ -262,12 +262,19 @@
     {#if !editing.jsonMode}
       {#each schemaFor(editing.Type)?.fields ?? [] as f}
         <label class="lbl" for="fld-{f.key}">{fieldLabel(f, lang)}{#if f.required}<span class="req">*</span>{/if}</label>
-        <input id="fld-{f.key}"
-          type={f.type === 'secret' ? 'password' : 'text'}
-          bind:value={editing.fields[f.key]}
-          placeholder={f.placeholder ?? ''}
-          autocomplete="off"
-        />
+        {#if f.type === 'textarea'}
+          <textarea id="fld-{f.key}" class="code" rows="6"
+            bind:value={editing.fields[f.key]}
+            placeholder={f.placeholder ?? ''}
+          ></textarea>
+        {:else}
+          <input id="fld-{f.key}"
+            type={f.type === 'secret' ? 'password' : 'text'}
+            bind:value={editing.fields[f.key]}
+            placeholder={f.placeholder ?? ''}
+            autocomplete="off"
+          />
+        {/if}
         {#if f.type === 'secret' && editing.fields[f.key] === '***'}
           <p class="hint">{t(lang, 'maskHint')}</p>
         {/if}

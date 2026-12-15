@@ -307,6 +307,7 @@ curl -X POST http://<bell>:9080/api/ingest/webhook/<令牌> \
 | ntfy / Gotify | `POST /api/ingest/simple` | 简单 JSON 形态 |
 | Bark（iOS） | 把原 Bark 地址换成 `http://<bell>:9080/{key}/{标题}/{内容}` | 参数原样兼容，白嫖存量 Bark 生态 |
 | MQTT | 配置 `ingest.mqtt` 订阅主题 | 消息进管道 |
+| 邮箱（IMAP） | 配置 `ingest.email` 轮询邮箱 | 指定收发信人的邮件变告警，见 [mail-design.md](mail-design.md) |
 
 兼容入口开关在 **设置 → 接入与令牌**，保存后重启生效。各入口的完整字段与适配矩阵见 [ingest-guide.md](ingest-guide.md)。
 
@@ -381,7 +382,7 @@ curl -X POST http://<bell>:9080/api/ingest/webhook/<令牌> \
 | | Telegram | bot token + chat_id |
 | | Line | channel token |
 | 推送 | Bark / ntfy / PushOver | 对应平台的推送凭据 |
-| 邮件 | SMTP | 主机/端口/账号/收件人 |
+| 邮件 | SMTP | 主机/端口/账号/收件人；**多邮箱池**：`accounts_json` 配 N 个发信邮箱（每邮箱 时/天/月 限额、群发最小间隔），`per_recipient_per_hour` 限同一收件人频率——详见 [mail-design.md](mail-design.md) |
 | 语音短信 | Twilio | SID + 号码 |
 | 工单 | PagerDuty / Opsgenie | routing/integration key |
 | 企业应用 | 企业微信应用 | corpid + 应用凭据（走应用消息而非机器人） |

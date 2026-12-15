@@ -48,7 +48,7 @@ func TestSMTPVariants(t *testing.T) {
 	ch, err := Build("smtp", map[string]string{"host": "h", "from": "f", "to": "a@x"})
 	require.NoError(t, err)
 	sc := ch.(*smtpChannel)
-	assert.Equal(t, "25", sc.port)
+	assert.Equal(t, "25", sc.pool.accounts[0].Port)
 
 	// plain body when no renderer wired (reset after test)
 	prev := bodyRenderer
@@ -56,7 +56,7 @@ func TestSMTPVariants(t *testing.T) {
 	t.Cleanup(func() { bodyRenderer = prev })
 
 	var mail string
-	sc.send = func(_, _, _ string, _ string, _ []string, m []byte) error {
+	sc.pool.send = func(_, _, _ string, _ string, _ []string, m []byte) error {
 		mail = string(m)
 		return nil
 	}

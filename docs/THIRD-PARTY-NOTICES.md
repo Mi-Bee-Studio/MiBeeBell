@@ -34,6 +34,7 @@ modernc.org series is BSD-3-Clause upstream.
 - `github.com/beorn7/perks/quantile` — https://github.com/beorn7/perks/blob/v1.0.1/LICENSE
 - `github.com/cenkalti/backoff/v5` — https://github.com/cenkalti/backoff/blob/v5.0.3/LICENSE
 - `github.com/cespare/xxhash/v2` — https://github.com/cespare/xxhash/blob/v2.3.0/LICENSE.txt
+- `github.com/emersion/go-imap/v2` (+ `go-message`, `go-sasl`) — https://github.com/emersion/go-imap/blob/v2.0.0-beta.10/LICENSE (added 2026-12-15, mail ingest #72; manually classified)
 - `github.com/dustin/go-humanize` — https://github.com/dustin/go-humanize/blob/v1.1.0/LICENSE
 - `github.com/hashicorp/go-metrics` — https://github.com/hashicorp/go-metrics/blob/v0.7.0/LICENSE
 - `github.com/hashicorp/go-msgpack/v2/codec` — https://github.com/hashicorp/go-msgpack/blob/v2.1.5/LICENSE
