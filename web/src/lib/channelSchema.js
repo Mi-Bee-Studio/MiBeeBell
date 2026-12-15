@@ -89,6 +89,20 @@ export const channelSchemas = {
       { key: 'per_recipient_per_hour', type: 'text', label: { zh: '同一收件人每小时上限（可选，0=不限）', en: 'Per-recipient hourly cap (optional, 0 = unlimited)' }, placeholder: '3' },
     ],
   },
+  sms_aliyun: {
+    icon: 'message',
+    label: { zh: '阿里云短信 (插件)', en: 'Aliyun SMS (plugin)' },
+    desc: { zh: 'SendSms 模板短信送达手机号——首个插件体系扩展渠道', en: 'SendSms template SMS to phones — first plugin-framework channel' },
+    fields: [
+      { key: 'access_key_id', type: 'text', required: true, label: { zh: 'AccessKey ID', en: 'AccessKey ID' } },
+      { key: 'access_key_secret', type: 'secret', required: true, label: { zh: 'AccessKey Secret', en: 'AccessKey Secret' } },
+      { key: 'sign_name', type: 'text', required: true, label: { zh: '短信签名', en: 'Sign name' }, placeholder: 'MiBee' },
+      { key: 'template_code', type: 'text', required: true, label: { zh: '模板 Code（模板含 ${content} 变量）', en: 'Template code (template uses ${content})' }, placeholder: 'SMS_123456' },
+      { key: 'to', type: 'text', required: true, label: { zh: '手机号（逗号分隔）', en: 'Phones (comma-separated)' }, placeholder: '13800000000' },
+      { key: 'region', type: 'text', label: { zh: '地域（默认 cn-hangzhou）', en: 'Region (default cn-hangzhou)' } },
+      { key: 'proxy', type: 'url', label: { zh: '出站代理（可选）', en: 'Outbound proxy (optional)' } },
+    ],
+  },
   bark: {
     icon: 'bell',
     label: { zh: 'Bark (iOS)', en: 'Bark (iOS)' },

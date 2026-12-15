@@ -8,6 +8,19 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- **Plugin framework + spec** (#73): `internal/plugin` manifests (name /
+  kind / own semver / `api_version` contract check refused on mismatch /
+  secret fields) beside the factory registry, `internal/plugintest`
+  conformance kit (build path, rate-limit sanity, success + 5xx/4xx as
+  errors, credential-leak assertions), and the plugin development spec at
+  docs/plugin-dev.md (zh/en). Explicit non-goal: out-of-process plugins /
+  .so (breaks the single-binary CGO-free constraint).
+- **Aliyun SMS channel** (`sms_aliyun`, the plugin pilot): Dysmsapi SendSms
+  signed GET (HMAC-SHA1, pure Go, no SDK), `${content}` template variable
+  filled with the rendered title+body (500-char cap, recovery prefix),
+  per-phone sends, errors pass through only the API Code/Message;
+  conformance-tested with an independent server-side signature
+  recomputation.
 - **SMTP mailbox pool** (#72): `accounts_json` carries N sender mailboxes in
   one channel — round-robin selection, per-mailbox calendar quotas
   (`limits.hour/day/month`, store-backed so restarts don't reset them), a

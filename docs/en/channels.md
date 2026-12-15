@@ -61,6 +61,12 @@ All three support the `proxy` outbound proxy and self-hosted server overrides.
 
 All five support the `proxy` outbound proxy and `api_base` overrides. With this, every v0.1–v0.3 roadmap channel (8+3+5 = 16 types) is wired; the long tail is extended separately via nikoksr/notify fallback adapters (Send is delegated to the library, while retry/audit stay in our own hands; see survey §2.3).
 
+## 2c. Plugin-framework channels (#73, 2026-12-15)
+
+| type | Channel | Rate-limit declaration | Notes |
+|---|---|---|---|
+| `sms_aliyun` | Aliyun SMS (plugin pilot) | 30 / 60s | Dysmsapi SendSms signed GET (HMAC-SHA1, pure Go, no SDK); template `${content}` variable = rendered title+body (500-char truncation, recoveries prefixed 【已恢复】); errors pass through only the API Code/Message; `api_base`/`proxy` supported. Built on the plugin manifest contract — see [plugin-dev spec](plugin-dev.md).
+
 ## 3. Dispatcher responsibilities (what adapters do not handle)
 
 1. **Retry**: exponential backoff (1s/2s/4s/8s/16s), at most 5 attempts; 4xx (except 429) is not retried (retrying a configuration error is pointless).

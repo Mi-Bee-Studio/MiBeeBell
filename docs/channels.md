@@ -61,6 +61,12 @@ func Register(typeName string, f Factory)
 
 五者均支持 `proxy` 出站代理与 `api_base` 覆盖。至此 v0.1–v0.3 路线图渠道（8+3+5 = 16 类）全部接线；长尾经 nikoksr/notify 兜底适配器另行扩展（外包其 Send，自控重试/审计，见调研 §2.3）。
 
+## 2c. 插件体系渠道（#73，2026-12-15）
+
+| type | 渠道 | 限流声明 | 说明 |
+|---|---|---|---|
+| `sms_aliyun` | 阿里云短信（插件试点） | 30 / 60s | Dysmsapi SendSms 签名 GET（HMAC-SHA1，纯 Go 无 SDK）；模板 `${content}` 变量=渲染标题+正文（500 字截断，恢复带【已恢复】前缀）；错误只透传 API 的 Code/Message；支持 `api_base`/`proxy`。基于插件 manifest 契约构建——见[插件开发规范](plugin-dev.md)。
+
 ## 3. 分发器职责（适配器不管的事）
 
 1. **重试**：指数退避（1s/2s/4s/8s/16s），最多 5 次；4xx（除 429）不重试（配置错误重试也没用）。
