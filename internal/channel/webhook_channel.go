@@ -86,36 +86,27 @@ func (w *webhookChannel) Send(ctx context.Context, msg bellapi.RenderedMessage) 
 
 // ── SMTP ──────────────────────────────────────────────────────────────
 
+// smtpChannel delivers via the mail pool (#72): one mailbox (legacy config)
+// or N mailboxes with per-mailbox quotas / min-interval / per-recipient caps.
 type smtpChannel struct {
-	host     string
-	port     string
-	username string
-	password string
-	from     string
-	to       []string
-	send     smtpSendFn
+	pool *mailPool
+	to   []string
 }
 
 func init() {
 	Register("smtp", func(cfg map[string]string) (bellapi.Channel, error) {
-		host, err := mustCfg(cfg, "host", "smtp")
-		if err != nil {
-			return nil, err
-		}
-		from, err := mustCfg(cfg, "from", "smtp")
-		if err != nil {
-			return nil, err
-		}
 		to := strings.FieldsFunc(cfg["to"], func(r rune) bool { return r == ',' || r == ' ' })
 		if len(to) == 0 {
 			return nil, fmt.Errorf("channel smtp: config key %q is required", "to")
 		}
-		port := cfg["port"]
-		if port == "" {
-			port = "25"
+		// #72: the mailbox side is a pool — accounts_json (N mailboxes with
+		// per-mailbox quotas / min-interval) or the legacy single-mailbox
+		// fields (host/from/...), which parse to a one-account pool.
+		pool, err := parseMailPool(cfg)
+		if err != nil {
+			return nil, err
 		}
-		return &smtpChannel{host: host, port: port, username: cfg["username"], password: cfg["password"],
-			from: from, to: to, send: netSMTPSend}, nil
+		return &smtpChannel{pool: pool, to: to}, nil
 	})
 }
 
@@ -136,9 +127,7 @@ func (s *smtpChannel) Send(_ context.Context, msg bellapi.RenderedMessage) error
 	if bodyRenderer != nil {
 		body = bodyRenderer(msg)
 	}
-	mail := fmt.Sprintf("From: %s\r\nTo: %s\r\nSubject: %s\r\nMIME-Version: 1.0\r\nContent-Type: text/html; charset=utf-8\r\n\r\n%s",
-		s.from, strings.Join(s.to, ","), msg.Title, body)
-	return s.send(s.host+":"+s.port, s.username, s.password, s.from, s.to, []byte(mail))
+	return s.pool.deliver(time.Now(), s.to, msg.Title, body)
 }
 
 // ── reserved ecosystem channel: see scout_channel.go ───────────────────────────────────

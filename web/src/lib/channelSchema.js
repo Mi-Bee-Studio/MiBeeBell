@@ -85,6 +85,8 @@ export const channelSchemas = {
       { key: 'to', type: 'text', required: true, label: { zh: '收件人（逗号分隔）', en: 'Recipients (comma-separated)' }, placeholder: 'ops@example.com, night@example.com' },
       { key: 'username', type: 'text', label: { zh: '用户名（可选）', en: 'Username (optional)' } },
       { key: 'password', type: 'secret', label: { zh: '密码 / 授权码（可选）', en: 'Password / auth code (optional)' } },
+      { key: 'accounts_json', type: 'textarea', label: { zh: '多邮箱池（可选，JSON 数组——配了就忽略上面的单邮箱字段）', en: 'Mailbox pool (optional, JSON array — overrides the single-mailbox fields above)' }, placeholder: '[{"host":"smtp.a.com","port":"465","username":"u","password":"p","from":"bell@a.com","limits":{"hour":10,"day":100,"month":1000},"min_interval_seconds":60}]' },
+      { key: 'per_recipient_per_hour', type: 'text', label: { zh: '同一收件人每小时上限（可选，0=不限）', en: 'Per-recipient hourly cap (optional, 0 = unlimited)' }, placeholder: '3' },
     ],
   },
   bark: {

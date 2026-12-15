@@ -237,7 +237,7 @@ func TestSMTPChannelWithFakeSend(t *testing.T) {
 	})
 	require.NoError(t, err)
 	sc := ch.(*smtpChannel)
-	sc.send = func(addr, user, pass, from string, to []string, mail []byte) error {
+	sc.pool.send = func(addr, user, pass, from string, to []string, mail []byte) error {
 		gotAddr, gotFrom, gotTo, gotMail = addr, from, to, mail
 		_ = user
 		_ = pass
@@ -250,7 +250,7 @@ func TestSMTPChannelWithFakeSend(t *testing.T) {
 	assert.Contains(t, string(gotMail), "Subject: 【错误】cam-1 离线")
 	assert.Contains(t, string(gotMail), "Content-Type: text/html")
 
-	sc.send = func(string, string, string, string, []string, []byte) error { return assert.AnError }
+	sc.pool.send = func(string, string, string, string, []string, []byte) error { return assert.AnError }
 	require.ErrorIs(t, ch.Send(context.Background(), msg()), assert.AnError)
 }
 

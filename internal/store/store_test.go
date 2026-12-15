@@ -96,7 +96,7 @@ func TestMigrateIdempotent(t *testing.T) {
 	var count int
 	require.NoError(t, db.QueryRowContext(context.Background(),
 		`SELECT COUNT(1) FROM schema_migrations`).Scan(&count))
-	assert.Equal(t, 11, count, "every migration recorded exactly once (001..011, 011 = federated silences)")
+	assert.Equal(t, 12, count, "every migration recorded exactly once (001..012, 012 = mail quota tables)")
 }
 
 func TestEventsRoundtrip(t *testing.T) {

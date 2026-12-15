@@ -312,6 +312,7 @@ The delivery path only learns a channel's health when real alerts flow through i
 | ntfy / Gotify | `POST /api/ingest/simple` | Simple JSON shape |
 | Bark (iOS) | Swap the original Bark URL for `http://<bell>:9080/{key}/{title}/{body}` | Parameters stay compatible — reuse the existing Bark ecosystem for free |
 | MQTT | Configure `ingest.mqtt` subscribed topics | Messages enter the pipeline |
+| Email (IMAP) | Configure `ingest.email` mailbox polling | Mails from designated senders/recipients become alerts — see [mail-design.md](../en/mail-design.md) |
 
 The compat-endpoint switches live under **Settings → Ingest & tokens**; restart after saving to apply. For the complete fields and adaptation matrix of each endpoint see [ingest-guide.md](ingest-guide.md).
 
@@ -386,7 +387,7 @@ At the bottom of "AI & budget" sits a red-warning section: let the AI directly j
 | | Telegram | bot token + chat_id |
 | | Line | channel token |
 | Push | Bark / ntfy / PushOver | server address, topic, token & user key |
-| Email | SMTP | host/port/account/recipients |
+| Email | SMTP | host/port/account/recipients; **mailbox pool**: `accounts_json` with N sender mailboxes (per-mailbox hour/day/month quotas, batch min-interval) and `per_recipient_per_hour` for per-recipient frequency — see [mail-design.md](../en/mail-design.md) |
 | Voice & SMS | Twilio | SID + numbers |
 | Ticketing | PagerDuty / Opsgenie | routing/integration key |
 | Enterprise app | WeCom app | corpid + app credentials (app messages instead of a robot) |

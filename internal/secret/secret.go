@@ -8,12 +8,12 @@
 package secret
 
 import (
+	"fmt"
 	"crypto/aes"
 	"crypto/cipher"
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
-	"fmt"
 	"io"
 	"sort"
 )
@@ -27,7 +27,9 @@ const Prefix = "enc:"
 // back correctly.
 // "devices" carries "<id>:<credential>" pairs for the scout channel — the
 // credential half must be encrypted at rest like any other channel secret.
-var SensitiveKeys = []string{"key", "token", "secret", "password", "user", "webhook", "url", "devices"}
+// "accounts_json" (#72) is the smtp pool blob; it embeds per-mailbox
+// passwords, so the whole field encrypts at rest.
+var SensitiveKeys = []string{"key", "token", "secret", "password", "user", "webhook", "url", "devices", "accounts_json"}
 
 var sensitive = map[string]bool{}
 
@@ -178,3 +180,21 @@ func sortedKeys(m map[string]string) []string {
 
 // IsEnc reports whether a stored value is ciphertext (enc: prefixed).
 func IsEnc(v string) bool { return isEnc(v) }
+
+// ResolveEnc decrypts an enc:-prefixed value with the cipher; plaintext
+// passes through untouched. name is used in error messages ("mqtt
+// password", "ingest.email.password", …). A ciphertext without a cipher
+// is an error — ciphertext must never be used as if it were the secret.
+func ResolveEnc(v, name string, c *Cipher) (string, error) {
+	if !IsEnc(v) {
+		return v, nil
+	}
+	if c == nil {
+		return "", fmt.Errorf("%s is enc:-encrypted but crypto.key is not configured", name)
+	}
+	out, err := c.Decrypt(v)
+	if err != nil {
+		return "", fmt.Errorf("%s decrypt: %w", name, err)
+	}
+	return out, nil
+}

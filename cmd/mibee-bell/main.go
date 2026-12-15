@@ -46,6 +46,7 @@ import (
 	"github.com/Mi-Bee-Studio/MiBeeBell/internal/heartbeat"
 	"github.com/Mi-Bee-Studio/MiBeeBell/internal/ingest/alertmanager"
 	"github.com/Mi-Bee-Studio/MiBeeBell/internal/ingest/bark"
+	"github.com/Mi-Bee-Studio/MiBeeBell/internal/ingest/email"
 	"github.com/Mi-Bee-Studio/MiBeeBell/internal/ingest/grafana"
 	beat "github.com/Mi-Bee-Studio/MiBeeBell/internal/ingest/heartbeat"
 	"github.com/Mi-Bee-Studio/MiBeeBell/internal/ingest/mqtt"
@@ -181,6 +182,10 @@ func runServe(args []string) int {
 		logger.Error("migrate", "err", err)
 		return 1
 	}
+	// mail quota backend (#72): the smtp account pool's calendar counters
+	// and min-interval stamps are store-backed so they survive restarts —
+	// the provider side counts real sends regardless of restarts.
+	channel.SetMailQuota(db)
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -687,6 +692,24 @@ func runServe(args []string) int {
 		subscribers = append(subscribers, sub)
 	}
 
+	// Email ingest (#72): IMAP 轮询指定收发信人的告警邮件。配置缺失/解密
+	// 失败 = 该入口关闭，其余摄取照常（同 mqtt broker 的容错定位）。
+	var emailStop context.CancelFunc
+	var emailDone chan struct{}
+	if cfg.Ingest.Email != nil {
+		ep, err := email.New(*cfg.Ingest.Email, dbCrypto, bus, logger)
+		if err != nil {
+			logger.Error("email ingest skipped", "err", err)
+		} else {
+			ectx, estop := context.WithCancel(ctx)
+			emailStop, emailDone = estop, make(chan struct{})
+			go func() {
+				defer close(emailDone)
+				ep.Run(ectx)
+			}()
+		}
+	}
+
 	// root: embedded SPA first; Bark-compat swallows /{key}/... paths
 	uiHandler := web.Handler()
 	barkHandler := bark.New(bus, node)
@@ -898,6 +921,14 @@ func runServe(args []string) int {
 	}
 	for _, sub := range subscribers {
 		sub.Stop()
+	}
+	if emailStop != nil {
+		emailStop()
+		select {
+		case <-emailDone:
+		case <-time.After(3 * time.Second):
+			logger.Warn("email ingest did not stop in time")
+		}
 	}
 	if meshNode != nil {
 		meshNode.Stop() // clean leave: peers re-gossip without a dead-man alert

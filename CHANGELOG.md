@@ -8,6 +8,17 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- **SMTP mailbox pool** (#72): `accounts_json` carries N sender mailboxes in
+  one channel — round-robin selection, per-mailbox calendar quotas
+  (`limits.hour/day/month`, store-backed so restarts don't reset them), a
+  per-mailbox batch min-interval, and a pool-wide per-recipient hourly cap;
+  failed sends refund their quota reserve. The legacy single-mailbox config
+  is unchanged.
+- **Email ingest** (#72): an IMAP mailbox polled for alert mails from
+  designated senders (`from_allowlist`) to designated recipients
+  (`to_match`); subject → title (RFC 2047 + GBK decoding, optional severity
+  prefixes), body → text (plain preferred, HTML stripped), Message-ID as
+  dedup key. Config `ingest.email`.
 - **Windows service wrapper** (#63): `mibee-bell service install|uninstall|start|stop`
   registers an auto-start service (config default `%ProgramData%\mibee-bell`),
   with crash auto-restart and Application event-log lifecycle entries;
