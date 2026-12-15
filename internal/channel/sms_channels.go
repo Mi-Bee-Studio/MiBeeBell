@@ -12,7 +12,7 @@ package channel
 import (
 	"context"
 	"crypto/hmac"
-	"crypto/sha1"
+	"crypto/sha1" // #nosec G505 -- mandated by the Aliyun RPC signature spec
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
@@ -57,7 +57,7 @@ type aliyunSMS struct {
 	apiBase      string
 	phones       []string
 	client       *http.Client
-	send         func(url string) ([]byte, error) // test seam
+	send         func(ctx context.Context, url string) ([]byte, error) // test seam
 }
 
 func buildAliyunSMS(cfg map[string]string) (bellapi.Channel, error) {
@@ -101,8 +101,12 @@ func buildAliyunSMS(cfg map[string]string) (bellapi.Channel, error) {
 		akID: akID, akSecret: akSecret, signName: signName, templateCode: tpl,
 		contentVar: contentVar, region: region, apiBase: apiBase, phones: to, client: client,
 	}
-	a.send = func(reqURL string) ([]byte, error) {
-		resp, err := a.client.Get(reqURL)
+	a.send = func(ctx context.Context, reqURL string) ([]byte, error) {
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, reqURL, nil)
+		if err != nil {
+			return nil, err
+		}
+		resp, err := a.client.Do(req)
 		if err != nil {
 			return nil, err
 		}
@@ -116,7 +120,7 @@ func (a *aliyunSMS) Name() string { return "sms_aliyun" }
 
 func (a *aliyunSMS) RateLimit() (int, time.Duration) { return 30, time.Minute }
 
-func (a *aliyunSMS) Send(_ context.Context, msg bellapi.RenderedMessage) error {
+func (a *aliyunSMS) Send(ctx context.Context, msg bellapi.RenderedMessage) error {
 	content := strings.TrimSpace(msg.Title + " " + msg.Body)
 	if msg.Resolved {
 		content = "【已恢复】" + msg.Title
@@ -130,7 +134,7 @@ func (a *aliyunSMS) Send(_ context.Context, msg bellapi.RenderedMessage) error {
 	}
 	var firstErr error
 	for _, phone := range a.phones {
-		if err := a.sendOne(phone, string(tplParam)); err != nil {
+		if err := a.sendOne(ctx, phone, string(tplParam)); err != nil {
 			if firstErr == nil {
 				firstErr = err
 			}
@@ -141,7 +145,7 @@ func (a *aliyunSMS) Send(_ context.Context, msg bellapi.RenderedMessage) error {
 }
 
 // sendOne performs one signed SendSms RPC for one phone number.
-func (a *aliyunSMS) sendOne(phone, tplParam string) error {
+func (a *aliyunSMS) sendOne(ctx context.Context, phone, tplParam string) error {
 	params := map[string]string{
 		"AccessKeyId":      a.akID,
 		"Action":           "SendSms",
@@ -159,12 +163,12 @@ func (a *aliyunSMS) sendOne(phone, tplParam string) error {
 	}
 	canonical := canonicalQuery(params)
 	stringToSign := "GET&" + pct("/") + "&" + pct(canonical)
-	mac := hmac.New(sha1.New, []byte(a.akSecret+"&"))
+	mac := hmac.New(sha1.New, []byte(a.akSecret+"&")) // #nosec G505 -- the Aliyun RPC signature mandates HMAC-SHA1; protocol requirement, not a cipher choice
 	mac.Write([]byte(stringToSign))
 	signature := base64.StdEncoding.EncodeToString(mac.Sum(nil))
 
 	reqURL := a.apiBase + "/?" + canonical + "&Signature=" + pct(signature)
-	body, err := a.send(reqURL)
+	body, err := a.send(ctx, reqURL)
 	if err != nil {
 		return fmt.Errorf("sms_aliyun: request: %w", err)
 	}
