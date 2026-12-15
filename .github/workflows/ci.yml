@@ -30,6 +30,12 @@ jobs:
         working-directory: web
       - run: npm run build
         working-directory: web
+      # dist freshness guard: go:embed serves the committed dist — a source
+      # edit without a rebuilt dist ships a stale UI (caught on R4S 2026-12-15)
+      - name: dist freshness (embedded UI must match source)
+        run: |
+          git diff --exit-code -- web/dist \
+            || { echo "::error::web/dist is stale — run npm run build in web/ and commit the result"; exit 1; }
 
   lint:
     runs-on: ubuntu-latest
