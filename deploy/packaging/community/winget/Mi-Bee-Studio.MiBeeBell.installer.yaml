@@ -1,0 +1,12 @@
+PackageIdentifier: Mi-Bee-Studio.MiBeeBell
+PackageVersion: 0.2.1
+Installers:
+  - InstallerLocale: en-US
+    Architecture: x64
+    InstallerType: portable
+    InstallerUrl: https://github.com/Mi-Bee-Studio/MiBeeBell/releases/download/v0.2.1/mibee-bell-windows-amd64.exe
+    InstallerSha256: 5967447362353cc9a207dc408ffffd7de03b53582fb414ec40736b6b0a2515cd
+    Commands:
+      - mibee-bell
+ManifestType: installer
+ManifestVersion: 1.2.0

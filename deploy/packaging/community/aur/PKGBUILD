@@ -1,0 +1,44 @@
+# Maintainer: Mi-Bee Studio (fill in the AUR account before publishing)
+# Upstream: https://github.com/Mi-Bee-Studio/MiBeeBell
+pkgname=mibee-bell-bin
+pkgver=0.2.1
+pkgrel=1
+pkgdesc="Lightweight self-hosted alert hub — single binary, zero cloud dependency"
+arch=('x86_64' 'aarch64')
+url="https://github.com/Mi-Bee-Studio/MiBeeBell"
+license=('AGPL-3.0-only')
+provides=('mibee-bell')
+conflicts=('mibee-bell' 'mibee-bell-git')
+source_x86_64=("mibee-bell::${url}/releases/download/v${pkgver}/mibee-bell-amd64")
+source_aarch64=("mibee-bell::${url}/releases/download/v${pkgver}/mibee-bell-arm64")
+sha256sums_x86_64=('342cfd5f74142638736c8396e29ee40636f24368348becc56349b6956b8f6eed')
+sha256sums_aarch64=('f47e679a56e2c674ac6d56d83154ba6e08b65396dd2ec969bca46a130b5ad1bd')
+
+package() {
+  install -Dm755 "${srcdir}/mibee-bell" "${pkgdir}/usr/bin/mibee-bell"
+
+  # systemd unit mirrors deploy/packaging/mibee-bell.service (deb/rpm)
+  install -Dm644 /dev/null "${pkgdir}/usr/lib/systemd/system/mibee-bell.service"
+  cat > "${pkgdir}/usr/lib/systemd/system/mibee-bell.service" <<UNIT
+[Unit]
+Description=MiBeeBell alert hub
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=bell
+StateDirectory=mibee-bell
+ExecStart=/usr/bin/mibee-bell -config /var/lib/mibee-bell/bell.yaml -listen :9080
+Restart=on-failure
+RestartSec=5s
+StartLimitBurst=3
+StartLimitIntervalSec=300
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+
+  install -Dm644 /dev/null "${pkgdir}/usr/lib/sysusers.d/mibee-bell.conf"
+  echo 'u bell - "MiBeeBell service account" /var/lib/mibee-bell' \
+    > "${pkgdir}/usr/lib/sysusers.d/mibee-bell.conf"
+}

@@ -1,0 +1,7 @@
+# winget version manifest — submit all three files in one PR to
+# microsoft/winget-pkgs (manifests/m/-/Mi-Bee-Studio/MiBeeBell/<version>/).
+PackageIdentifier: Mi-Bee-Studio.MiBeeBell
+PackageVersion: 0.2.1
+DefaultLocale: en-US
+ManifestType: version
+ManifestVersion: 1.2.0
