@@ -1,0 +1,21 @@
+PackageIdentifier: Mi-Bee-Studio.MiBeeBell
+PackageVersion: 0.2.1
+PackageLocale: en-US
+Publisher: Mi-Bee Studio
+PackageName: MiBeeBell
+Moniker: mibee-bell
+License: AGPL-3.0-only
+LicenseUrl: https://github.com/Mi-Bee-Studio/MiBeeBell/blob/main/LICENSE
+ShortDescription: Lightweight self-hosted alert hub — single binary, zero cloud dependency
+Description: |-
+  MiBeeBell (蜂铃) is a lightweight self-hosted alert hub: MQTT / webhook /
+  Alertmanager-compatible ingest, 16 notification channels with routing,
+  dedup, escalation and per-person subscriptions, in one CGO-free Go
+  binary with an embedded web UI.
+Tags:
+  - alert
+  - notification
+  - monitoring
+  - self-hosted
+ManifestType: defaultLocale
+ManifestVersion: 1.2.0
