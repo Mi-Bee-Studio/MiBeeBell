@@ -82,7 +82,7 @@ export const channelSchemas = {
       { key: 'host', type: 'text', required: true, label: { zh: 'SMTP 服务器', en: 'SMTP host' }, placeholder: 'smtp.example.com' },
       { key: 'port', type: 'text', label: { zh: '端口（默认 25）', en: 'Port (default 25)' }, placeholder: '465' },
       { key: 'from', type: 'text', required: true, label: { zh: '发件人', en: 'From' }, placeholder: 'bell@example.com' },
-      { key: 'to', type: 'text', required: true, label: { zh: '收件人（逗号分隔）', en: 'Recipients (comma-separated)' }, placeholder: 'ops@example.com, night@example.com' },
+      { key: 'to', type: 'text', label: { zh: '收件人（逗号分隔，路由规则投递用；按人订阅投递用订阅者邮箱，可留空）', en: 'Recipients (comma-separated, used by rule deliveries; subscription deliveries use each subscriber\'s address — optional)' }, placeholder: 'ops@example.com, night@example.com' },
       { key: 'username', type: 'text', label: { zh: '用户名（可选）', en: 'Username (optional)' } },
       { key: 'password', type: 'secret', label: { zh: '密码 / 授权码（可选）', en: 'Password / auth code (optional)' } },
       { key: 'accounts_json', type: 'textarea', label: { zh: '多邮箱池（可选，JSON 数组——配了就忽略上面的单邮箱字段）', en: 'Mailbox pool (optional, JSON array — overrides the single-mailbox fields above)' }, placeholder: '[{"host":"smtp.a.com","port":"465","username":"u","password":"p","from":"bell@a.com","limits":{"hour":10,"day":100,"month":1000},"min_interval_seconds":60}]' },

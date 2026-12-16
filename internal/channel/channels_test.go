@@ -270,8 +270,13 @@ func TestBuildErrors(t *testing.T) {
 	_, err = Build("wecom_robot", map[string]string{})
 	require.ErrorContains(t, err, `config key "key"`)
 
-	_, err = Build("smtp", map[string]string{"host": "h", "from": "f"})
-	require.ErrorContains(t, err, `config key "to"`)
+	// `to` is optional since the #72 follow-up: a per-person-subscription
+	// smtp channel has no configured recipients — Send fails explicitly then.
+	sc2, err2 := Build("smtp", map[string]string{"host": "h", "from": "f"})
+	require.NoError(t, err2, "empty recipients are legal (subscription-only channel)")
+	require.Empty(t, sc2.(*smtpChannel).to)
+	err2 = sc2.Send(context.Background(), msg())
+	require.ErrorContains(t, err2, "no recipients")
 }
 
 func TestTypesRegistered(t *testing.T) {
