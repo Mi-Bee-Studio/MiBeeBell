@@ -135,7 +135,7 @@ jobs:
           GOOS: darwin
           GOARCH: ${{ matrix.goarch }}
         run: go build -tags darwin_tray -o /tmp/bell-darwin/mibee-bell ./cmd/mibee-bell
-      - name: tray smoke (native arch: startup / healthz / graceful TERM)
+      - name: "tray smoke (native arch — startup, healthz, graceful TERM)"
         if: matrix.smoke
         run: |
           set -e
