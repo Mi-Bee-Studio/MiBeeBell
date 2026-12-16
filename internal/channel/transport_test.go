@@ -71,8 +71,11 @@ func TestSMTPVariants(t *testing.T) {
 }
 
 func TestTelegramMissingChatID(t *testing.T) {
-	_, err := Build("telegram", map[string]string{"token": "T"})
-	require.ErrorContains(t, err, "chat_id")
+	// `chat_id` is recipient-optional since the #72 follow-up: builds
+	// empty, Send fails explicitly (audit-visible) instead of the build.
+	ch, err := Build("telegram", map[string]string{"token": "T"})
+	require.NoError(t, err)
+	require.ErrorContains(t, ch.Send(context.Background(), msg()), `recipient "chat_id"`)
 }
 
 func TestWebhookBadURLRejected(t *testing.T) {

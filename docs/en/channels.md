@@ -25,6 +25,7 @@ Constraints:
 - Adapters are **forbidden** from starting their own goroutines, writing to the database, or touching other channels; they do one thing only: "rendered message → call to that platform's API".
 - Each channel independently configures `proxy` / `timeout` (default 10s) — a China-based instance sends Telegram through a channel-level outbound proxy (survey §5.4).
 - Credential fields (key/token/secret/webhook url) are encrypted by the store layer; adapters receive the decrypted configuration.
+- **Recipient fields are dual-semantic** (#72 follow-up, unified across channels 2026-12-15): rule deliveries use the recipients configured on the channel; per-person subscription deliveries overlay the subscriber's address (ApplyOverrides). Recipient fields (to/topic/key/chat_id/url) are therefore optional at build time and enforced at send time — a send with an empty recipient fails with an explicit `recipient ... is empty` error (audit-visible), never silently.
 
 ## 2. v0.1 channel list (8 channels, confirmed in decisions.md ADR-021)
 

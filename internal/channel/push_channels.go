@@ -25,10 +25,8 @@ type barkChannel struct {
 
 func init() {
 	Register("bark", func(cfg map[string]string) (bellapi.Channel, error) {
-		key, err := mustCfg(cfg, "key", "bark")
-		if err != nil {
-			return nil, err
-		}
+		// `key` is recipient-optional (see mustRecipient) — per-person
+		// subscriptions lay the subscriber's device key over it.
 		c, err := newHTTPClient(cfg["proxy"])
 		if err != nil {
 			return nil, err
@@ -41,7 +39,7 @@ func init() {
 		if group == "" {
 			group = "MiBeeBell"
 		}
-		return &barkChannel{key: key, server: server, sound: cfg["sound"], group: group, client: c}, nil
+		return &barkChannel{key: cfg["key"], server: server, sound: cfg["sound"], group: group, client: c}, nil
 	})
 }
 
@@ -51,6 +49,9 @@ func (b *barkChannel) RateLimit() (int, time.Duration) {
 }
 
 func (b *barkChannel) Send(ctx context.Context, msg bellapi.RenderedMessage) error {
+	if err := mustRecipient(b.key, "key", "bark"); err != nil {
+		return err
+	}
 	payload := map[string]any{
 		"device_key": b.key,
 		"title":      msg.Title,
@@ -89,10 +90,8 @@ type ntfyChannel struct {
 
 func init() {
 	Register("ntfy", func(cfg map[string]string) (bellapi.Channel, error) {
-		topic, err := mustCfg(cfg, "topic", "ntfy")
-		if err != nil {
-			return nil, err
-		}
+		// `topic` is recipient-optional (see mustRecipient) — per-person
+		// subscriptions lay the subscriber's topic over it.
 		c, err := newHTTPClient(cfg["proxy"])
 		if err != nil {
 			return nil, err
@@ -101,7 +100,7 @@ func init() {
 		if server == "" {
 			server = "https://ntfy.sh"
 		}
-		return &ntfyChannel{topic: topic, server: server, token: cfg["token"], client: c}, nil
+		return &ntfyChannel{topic: cfg["topic"], server: server, token: cfg["token"], client: c}, nil
 	})
 }
 
@@ -123,6 +122,9 @@ func ntfyPriority(sev string) int {
 }
 
 func (n *ntfyChannel) Send(ctx context.Context, msg bellapi.RenderedMessage) error {
+	if err := mustRecipient(n.topic, "topic", "ntfy"); err != nil {
+		return err
+	}
 	payload := map[string]any{
 		"topic":    n.topic,
 		"title":    msg.Title,
@@ -165,10 +167,8 @@ func init() {
 		if err != nil {
 			return nil, err
 		}
-		user, err := mustCfg(cfg, "user", "pushover")
-		if err != nil {
-			return nil, err
-		}
+		// `user` is recipient-optional (see mustRecipient) — per-person
+		// subscriptions lay the subscriber's user key over it.
 		c, err := newHTTPClient(cfg["proxy"])
 		if err != nil {
 			return nil, err
@@ -177,7 +177,7 @@ func init() {
 		if base == "" {
 			base = "https://api.pushover.net/1/messages.json"
 		}
-		return &pushoverChannel{token: token, user: user, apiBase: base, sound: cfg["sound"], client: c}, nil
+		return &pushoverChannel{token: token, user: cfg["user"], apiBase: base, sound: cfg["sound"], client: c}, nil
 	})
 }
 
@@ -209,6 +209,9 @@ func runeTruncate(s string, n int) string {
 }
 
 func (p *pushoverChannel) Send(ctx context.Context, msg bellapi.RenderedMessage) error {
+	if err := mustRecipient(p.user, "user", "pushover"); err != nil {
+		return err
+	}
 	form := url.Values{}
 	form.Set("token", p.token)
 	form.Set("user", p.user)

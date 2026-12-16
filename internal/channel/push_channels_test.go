@@ -69,8 +69,11 @@ func TestBarkChannel(t *testing.T) {
 	assert.Equal(t, 20, burst)
 	assert.Equal(t, time.Minute, window)
 
-	_, err = Build("bark", nil)
-	require.ErrorContains(t, err, `config key "key"`)
+	// `key` is recipient-optional since the #72 follow-up: builds empty,
+	// Send fails explicitly (audit-visible) instead of the build.
+	chEmpty, err := Build("bark", nil)
+	require.NoError(t, err)
+	require.ErrorContains(t, chEmpty.Send(context.Background(), msg()), `recipient "key"`)
 }
 
 // ── ntfy（自建或 ntfy.sh）────────────────────────────────────────────
@@ -111,8 +114,11 @@ func TestNtfyChannel(t *testing.T) {
 	assert.Equal(t, 12, burst)
 	assert.Equal(t, time.Minute, window)
 
-	_, err = Build("ntfy", nil)
-	require.ErrorContains(t, err, `config key "topic"`)
+	// `topic` is recipient-optional since the #72 follow-up: builds empty,
+	// Send fails explicitly (audit-visible) instead of the build.
+	chNoTopic, err := Build("ntfy", nil)
+	require.NoError(t, err)
+	require.ErrorContains(t, chNoTopic.Send(context.Background(), msg()), `recipient "topic"`)
 }
 
 // ── Pushover ─────────────────────────────────────────────────────────
@@ -170,6 +176,9 @@ func TestPushoverChannel(t *testing.T) {
 	assert.Equal(t, 60, burst)
 	assert.Equal(t, time.Minute, window)
 
-	_, err = Build("pushover", map[string]string{"token": "T"})
-	require.ErrorContains(t, err, `config key "user"`)
+	// `user` is recipient-optional since the #72 follow-up: builds empty,
+	// Send fails explicitly (audit-visible) instead of the build.
+	chNoUser, err := Build("pushover", map[string]string{"token": "T"})
+	require.NoError(t, err)
+	require.ErrorContains(t, chNoUser.Send(context.Background(), msg()), `recipient "user"`)
 }

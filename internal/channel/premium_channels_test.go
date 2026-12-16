@@ -134,8 +134,11 @@ func TestTwilio(t *testing.T) {
 	burst, _ := ch.RateLimit()
 	assert.Equal(t, 30, burst)
 
-	_, err = Build("twilio", map[string]string{"account_sid": "AC1", "auth_token": "TK", "from": "+1"})
-	require.ErrorContains(t, err, `config key "to"`)
+	// `to` is recipient-optional since the #72 follow-up: builds empty,
+	// Send fails explicitly (audit-visible) instead of the build.
+	chNoTo, err := Build("twilio", map[string]string{"account_sid": "AC1", "auth_token": "TK", "from": "+1"})
+	require.NoError(t, err)
+	require.ErrorContains(t, chNoTo.Send(context.Background(), msg()), `recipient "to"`)
 }
 
 // ── pagerduty（Events v2 enqueue）───────────────────────────────────
@@ -228,6 +231,9 @@ func TestLINE(t *testing.T) {
 	ch2, _ := Build("line", map[string]string{"token": "LT", "to": "U1", "api_base": fakePlatform(t, 401, `{"message":"Invalid channel access token"}`).URL})
 	require.Error(t, ch2.Send(context.Background(), msg()))
 
-	_, err = Build("line", map[string]string{"token": "LT"})
-	require.ErrorContains(t, err, `config key "to"`)
+	// `to` is recipient-optional since the #72 follow-up: builds empty,
+	// Send fails explicitly (audit-visible) instead of the build.
+	chNoTo, err := Build("line", map[string]string{"token": "LT"})
+	require.NoError(t, err)
+	require.ErrorContains(t, chNoTo.Send(context.Background(), msg()), `recipient "to"`)
 }

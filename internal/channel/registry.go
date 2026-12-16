@@ -5,6 +5,7 @@ package channel
 
 import (
 	"fmt"
+	"strings"
 	"sync"
 
 	"github.com/Mi-Bee-Studio/MiBeeBell/pkg/bellapi"
@@ -55,4 +56,18 @@ func mustCfg(cfg map[string]string, key, typeName string) (string, error) {
 		return "", fmt.Errorf("channel %s: config key %q is required", typeName, key)
 	}
 	return v, nil
+}
+
+// mustRecipient guards a Send whose per-person field came out empty.
+// Recipient fields (to / topic / key / chat_id / url / phone) are optional
+// at build time (since #72): a per-person-subscription channel gets the
+// subscriber's value laid over the field at delivery time (ApplyOverrides),
+// so forcing one at build would push operators to save a dummy value. A
+// send that still lands empty fails here — explicit and audit-visible,
+// never silently dropped.
+func mustRecipient(v, key, typeName string) error {
+	if strings.TrimSpace(v) == "" {
+		return fmt.Errorf("channel %s: recipient %q is empty — set it in the channel config, or deliver via a per-person subscription", typeName, key)
+	}
+	return nil
 }

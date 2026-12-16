@@ -10,7 +10,7 @@ export const channelSchemas = {
     label: { zh: 'Webhook', en: 'Webhook' },
     desc: { zh: 'POST JSON 到任意 HTTP 地址，支持 HMAC 签名', en: 'POST JSON to any HTTP endpoint, optional HMAC signature' },
     fields: [
-      { key: 'url', type: 'url', required: true, label: { zh: '目标 URL', en: 'Target URL' }, placeholder: 'https://example.com/hook' },
+      { key: 'url', type: 'url', label: { zh: '目标 URL（路由投递用；按人订阅投递用订阅者的 Webhook 地址，可留空）', en: 'Target URL (used by rule deliveries; subscription deliveries use the subscriber\'s webhook URL — optional)' }, placeholder: 'https://example.com/hook' },
       { key: 'secret', type: 'secret', label: { zh: 'HMAC 密钥（可选）', en: 'HMAC secret (optional)' } },
       { key: 'proxy', type: 'url', label: { zh: '出站代理（可选）', en: 'Outbound proxy (optional)' }, placeholder: 'http://127.0.0.1:7890' },
     ],
@@ -51,7 +51,7 @@ export const channelSchemas = {
     desc: { zh: 'Telegram Bot 推送到指定会话', en: 'Telegram bot push to a chat' },
     fields: [
       { key: 'token', type: 'secret', required: true, label: { zh: 'Bot Token', en: 'Bot token' }, placeholder: '123456:ABC-…' },
-      { key: 'chat_id', type: 'text', required: true, label: { zh: 'Chat ID', en: 'Chat ID' }, placeholder: '-1001234567890' },
+      { key: 'chat_id', type: 'text', label: { zh: 'Chat ID（路由投递用；按人订阅投递用订阅者的 Chat ID，可留空）', en: 'Chat ID (used by rule deliveries; subscription deliveries use the subscriber\'s chat id — optional)' }, placeholder: '-1001234567890' },
       { key: 'api_base', type: 'url', label: { zh: 'API 地址（可选，自建网关用）', en: 'API base (optional, for local gateways)' } },
       { key: 'proxy', type: 'url', label: { zh: '出站代理（可选）', en: 'Outbound proxy (optional)' } },
     ],
@@ -98,7 +98,7 @@ export const channelSchemas = {
       { key: 'access_key_secret', type: 'secret', required: true, label: { zh: 'AccessKey Secret', en: 'AccessKey Secret' } },
       { key: 'sign_name', type: 'text', required: true, label: { zh: '短信签名', en: 'Sign name' }, placeholder: 'MiBee' },
       { key: 'template_code', type: 'text', required: true, label: { zh: '模板 Code（模板含 ${content} 变量）', en: 'Template code (template uses ${content})' }, placeholder: 'SMS_123456' },
-      { key: 'to', type: 'text', required: true, label: { zh: '手机号（逗号分隔）', en: 'Phones (comma-separated)' }, placeholder: '13800000000' },
+      { key: 'to', type: 'text', label: { zh: '手机号（逗号分隔，路由投递用；按人订阅投递用订阅者手机号，可留空）', en: 'Phones (comma-separated, used by rule deliveries; subscription deliveries use the subscriber\'s number — optional)' }, placeholder: '13800000000' },
       { key: 'region', type: 'text', label: { zh: '地域（默认 cn-hangzhou）', en: 'Region (default cn-hangzhou)' } },
       { key: 'proxy', type: 'url', label: { zh: '出站代理（可选）', en: 'Outbound proxy (optional)' } },
     ],
@@ -108,7 +108,7 @@ export const channelSchemas = {
     label: { zh: 'Bark (iOS)', en: 'Bark (iOS)' },
     desc: { zh: 'iOS Bark 推送，支持自建服务端', en: 'iOS push via Bark, self-hosted server supported' },
     fields: [
-      { key: 'key', type: 'secret', required: true, label: { zh: '设备 Key', en: 'Device key' }, placeholder: 'Bark App 内复制' },
+      { key: 'key', type: 'secret', label: { zh: '设备 Key（路由投递用；按人订阅投递用订阅者的设备 Key，可留空）', en: 'Device key (used by rule deliveries; subscription deliveries use the subscriber\'s device key — optional)' }, placeholder: 'Bark App 内复制' },
       { key: 'server', type: 'url', label: { zh: '服务端（可选，默认官方）', en: 'Server (optional, default official)' }, placeholder: 'https://api.day.app' },
       { key: 'group', type: 'text', label: { zh: '分组（可选，默认 MiBeeBell）', en: 'Group (optional, default MiBeeBell)' } },
       { key: 'sound', type: 'text', label: { zh: '铃声（可选）', en: 'Sound (optional)' }, placeholder: 'minuet' },
@@ -120,7 +120,7 @@ export const channelSchemas = {
     label: { zh: 'ntfy', en: 'ntfy' },
     desc: { zh: 'ntfy 通知（ntfy.sh 或自建），手机/桌面均可收', en: 'ntfy notifications (ntfy.sh or self-hosted), phone and desktop' },
     fields: [
-      { key: 'topic', type: 'text', required: true, label: { zh: '主题', en: 'Topic' }, placeholder: 'home-alerts' },
+      { key: 'topic', type: 'text', label: { zh: '主题（路由投递用；按人订阅投递用订阅者的主题，可留空）', en: 'Topic (used by rule deliveries; subscription deliveries use the subscriber\'s topic — optional)' }, placeholder: 'home-alerts' },
       { key: 'server', type: 'url', label: { zh: '服务端（可选，默认 ntfy.sh）', en: 'Server (optional, default ntfy.sh)' }, placeholder: 'https://ntfy.sh' },
       { key: 'token', type: 'secret', label: { zh: '访问令牌（可选，受保护主题用）', en: 'Access token (optional, for protected topics)' } },
       { key: 'proxy', type: 'url', label: { zh: '出站代理（可选）', en: 'Outbound proxy (optional)' } },
@@ -132,7 +132,7 @@ export const channelSchemas = {
     desc: { zh: 'Pushover 推送（iOS/Android/桌面，付费应用）', en: 'Pushover notifications (iOS/Android/desktop, paid app)' },
     fields: [
       { key: 'token', type: 'secret', required: true, label: { zh: '应用 API Token', en: 'App API token' } },
-      { key: 'user', type: 'secret', required: true, label: { zh: '用户 / 群组 Key', en: 'User / group key' } },
+      { key: 'user', type: 'secret', label: { zh: '用户 / 群组 Key（路由投递用；按人订阅投递用订阅者的 Key，可留空）', en: 'User / group key (used by rule deliveries; subscription deliveries use the subscriber\'s key — optional)' } },
       { key: 'sound', type: 'text', label: { zh: '铃声（可选）', en: 'Sound (optional)' } },
       { key: 'proxy', type: 'url', label: { zh: '出站代理（可选）', en: 'Outbound proxy (optional)' } },
     ],
@@ -158,7 +158,7 @@ export const channelSchemas = {
       { key: 'account_sid', type: 'text', required: true, label: { zh: 'Account SID', en: 'Account SID' }, placeholder: 'ACxxxxxxxx' },
       { key: 'auth_token', type: 'secret', required: true, label: { zh: 'Auth Token', en: 'Auth token' } },
       { key: 'from', type: 'text', required: true, label: { zh: '发件号码 (E.164)', en: 'From (E.164)' }, placeholder: '+15000000000' },
-      { key: 'to', type: 'text', required: true, label: { zh: '收件号码 (E.164)', en: 'To (E.164)' }, placeholder: '+8615000000000' },
+      { key: 'to', type: 'text', label: { zh: '收件号码 (E.164)（路由投递用；按人订阅投递用订阅者号码，可留空）', en: 'To (E.164) (used by rule deliveries; subscription deliveries use the subscriber\'s number — optional)' }, placeholder: '+8615000000000' },
       { key: 'api_base', type: 'url', label: { zh: 'API 地址（可选，默认官方）', en: 'API base (optional)' } },
       { key: 'proxy', type: 'url', label: { zh: '出站代理（可选）', en: 'Outbound proxy (optional)' } },
     ],
@@ -189,7 +189,7 @@ export const channelSchemas = {
     desc: { zh: 'LINE Messaging API 文本推送', en: 'LINE Messaging API text push' },
     fields: [
       { key: 'token', type: 'secret', required: true, label: { zh: 'Channel Access Token', en: 'Channel access token' } },
-      { key: 'to', type: 'text', required: true, label: { zh: '用户/群组 ID', en: 'User / group ID' }, placeholder: 'Uxxxxxxxx' },
+      { key: 'to', type: 'text', label: { zh: '用户/群组 ID（路由投递用；按人订阅投递用订阅者 ID，可留空）', en: 'User / group ID (used by rule deliveries; subscription deliveries use the subscriber\'s id — optional)' }, placeholder: 'Uxxxxxxxx' },
       { key: 'api_base', type: 'url', label: { zh: 'API 地址（可选，默认官方）', en: 'API base (optional, default official)' } },
       { key: 'proxy', type: 'url', label: { zh: '出站代理（可选）', en: 'Outbound proxy (optional)' } },
     ],

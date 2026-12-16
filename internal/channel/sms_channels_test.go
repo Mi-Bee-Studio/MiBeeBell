@@ -135,14 +135,22 @@ func TestAliyunSMSResolvedAndE164(t *testing.T) {
 }
 
 // missing required config fails at build time (concrete, actionable).
+// `to` is the exception: recipient-optional since the #72 follow-up —
+// it fails at Send instead (per-person subscriptions overlay it).
 func TestAliyunSMSMissingConfig(t *testing.T) {
-	for _, tc := range []struct{ key string }{{"access_key_id"}, {"access_key_secret"}, {"sign_name"}, {"template_code"}, {"to"}} {
+	for _, tc := range []struct{ key string }{{"access_key_id"}, {"access_key_secret"}, {"sign_name"}, {"template_code"}} {
 		cfg := aliyunConfig()
 		delete(cfg, tc.key)
 		_, err := channel.Build("sms_aliyun", cfg)
 		require.Error(t, err, "missing %s must fail the build", tc.key)
 		assert.True(t, strings.Contains(err.Error(), tc.key), "error names the missing key: %v", err)
 	}
+
+	noTo := aliyunConfig()
+	delete(noTo, "to")
+	ch, err := channel.Build("sms_aliyun", noTo)
+	require.NoError(t, err)
+	require.ErrorContains(t, ch.Send(context.Background(), testMessage()), `recipient "to"`)
 }
 
 // testPct is an independent RFC 3986 percent-encoding (mirrors the
