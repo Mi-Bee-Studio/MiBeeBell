@@ -5,22 +5,23 @@ import { channelSchemas, schemaFor, fieldLabel } from './channelSchema.js';
 // a mismatch here means the form validates the wrong thing.
 describe('channelSchemas required keys match backend factories', () => {
   const required = {
-    webhook: ['url'],
+    webhook: [], // url optional: subscription deliveries override it (#72 follow-up)
     wecom_robot: ['key'],
     dingtalk_robot: ['token'],
     feishu_robot: ['webhook'],
-    telegram: ['token', 'chat_id'],
+    telegram: ['token'], // chat_id optional: subscription deliveries override it
     slack_webhook: ['url'],
     discord_webhook: ['url'],
     smtp: ['host', 'from'], // to optional: subscription deliveries override it (#72 follow-up)
-    bark: ['key'],
-    ntfy: ['topic'],
-    pushover: ['token', 'user'],
+    bark: [], // key optional: subscription deliveries override it
+    ntfy: [], // topic optional: subscription deliveries override it
+    pushover: ['token'], // user optional: subscription deliveries override it
     wecom_app: ['corpid', 'agentid', 'secret'],
-    twilio: ['account_sid', 'auth_token', 'from', 'to'],
+    twilio: ['account_sid', 'auth_token', 'from'], // to optional: subscription deliveries override it
     pagerduty: ['routing_key'],
     opsgenie: ['api_key'],
-    line: ['token', 'to'],
+    line: ['token'], // to optional: subscription deliveries override it
+    sms_aliyun: ['access_key_id', 'access_key_secret', 'sign_name', 'template_code'], // to optional: subscription deliveries override it
   };
   for (const [type, keys] of Object.entries(required)) {
     it(`${type}: required=[${keys.join(',')}]`, () => {

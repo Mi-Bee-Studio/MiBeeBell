@@ -27,12 +27,14 @@ type webhookChannel struct {
 
 func init() {
 	Register("webhook", func(cfg map[string]string) (bellapi.Channel, error) {
-		target, err := mustCfg(cfg, "url", "webhook")
-		if err != nil {
-			return nil, err
-		}
-		if _, err := url.Parse(target); err != nil {
-			return nil, fmt.Errorf("webhook url invalid: %w", err)
+		// `url` is recipient-optional (see mustRecipient): subscription
+		// deliveries lay the subscriber's endpoint over it. Parse-validate
+		// only when set — url.Parse("") is vacuously valid.
+		target := cfg["url"]
+		if target != "" {
+			if _, err := url.Parse(target); err != nil {
+				return nil, fmt.Errorf("webhook url invalid: %w", err)
+			}
 		}
 		c, err := newHTTPClient(cfg["proxy"])
 		if err != nil {
@@ -48,6 +50,9 @@ func (w *webhookChannel) RateLimit() (int, time.Duration) {
 }
 
 func (w *webhookChannel) Send(ctx context.Context, msg bellapi.RenderedMessage) error {
+	if err := mustRecipient(w.target, "url", "webhook"); err != nil {
+		return err
+	}
 	body, err := json.Marshal(map[string]any{
 		"title":        msg.Title,
 		"body":         msg.Body,

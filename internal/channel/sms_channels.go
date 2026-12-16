@@ -77,10 +77,9 @@ func buildAliyunSMS(cfg map[string]string) (bellapi.Channel, error) {
 	if err != nil {
 		return nil, err
 	}
+	// `to` is recipient-optional (see mustRecipient) — per-person
+	// subscriptions lay the subscriber's phone over it.
 	to := strings.FieldsFunc(cfg["to"], func(r rune) bool { return r == ',' || r == '|' || r == ' ' })
-	if len(to) == 0 {
-		return nil, fmt.Errorf("channel sms_aliyun: config key %q is required", "to")
-	}
 	apiBase := strings.TrimRight(cfg["api_base"], "/")
 	if apiBase == "" {
 		apiBase = "https://dysmsapi.aliyuncs.com"
@@ -121,6 +120,9 @@ func (a *aliyunSMS) Name() string { return "sms_aliyun" }
 func (a *aliyunSMS) RateLimit() (int, time.Duration) { return 30, time.Minute }
 
 func (a *aliyunSMS) Send(ctx context.Context, msg bellapi.RenderedMessage) error {
+	if err := mustRecipient(strings.Join(a.phones, ","), "to", "sms_aliyun"); err != nil {
+		return err
+	}
 	content := strings.TrimSpace(msg.Title + " " + msg.Body)
 	if msg.Resolved {
 		content = "【已恢复】" + msg.Title

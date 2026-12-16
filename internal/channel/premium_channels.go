@@ -173,10 +173,8 @@ func init() {
 		if err != nil {
 			return nil, err
 		}
-		to, err := mustCfg(cfg, "to", "twilio")
-		if err != nil {
-			return nil, err
-		}
+		// `to` is recipient-optional (see mustRecipient) — per-person
+		// subscriptions lay the subscriber's number over it.
 		c, err := newHTTPClient(cfg["proxy"])
 		if err != nil {
 			return nil, err
@@ -185,7 +183,7 @@ func init() {
 		if base == "" {
 			base = "https://api.twilio.com"
 		}
-		return &twilioChannel{accountSID: sid, authToken: tok, from: from, to: to, apiBase: base, client: c}, nil
+		return &twilioChannel{accountSID: sid, authToken: tok, from: from, to: cfg["to"], apiBase: base, client: c}, nil
 	})
 }
 
@@ -195,6 +193,9 @@ func (t *twilioChannel) RateLimit() (int, time.Duration) {
 }
 
 func (t *twilioChannel) Send(ctx context.Context, msg bellapi.RenderedMessage) error {
+	if err := mustRecipient(t.to, "to", "twilio"); err != nil {
+		return err
+	}
 	form := url.Values{}
 	form.Set("To", t.to)
 	form.Set("From", t.from)
@@ -378,10 +379,8 @@ func init() {
 		if err != nil {
 			return nil, err
 		}
-		to, err := mustCfg(cfg, "to", "line")
-		if err != nil {
-			return nil, err
-		}
+		// `to` is recipient-optional (see mustRecipient) — per-person
+		// subscriptions lay the subscriber's user/group id over it.
 		c, err := newHTTPClient(cfg["proxy"])
 		if err != nil {
 			return nil, err
@@ -390,7 +389,7 @@ func init() {
 		if base == "" {
 			base = "https://api.line.me"
 		}
-		return &lineChannel{token: token, to: to, apiBase: base, client: c}, nil
+		return &lineChannel{token: token, to: cfg["to"], apiBase: base, client: c}, nil
 	})
 }
 
@@ -400,6 +399,9 @@ func (l *lineChannel) RateLimit() (int, time.Duration) {
 }
 
 func (l *lineChannel) Send(ctx context.Context, msg bellapi.RenderedMessage) error {
+	if err := mustRecipient(l.to, "to", "line"); err != nil {
+		return err
+	}
 	payload := map[string]any{
 		"to": l.to,
 		"messages": []map[string]any{

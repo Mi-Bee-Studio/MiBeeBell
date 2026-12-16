@@ -226,10 +226,8 @@ func init() {
 		if err != nil {
 			return nil, err
 		}
-		chatID, err := mustCfg(cfg, "chat_id", "telegram")
-		if err != nil {
-			return nil, err
-		}
+		// `chat_id` is recipient-optional (see mustRecipient) — per-person
+		// subscriptions lay the subscriber's chat id over it.
 		c, err := newHTTPClient(cfg["proxy"])
 		if err != nil {
 			return nil, err
@@ -238,7 +236,7 @@ func init() {
 		if base == "" {
 			base = "https://api.telegram.org"
 		}
-		return &telegram{token: token, chatID: chatID, apiBase: base, client: c}, nil
+		return &telegram{token: token, chatID: cfg["chat_id"], apiBase: base, client: c}, nil
 	})
 }
 
@@ -248,6 +246,9 @@ func (g *telegram) RateLimit() (int, time.Duration) {
 }
 
 func (g *telegram) Send(ctx context.Context, msg bellapi.RenderedMessage) error {
+	if err := mustRecipient(g.chatID, "chat_id", "telegram"); err != nil {
+		return err
+	}
 	payload := map[string]string{
 		"chat_id":    g.chatID,
 		"text":       msg.Title + "\n" + msg.Body,

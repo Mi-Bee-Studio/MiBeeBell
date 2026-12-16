@@ -78,7 +78,10 @@ export function recipientFieldsFor(type, recipientKeys) {
     const f = schema?.fields?.find((x) => x.key === key);
     return {
       key,
-      label: f?.label ?? { zh: key, en: key },
+      // subLabel is the concise subscription-context name (the channel-form
+      // label carries routing-vs-subscription semantics text that would be
+      // noise here — this form IS the subscription side).
+      label: f?.subLabel ?? f?.label ?? { zh: key, en: key },
       placeholder: f?.placeholder ?? '',
       secret: f?.type === 'secret',
       masked: MASKED_KEYS.has(key),

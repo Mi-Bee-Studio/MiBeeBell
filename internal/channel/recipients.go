@@ -20,15 +20,16 @@ import (
 var (
 	recipientMu   sync.RWMutex
 	recipientKeys = map[string][]string{
-		"ntfy":      {"topic"},
-		"bark":      {"key"},
-		"pushover":  {"user"},
-		"smtp":      {"to"},
-		"telegram":  {"chat_id"},
-		"wecom_app": {"to_user"},
-		"twilio":    {"to"},
-		"line":      {"to"},
-		"webhook":   {"url"},
+		"ntfy":       {"topic"},
+		"bark":       {"key"},
+		"pushover":   {"user"},
+		"smtp":       {"to"},
+		"telegram":   {"chat_id"},
+		"wecom_app":  {"to_user"},
+		"twilio":     {"to"},
+		"line":       {"to"},
+		"sms_aliyun": {"to"},
+		"webhook":    {"url"},
 	}
 )
 

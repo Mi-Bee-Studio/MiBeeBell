@@ -25,6 +25,7 @@ func Register(typeName string, f Factory)
 - 适配器**禁止**自己起 goroutine、写库、访问其他渠道；只做"渲染后的消息 → 该平台 API 调用"。
 - 每渠道独立配置 `proxy` / `timeout`（默认 10s）——国内实例发 Telegram 走渠道级出站代理（调研 §5.4）。
 - 凭证字段（key/token/secret/webhook url）由 store 层加密，适配器收到的是解密后配置。
+- **收件人字段双语义**（#72 follow-up，2026-12-15 起全渠道统一）：路由规则投递用渠道配置里的收件人；按人订阅投递用订阅者地址覆写（ApplyOverrides）。因此收件人字段（to/topic/key/chat_id/url）构建期可选、发送期必达——空收件人 Send 报显式 `recipient ... is empty` 错误进审计，绝不静默。
 
 ## 2. v0.1 渠道名单（8 个，见 decisions.md ADR-021）
 
