@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Community package recipe (issue #64). Publish with an owner-side
+     community.chocolatey.org account: `choco pack` in this dir, then push
+     the .nupkg (moderators review the first version). Bump version +
+     checksum64 below from the release's checksums.txt. -->
+<package xmlns="http://schemas.microsoft.com/packaging/2015/06/nuspec.xsd">
+  <metadata>
+    <id>mibeebell</id>
+    <version>0.2.1</version>
+    <packageSourceUrl>https://github.com/Mi-Bee-Studio/MiBeeBell/tree/main/deploy/packaging/community/chocolatey</packageSourceUrl>
+    <owners>mi-bee-studio</owners>
+    <title>MiBeeBell</title>
+    <authors>Mi-Bee-Studio and contributors</authors>
+    <projectUrl>https://github.com/Mi-Bee-Studio/MiBeeBell</projectUrl>
+    <licenseUrl>https://github.com/Mi-Bee-Studio/MiBeeBell/blob/main/LICENSE</licenseUrl>
+    <bugTrackerUrl>https://github.com/Mi-Bee-Studio/MiBeeBell/issues</bugTrackerUrl>
+    <docsUrl>https://github.com/Mi-Bee-Studio/MiBeeBell/blob/main/docs/user-guide.md</docsUrl>
+    <tags>alerting notification bell self-hosted on-call home-lab</tags>
+    <summary>Self-hosted alert center for home labs — single static Go binary</summary>
+    <description>MiBeeBell is a self-hosted alert center for home labs and small sites:
+one static binary with a built-in web UI. It ingests alerts from MQTT topics,
+webhooks, syslog and more, dedupes and correlates them into events, and routes
+notifications to 17 channels (IM robots, push, email, SMS, incident services).
+
+This package installs the portable binary on your PATH; run `mibee-bell serve`
+with a config file to start (see the user guide for a minimal bell.yaml).</description>
+    <releaseNotes>https://github.com/Mi-Bee-Studio/MiBeeBell/releases/tag/v0.2.1</releaseNotes>
+  </metadata>
+  <files>
+    <file src="tools\**" target="tools" />
+  </files>
+</package>
