@@ -95,10 +95,14 @@ type smtpChannel struct {
 
 func init() {
 	Register("smtp", func(cfg map[string]string) (bellapi.Channel, error) {
+		// `to` is OPTIONAL (2026-12-15, #72 follow-up): rule deliveries mail
+		// the configured recipients, but a per-person-subscription channel
+		// gets the subscriber's address laid over `to` at delivery time
+		// (channel.ApplyOverrides) — forcing a value would push operators to
+		// save a dummy address. An empty list is legal at build time; a send
+		// with no recipients fails with an explicit "no recipients" error
+		// (audit-visible), never silently.
 		to := strings.FieldsFunc(cfg["to"], func(r rune) bool { return r == ',' || r == ' ' })
-		if len(to) == 0 {
-			return nil, fmt.Errorf("channel smtp: config key %q is required", "to")
-		}
 		// #72: the mailbox side is a pool — accounts_json (N mailboxes with
 		// per-mailbox quotas / min-interval) or the legacy single-mailbox
 		// fields (host/from/...), which parse to a one-account pool.
