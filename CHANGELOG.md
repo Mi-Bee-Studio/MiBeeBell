@@ -8,6 +8,25 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- **macOS tray variant** (#62): `-tags darwin_tray` + cgo builds carry the
+  same tray menu as Windows/Linux (icon in the menu bar); darwin runs the
+  systray loop on main.main (`SetupTray` split + `runtime.LockOSThread`)
+  while the server lifecycle moves to a background goroutine. CI gains
+  native macos build jobs — arm64 with a tray smoke test (startup /
+  healthz / graceful SIGTERM exit 0), amd64 cross-arch build. The released
+  darwin binaries stay CGO_ENABLED=0 headless until the owner flips the
+  release matrix.
+- **Recipient fields unified to dual semantics** (#72 follow-up): the 8
+  remaining per-person fields (webhook url / bark key / ntfy topic /
+  pushover user / telegram chat_id / twilio to / line to / sms_aliyun to)
+  are optional at build time like smtp's `to` — subscription deliveries
+  overlay the subscriber's value; a send that still lands empty fails with
+  an explicit audit-visible error. sms_aliyun also gained its recipient-key
+  registration so subscriptions can target it.
+- **Community packaging recipes** (#64): Chocolatey package (nuspec +
+  portable install/uninstall scripts) and a Nix flake (linux x86_64 /
+  aarch64 pinned to v0.2.1 checksums; darwin entries templated until those
+  release assets exist) complete the deploy/packaging/community set.
 - **Plugin framework + spec** (#73): `internal/plugin` manifests (name /
   kind / own semver / `api_version` contract check refused on mismatch /
   secret fields) beside the factory registry, `internal/plugintest`

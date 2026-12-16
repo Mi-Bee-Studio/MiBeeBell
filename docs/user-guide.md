@@ -118,7 +118,7 @@ mibee-bell service uninstall
 - 托盘菜单：**打开 Web 界面**（默认浏览器）、**打开数据文件夹**、版本号、**退出**；
 - 托盘「退出」= 优雅关停：在途投递完成、各后台任务排空后才退出，与 Ctrl+C 等价；
 - 无界面环境（systemd / deb / rpm / fpk / Docker / SSH 无 DISPLAY）不会出现托盘；用 `-no-tray` 参数可显式关闭；
-- macOS 构建为无 CGO 单二进制，暂不带托盘（命令行直接运行，开机自启可用 launchd）。
+- macOS：发布资产是无 CGO 单二进制，不带托盘（命令行直接运行，开机自启可用 launchd）；需要托盘可用 `-tags darwin_tray` + cgo 自行构建（`CGO_ENABLED=1 go build -tags darwin_tray ./cmd/mibee-bell`，须在 mac 上原生构建），菜单与 Windows/Linux 相同，图标在菜单栏。
 
 ### 1.5 系统要求
 

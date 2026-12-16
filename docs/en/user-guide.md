@@ -117,7 +117,7 @@ mibee-bell service uninstall
 - Tray menu: **Open web UI** (default browser), **Open data folder**, version, **Quit**;
 - Tray "Quit" is a graceful shutdown: in-flight deliveries finish and background workers drain before exit — equivalent to Ctrl+C;
 - Headless environments (systemd / deb / rpm / fpk / Docker / SSH without DISPLAY) never show a tray; pass `-no-tray` to disable it explicitly;
-- The macOS build is a CGO-free single binary and ships without a tray for now (run from the command line; use launchd for auto-start).
+- macOS: the released binaries are CGO-free and ship without a tray (run from the command line; use launchd for auto-start). Need the tray? Build natively on a mac with `-tags darwin_tray` + cgo (`CGO_ENABLED=1 go build -tags darwin_tray ./cmd/mibee-bell`) — same menu as Windows/Linux, icon in the menu bar.
 
 ### 1.5 System requirements
 

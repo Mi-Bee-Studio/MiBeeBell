@@ -112,6 +112,51 @@ jobs:
           GOARM: ${{ matrix.goarm }}
         run: go build -o /tmp/mibee-bell-test ./cmd/mibee-bell
 
+  # darwin 托盘构建（#62）：macOS 托盘需要 cgo——在 macos runner 上原生
+  # `-tags darwin_tray` 构建（发版的 darwin 资产仍走 goreleaser 的
+  # CGO_ENABLED=0 headless 路径，托盘版由 owner 决定何时切进 release）。
+  # arm64 原生档顺带冒烟：macos runner 有 GUI 会话，托盘路径能真启动——
+  # 启动存活 + healthz 应答 + SIGTERM 优雅退出码 0。
+  build-darwin:
+    runs-on: macos-15
+    strategy:
+      matrix:
+        include:
+          - { goarch: arm64, smoke: true }
+          - { goarch: amd64, smoke: false }
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - name: cgo build (-tags darwin_tray)
+        env:
+          CGO_ENABLED: "1"
+          GOOS: darwin
+          GOARCH: ${{ matrix.goarch }}
+        run: go build -tags darwin_tray -o /tmp/bell-darwin/mibee-bell ./cmd/mibee-bell
+      - name: "tray smoke (native arch — startup, healthz, graceful TERM)"
+        if: matrix.smoke
+        run: |
+          set -e
+          mkdir -p /tmp/bell-smoke && cd /tmp/bell-smoke
+          printf 'server:\n  listen: 127.0.0.1:19083\n' > config.yaml
+          /tmp/bell-darwin/mibee-bell --config config.yaml > bell.log 2>&1 &
+          PID=$!
+          ok=0
+          for i in $(seq 1 45); do
+            if curl -fsS http://127.0.0.1:19083/healthz >/dev/null 2>&1; then ok=1; break; fi
+            kill -0 "$PID" 2>/dev/null || { echo "process died during startup:"; cat bell.log; exit 1; }
+            sleep 1
+          done
+          [ "$ok" = 1 ] || { echo "healthz never came up:"; cat bell.log; kill -9 "$PID" 2>/dev/null || true; exit 1; }
+          echo "startup + healthz OK (tray path survived NSApplication init)"
+          kill -TERM "$PID"
+          wait "$PID"; CODE=$?
+          echo "exit code: $CODE"
+          cat bell.log
+          [ "$CODE" = 0 ]
+
   # 发版通道（owner 令 2026-11-04 解封）：打 v* tag 即自动发布本仓库——
   # goreleaser 五平台裸二进制 + checksums + 飞牛双架构 fpk（arm64/x86）
   # + 三架构容器镜像（ghcr.io/mi-bee-studio/mibee-bell）+ install.sh。
@@ -119,7 +164,7 @@ jobs:
   # 明确指定时另行手动发布（fpk/install.sh 等资产可直接复用本 release 的附件）。
   release:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [lint, test, build, docker]
+    needs: [lint, test, build, build-darwin, docker]
     runs-on: ubuntu-latest
     permissions:
       contents: write
