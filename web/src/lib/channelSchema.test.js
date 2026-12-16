@@ -12,7 +12,7 @@ describe('channelSchemas required keys match backend factories', () => {
     telegram: ['token', 'chat_id'],
     slack_webhook: ['url'],
     discord_webhook: ['url'],
-    smtp: ['host', 'from', 'to'],
+    smtp: ['host', 'from'], // to optional: subscription deliveries override it (#72 follow-up)
     bark: ['key'],
     ntfy: ['topic'],
     pushover: ['token', 'user'],
