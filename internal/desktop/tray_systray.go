@@ -1,4 +1,4 @@
-//go:build linux || windows
+//go:build linux || windows || darwin_tray
 
 package desktop
 
@@ -18,6 +18,10 @@ import (
 // live state). Deliberately slow: this is a desktop convenience, not
 // monitoring (the channel health checks are the real watcher).
 const healthPollInterval = 30 * time.Second
+
+// trayImplemented: this build carries the systray implementation
+// (mirrored by the stub for CGO-free darwin builds).
+const trayImplemented = true
 
 // TrayTooltip renders the tooltip for the running / unreachable states.
 func TrayTooltip(base string, healthy bool) string {
@@ -57,21 +61,21 @@ func pollHealth(done <-chan struct{}, client *http.Client, uiURL, tooltipBase st
 	}
 }
 
-// RunTray shows the tray icon and builds the menu (non-blocking: the
-// systray event loop runs on its own goroutine). The returned func removes
-// the icon and must be called on shutdown (both paths: tray-initiated quit
-// via OnQuit → serve cascade → trayStop, and external Ctrl+C → trayStop).
-func RunTray(cfg TrayConfig) (func(), error) {
+// validateTrayConfig checks the shared SetupTray / RunTray inputs.
+func validateTrayConfig(cfg TrayConfig) error {
 	if cfg.OnQuit == nil {
-		return nil, errors.New("desktop: tray OnQuit hook is required")
+		return errors.New("desktop: tray OnQuit hook is required")
 	}
 	if len(cfg.Icon) == 0 {
-		return nil, errors.New("desktop: tray icon is empty")
+		return errors.New("desktop: tray icon is empty")
 	}
-	done := make(chan struct{})
-	// systray.Run blocks until Quit — run the loop on its own goroutine so
-	// RunTray returns immediately and the serve path keeps its lifecycle.
-	go systray.Run(func() {
+	return nil
+}
+
+// trayOnReady builds the menu once the icon is up (shared by both run
+// modes). done is closed by the run mode's stop func to end the poll.
+func trayOnReady(cfg TrayConfig, done chan struct{}) func() {
+	return func() {
 		systray.SetIcon(cfg.Icon)
 		systray.SetTooltip(cfg.Tooltip)
 
@@ -107,10 +111,42 @@ func RunTray(cfg TrayConfig) (func(), error) {
 		// server stops answering (and back on recovery)
 		client := &http.Client{Timeout: 5 * time.Second}
 		go pollHealth(done, client, cfg.UIURL, cfg.Tooltip)
-	}, nil)
-	stop := func() {
+	}
+}
+
+// SetupTray validates the config and returns the two halves of a tray
+// lifecycle WITHOUT running the loop: stop (the trayStop contract — close
+// the poll channel and Quit the loop; safe from any goroutine, systray
+// proxies to the loop thread) and run (which BLOCKS in the systray loop
+// until stop/Quit — the caller picks the goroutine: any one on
+// Windows/Linux, main.main only on darwin, where NSApplication demands
+// the process's main thread (#62)).
+func SetupTray(cfg TrayConfig) (stop func(), run func(), err error) {
+	if err := validateTrayConfig(cfg); err != nil {
+		return nil, nil, err
+	}
+	done := make(chan struct{})
+	stop = func() {
 		close(done)
 		systray.Quit()
 	}
+	run = func() {
+		systray.Run(trayOnReady(cfg, done), nil)
+	}
+	return stop, run, nil
+}
+
+// RunTray shows the tray icon and builds the menu (non-blocking: the
+// systray event loop runs on its own goroutine — fine on Windows/Linux,
+// which have no main-thread constraint). The returned func removes the
+// icon and must be called on shutdown (both paths: tray-initiated quit
+// via OnQuit → serve cascade → trayStop, and external Ctrl+C → trayStop).
+// darwin callers must use SetupTray and run() on main.main instead.
+func RunTray(cfg TrayConfig) (func(), error) {
+	stop, run, err := SetupTray(cfg)
+	if err != nil {
+		return nil, err
+	}
+	go run()
 	return stop, nil
 }

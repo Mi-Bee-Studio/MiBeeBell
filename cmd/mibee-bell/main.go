@@ -861,20 +861,25 @@ func runServe(args []string) int {
 
 	// Desktop tray (#62): Windows interactive sessions and Linux desktop
 	// sessions (DISPLAY/WAYLAND/DBus detected) get a tray icon — open the
-	// web UI, open the data folder, quit gracefully. darwin CGO-free builds
-	// ship without a tray (stub); headless installs (systemd/deb/rpm/fpk/
-	// Docker) never see it. Quit cancels the serve context → the same
-	// graceful cascade as Ctrl+C.
+	// web UI, open the data folder, quit gracefully. darwin ships a tray
+	// only in `-tags darwin_tray` cgo builds (the plain CGO-free build has
+	// the stub); headless installs (systemd/deb/rpm/fpk/Docker) never see
+	// it. Quit cancels the serve context → the same graceful cascade as
+	// Ctrl+C.
+	darwinTray := runtime.GOOS == "darwin" && desktop.TraySupported()
 	var trayStop func()
+	trayRun := func() {}
+	trayStarted := false
 	if !svcMode && desktop.ShouldRunTray(os.Getenv, desktop.TrayOptions{
 		OS: runtime.GOOS, ServiceMode: svcMode, NoTray: *noTray,
+		TrayCapable: desktop.TraySupported(),
 	}) {
 		uiURL := desktop.UIBaseURL(cfg.Server.Listen, cfg.Server.BaseURL)
 		cfgDir, derr := filepath.Abs(filepath.Dir(*configPath))
 		if derr != nil {
 			cfgDir = "."
 		}
-		tstop, terr := desktop.RunTray(desktop.TrayConfig{
+		tstop, trun, terr := desktop.SetupTray(desktop.TrayConfig{
 			Icon:    desktop.TrayIcon(),
 			Tooltip: "MiBeeBell " + version + " — " + uiURL,
 			UIURL:   uiURL,
@@ -886,74 +891,100 @@ func runServe(args []string) int {
 			logger.Warn("tray disabled", "err", terr)
 		} else {
 			trayStop = tstop
+			trayRun = trun
+			trayStarted = true
 			logger.Info("desktop tray enabled", "ui", uiURL)
 		}
 	}
 
-	select {
-	case err := <-errCh:
-		if err != nil && !errors.Is(err, http.ErrServerClosed) {
-			logger.Error("http server", "err", err)
-			return 1
-		}
-	case <-ctx.Done():
-	}
-
-	if trayStop != nil {
-		trayStop() // remove the icon on both exit paths (Ctrl+C and tray Quit)
-	}
-
-	shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	if gwSrv != nil {
-		if err := gwSrv.Shutdown(shutdownCtx); err != nil {
-			logger.Error("gateway shutdown", "err", err)
-		}
-		_ = os.Remove(cfg.Server.UnixSocket)
-	}
-	if err := srv.Shutdown(shutdownCtx); err != nil {
-		logger.Error("graceful shutdown", "err", err)
-	}
-	if mdnsReg != nil {
-		if err := mdnsReg.Stop(); err != nil {
-			logger.Warn("discovery: mdns shutdown", "err", err)
-		}
-	}
-	for _, sub := range subscribers {
-		sub.Stop()
-	}
-	if emailStop != nil {
-		emailStop()
+	// finish waits for the exit trigger (server error / Ctrl+C / SIGTERM /
+	// tray Quit — all cancel ctx), tears the icon down and runs the
+	// graceful cascade. Extracted so the darwin path can run it on a
+	// background goroutine while main.main sits in the systray loop.
+	finish := func() int {
 		select {
-		case <-emailDone:
+		case err := <-errCh:
+			if err != nil && !errors.Is(err, http.ErrServerClosed) {
+				logger.Error("http server", "err", err)
+				return 1
+			}
+		case <-ctx.Done():
+		}
+
+		if trayStop != nil {
+			trayStop() // remove the icon on both exit paths (Ctrl+C and tray Quit)
+		}
+
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if gwSrv != nil {
+			if err := gwSrv.Shutdown(shutdownCtx); err != nil {
+				logger.Error("gateway shutdown", "err", err)
+			}
+			_ = os.Remove(cfg.Server.UnixSocket)
+		}
+		if err := srv.Shutdown(shutdownCtx); err != nil {
+			logger.Error("graceful shutdown", "err", err)
+		}
+		if mdnsReg != nil {
+			if err := mdnsReg.Stop(); err != nil {
+				logger.Warn("discovery: mdns shutdown", "err", err)
+			}
+		}
+		for _, sub := range subscribers {
+			sub.Stop()
+		}
+		if emailStop != nil {
+			emailStop()
+			select {
+			case <-emailDone:
+			case <-time.After(3 * time.Second):
+				logger.Warn("email ingest did not stop in time")
+			}
+		}
+		if meshNode != nil {
+			meshNode.Stop() // clean leave: peers re-gossip without a dead-man alert
+		}
+		bus.Close()
+		select {
+		case <-sinkDone:
 		case <-time.After(3 * time.Second):
-			logger.Warn("email ingest did not stop in time")
+			logger.Warn("event sink did not drain in time")
 		}
-	}
-	if meshNode != nil {
-		meshNode.Stop() // clean leave: peers re-gossip without a dead-man alert
-	}
-	bus.Close()
-	select {
-	case <-sinkDone:
-	case <-time.After(3 * time.Second):
-		logger.Warn("event sink did not drain in time")
-	}
-	disp.Close()
-	<-escDone
-	<-deferDone
-	<-subsDone
-	<-retentionDone
-	// flush remaining spans before exit (ADR-033; noop when OTel is off)
-	if cfg.Otel.Enabled && otelShutdown != nil {
-		flushCtx, fcancel := context.WithTimeout(context.Background(), 3*time.Second)
-		if err := otelShutdown(flushCtx); err != nil {
-			logger.Warn("otel flush", "err", err)
+		disp.Close()
+		<-escDone
+		<-deferDone
+		<-subsDone
+		<-retentionDone
+		// flush remaining spans before exit (ADR-033; noop when OTel is off)
+		if cfg.Otel.Enabled && otelShutdown != nil {
+			flushCtx, fcancel := context.WithTimeout(context.Background(), 3*time.Second)
+			if err := otelShutdown(flushCtx); err != nil {
+				logger.Warn("otel flush", "err", err)
+			}
+			fcancel()
 		}
-		fcancel()
+		logger.Info("bye")
+		return 0
 	}
-	logger.Info("bye")
-	return 0
+
+	if trayStarted && darwinTray {
+		// server lifecycle on a background goroutine; main.main sits in
+		// the systray loop above (NSApplication main-thread requirement,
+		// #62) until the cascade's trayStop() quits it, then we reap the
+		// exit code. LockOSThread pins main to THE process main thread —
+		// the Go scheduler would otherwise be free to migrate it, and
+		// AppKit's [NSApp run] is main-thread-only.
+		res := make(chan int, 1)
+		go func() { res <- finish() }()
+		runtime.LockOSThread()
+		trayRun()
+		return <-res
+	}
+	if trayStarted {
+		go trayRun() // Windows/Linux: loop on its own goroutine
+	}
+	return finish()
 }
 
 // runHashPassword implements the `mibee-bell hash-password` subcommand:

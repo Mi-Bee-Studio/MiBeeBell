@@ -39,6 +39,8 @@ func TestShouldRunTray(t *testing.T) {
 		{"linux headless (ssh/systemd)", TrayOptions{OS: "linux"}, nil, false},
 		{"linux headless -no-tray", TrayOptions{OS: "linux", NoTray: true}, map[string]string{"DISPLAY": ":0"}, false},
 		{"darwin CGO-free build ships no tray", TrayOptions{OS: "darwin"}, map[string]string{"DISPLAY": ":0"}, false},
+		{"darwin tray-capable build (-tags darwin_tray)", TrayOptions{OS: "darwin", TrayCapable: true}, nil, true},
+		{"darwin tray-capable but -no-tray wins", TrayOptions{OS: "darwin", TrayCapable: true, NoTray: true}, nil, false},
 		{"unknown os conservative", TrayOptions{OS: "plan9"}, nil, false},
 	}
 	for _, tt := range tests {

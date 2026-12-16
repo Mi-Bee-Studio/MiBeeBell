@@ -2,9 +2,10 @@
 // (#62) and the Windows service wrapper (#63). Everything portable lives
 // here; OS-specific implementations are in build-tagged files:
 //
-//	tray_systray.go   (linux || windows)  — systray menu, CGO-free
-//	tray_stub.go      (!linux && !windows) — darwin ships without tray
-//	                                           (CGO_ENABLED=0 release constraint)
+//	tray_systray.go   (linux || windows || darwin_tray) — systray menu;
+//	    CGO-free on linux/windows, darwin needs `-tags darwin_tray` + cgo
+//	tray_stub.go      (!linux && !windows && !darwin_tray) — no tray
+//	    (default darwin build keeps the CGO_ENABLED=0 release constraint)
 //	service_windows.go (windows)           — SCM wrapper + install/uninstall
 //	service_other.go   (!windows)          — "only supported on Windows" stubs
 package desktop
@@ -41,14 +42,16 @@ type TrayConfig struct {
 // knows at startup so the decision itself stays pure and testable.
 type TrayOptions struct {
 	OS          string // runtime.GOOS
-	ServiceMode bool   // running under the Windows SCM — the tray must not own the lifecycle
+	ServiceMode bool   // running under the Windows SCM — the tray must not own the process lifecycle
 	NoTray      bool   // explicit -no-tray override
+	TrayCapable bool   // this build ships a tray implementation (TraySupported())
 }
 
 // ShouldRunTray decides whether the process should show a tray icon.
 // Windows interactive sessions always do; Linux desktops are detected via
 // the session env (DISPLAY / WAYLAND_DISPLAY / DBUS_SESSION_BUS_ADDRESS);
-// darwin CGO-free builds have no tray implementation at all.
+// darwin only when the build carries a tray implementation (the
+// `-tags darwin_tray` cgo variant — plain CGO-free darwin builds have none).
 func ShouldRunTray(getenv func(string) string, o TrayOptions) bool {
 	if o.NoTray || o.ServiceMode {
 		return false
@@ -63,10 +66,17 @@ func ShouldRunTray(getenv func(string) string, o TrayOptions) bool {
 			}
 		}
 		return false
+	case "darwin":
+		return o.TrayCapable
 	default:
 		return false
 	}
 }
+
+// TraySupported reports whether this build ships a tray implementation
+// (build-tag dependent: false in CGO-free darwin builds, true everywhere
+// the systray file compiles).
+func TraySupported() bool { return trayImplemented }
 
 // UIBaseURL resolves the URL the tray's "Open web UI" item should open:
 // an explicit server.base_url wins, otherwise the listen address is turned
