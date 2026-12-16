@@ -10,9 +10,11 @@ is an owner-side step.
 | Homebrew formula | `homebrew/` | **template** — darwin release assets land with the next release (v0.2.1 predates the darwin builds); pin version+sha256 then copy into the org tap repo (`homebrew-tap`, e.g. `Formula/mibee-bell.rb`) |
 | AUR PKGBUILD | `aur/PKGBUILD` | ready for v0.2.1 (x86_64 + aarch64, hashes pinned) — publish with an AUR account as `mibee-bell-bin` |
 | winget manifest | `winget/` | ready for v0.2.1 (portable exe, hash pinned) — submit as a PR to `microsoft/winget-pkgs` (`ManifestVersion` bump if the schema moved) |
+| Chocolatey package | `chocolatey/` | ready for v0.2.1 (portable exe, hash pinned) — `choco pack` then push the .nupkg from a community.chocolatey.org account (first version is moderator-reviewed) |
+| Nix flake | `nix/flake.nix` | ready for v0.2.1 on linux x86_64/aarch64 (hashes pinned) — darwin systems stay commented until `-darwin-*` release assets exist |
 
 Refresh procedure per release:
 
 1. take `version` + sha256 values from the release's `checksums.txt`;
-2. bump `pkgver`/`PackageVersion`/`version` in each file;
-3. Homebrew: un-template the darwin URLs once those assets exist.
+2. bump `pkgver`/`PackageVersion`/`version` in each file (chocolatey: nuspec + install script; nix: flake `version` attr);
+3. Homebrew/Nix: un-template the darwin URLs once those assets exist.
