@@ -74,7 +74,7 @@ You can also install manually — download the package for your platform from th
 
 ### 1.3 Docker / Docker Compose
 
-Official image `ghcr.io/mi-bee-studio/mibee-bell` (linux/amd64 · arm64 · armv6, pushed with every release; tags `X.Y.Z` / `X.Y` / `latest`):
+Official image `ghcr.io/mi-bee-studio/mibee-bell` (linux/amd64 · arm64 · armv6, pushed with every release; tags `X.Y.Z` / `X.Y` / `latest`; Docker Hub mirror `mibeestudio/mibee-bell` carries the same tags — faster to pull in some regions):
 
 ```bash
 docker run -d --name mibee-bell --restart unless-stopped \

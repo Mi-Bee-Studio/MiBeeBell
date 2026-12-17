@@ -311,3 +311,45 @@ jobs:
           # image with the private repository URL and its license field
           tags: ${{ steps.meta.outputs.tags }}
           cache-from: type=gha
+
+  # Docker Hub 镜像（组织共用凭据，对齐 MiBeeNvr）：ghcr 是事实源，skopeo
+  # 原样搬运多架构 index——`docker pull mibeestudio/mibee-bell` 免 registry
+  # 前缀、进 Hub 搜索面。OPT-IN：组织/仓库 Variable ENABLE_DOCKERHUB=true
+  # 且组织 Secrets DOCKERHUB_USERNAME/DOCKERHUB_TOKEN（组织级全仓共用，
+  # 后续项目直接可用）；凭据缺失只跳过本 job，绝不阻塞发版。
+  # DOCKERHUB_REPO 可用同名 Variable 覆盖（组织改名兜底）。
+  mirror-to-dockerhub:
+    needs: release
+    if: >-
+      vars.ENABLE_DOCKERHUB == 'true' &&
+      startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - name: Mirror multi-arch images ghcr → Docker Hub (skopeo)
+        env:
+          GHCR_USER: ${{ github.actor }}
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          DOCKERHUB_REPO: ${{ vars.DOCKERHUB_REPO || 'mibeestudio/mibee-bell' }}
+          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          VER="${GITHUB_REF_NAME#v}"          # v0.2.1 → 0.2.1
+          MINOR="${VER%.*}"                   # 0.2
+          sudo apt-get update -qq && sudo apt-get install -y -qq skopeo
+          # 与 ghcr 的 tag 阶梯一致：pre-release 只搬精确版本；X.Y / latest
+          # 必须始终指向最新稳定版
+          if [[ "$VER" == *-* ]]; then
+            tags=("$VER")
+          else
+            tags=("$VER" "$MINOR" latest)
+          fi
+          for tag in "${tags[@]}"; do
+            echo "::group::Mirror tag ${tag}"
+            skopeo copy --all --retry-times 3 \
+              "docker://ghcr.io/mi-bee-studio/mibee-bell:${tag}" \
+              "docker://docker.io/${DOCKERHUB_REPO}:${tag}" \
+              --src-creds "${GHCR_USER}:${GHCR_TOKEN}" \
+              --dest-creds "${DOCKERHUB_USERNAME}:${DOCKERHUB_TOKEN}"
+            echo "::endgroup::"
+          done
