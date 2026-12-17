@@ -75,7 +75,7 @@ sudo sh install.sh --local mibee-bell_linux_arm64.tar.gz       # 离线：用已
 
 ### 1.3 Docker / Docker Compose
 
-官方镜像 `ghcr.io/mi-bee-studio/mibee-bell`（linux/amd64 · arm64 · armv6，随发版推送；标签 `X.Y.Z` / `X.Y` / `latest`）：
+官方镜像 `ghcr.io/mi-bee-studio/mibee-bell`（linux/amd64 · arm64 · armv6，随发版推送；标签 `X.Y.Z` / `X.Y` / `latest`；Docker Hub 同步镜像 `mibeestudio/mibee-bell` 同标签，国内拉取更快）：
 
 ```bash
 docker run -d --name mibee-bell --restart unless-stopped \
