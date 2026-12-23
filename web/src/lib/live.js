@@ -66,15 +66,26 @@ export async function startLive({ fetchToken, createSource } = {}) {
   }
   if (!Ctor) return; // no EventSource available: pages fall back to polling
   if (es) { es.close(); es = null; }
-  es = new Ctor(streamURL(token));
-  es.onopen = () => {
+  const src = new Ctor(streamURL(token));
+  es = src;
+  // Every handler checks it still owns the bus slot: a superseded source
+  // can deliver a queued open/error after its replacement was created,
+  // and acting on it used to close the live stream (chip stuck on
+  // "reconnecting" while the request was still open).
+  const owned = () => es === src;
+  src.onopen = () => {
+    if (!owned()) return;
     attempt = 0;
     live.connected = true;
     live.emit({ kind: 'status', connected: true });
   };
-  es.onerror = () => scheduleReconnect({ fetchToken: mkToken, createSource: Ctor });
+  src.onerror = () => {
+    if (!owned()) return;
+    scheduleReconnect({ fetchToken: mkToken, createSource: Ctor });
+  };
   for (const kind of ['notification', 'delivery', 'escalation', 'ai_gate']) {
-    es.addEventListener(kind, (e) => {
+    src.addEventListener(kind, (e) => {
+      if (!owned()) return;
       let data = null;
       try { data = JSON.parse(e.data); } catch { data = {}; }
       if (e.lastEventId) live.lastEventId = Number(e.lastEventId) || 0;

@@ -1,5 +1,28 @@
-import { describe, it, expect } from 'vitest';
-import { streamURL, backoffMs, liveChipState } from './live.js';
+import { afterEach, describe, it, expect } from 'vitest';
+import { streamURL, backoffMs, liveChipState, startLive, stopLive, live } from './live.js';
+
+// Minimal EventSource double: records instances so a test can drive open /
+// error on a specific source and tell which one is still current.
+const sources = [];
+class FakeES {
+  constructor(url) {
+    this.url = url; this.closed = false; this.handlers = {};
+    sources.push(this);
+  }
+  addEventListener(kind, fn) { (this.handlers[kind] ??= []).push(fn); }
+  close() { this.closed = true; }
+  open() { this.onopen?.(); }
+  error() { this.onerror?.(); }
+}
+afterEach(() => { stopLive(); sources.length = 0; });
+
+// Token fetch the test resolves by hand, so two startLive calls can
+// overlap in a controlled order.
+function deferredTokens() {
+  const resolvers = [];
+  const fetchToken = () => new Promise((res) => resolvers.push(res));
+  return { fetchToken, resolvers };
+}
 
 describe('liveChipState', () => {
   it('connected reads live — including a view mounted after the stream came up', () => {
@@ -13,6 +36,31 @@ describe('liveChipState', () => {
   it('dropped after events flowed: reconnecting; never got going: off', () => {
     expect(liveChipState({ connected: false, seen: true, lastEventId: 42 })).toBe('reconnecting');
     expect(liveChipState({ connected: false, seen: true, lastEventId: 0 })).toBe('off');
+  });
+});
+
+describe('reconnect ownership', () => {
+  it('a stale source error cannot tear down the current stream', async () => {
+    const { fetchToken, resolvers } = deferredTokens();
+    const p1 = startLive({ fetchToken, createSource: FakeES });
+    resolvers[0]('t1');
+    await p1;
+    const first = sources[0];
+
+    // a second startLive supersedes the first (effect re-run, manual retry)
+    const p2 = startLive({ fetchToken, createSource: FakeES });
+    resolvers[1]('t2');
+    await p2;
+    const second = sources[1];
+    second.open();
+    expect(live.connected).toBe(true);
+
+    // the superseded source errors late: it must not close or mark down
+    // the live one (the regression: chip stuck on "reconnecting" while
+    // the stream request was still open)
+    first.error();
+    expect(live.connected).toBe(true);
+    expect(second.closed).toBe(false);
   });
 });
 
