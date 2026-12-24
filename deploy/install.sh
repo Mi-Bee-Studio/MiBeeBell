@@ -22,10 +22,11 @@
 #   BELL_RELEASES_FEED  releases atom feed (fallback when the API is rate-limited)
 set -eu
 
-# Release source. Releases published before the repository was made public live
-# in the legacy `mickeyzzc/releases` repo — point BELL_DOWNLOAD_BASE /
-# BELL_RELEASES_API / BELL_RELEASES_FEED at it (or pass --version) to install
-# those; the defaults below are the project's own releases.
+# Release source. The project's own releases use `vX.Y.Z` tags with bare
+# `mibee-bell-<arch>` binaries; legacy releases in `mickeyzzc/releases` used
+# `mibeebell-vX.Y.Z` tags with `mibee-bell_linux_<arch>.tar.gz` archives.
+# Both naming schemes are auto-detected; BELL_DOWNLOAD_BASE / BELL_RELEASES_API
+# / BELL_RELEASES_FEED can point at a mirror or the legacy repo.
 REPO_RELEASES="https://github.com/Mi-Bee-Studio/MiBeeBell/releases/download"
 REPO_API="https://api.github.com/repos/Mi-Bee-Studio/MiBeeBell/releases?per_page=100"
 REPO_FEED="https://github.com/Mi-Bee-Studio/MiBeeBell/releases.atom"
@@ -169,28 +170,46 @@ if [ -n "$local_file" ]; then
 	esac
 	say "installing from $local_file (checksum not verified — compare it with checksums.txt yourself)"
 else
+	# Two release naming schemes are supported: current `vX.Y.Z` tags with
+	# bare `mibee-bell-<arch>` binaries, and legacy `mibeebell-vX.Y.Z` tags
+	# with `mibee-bell_linux_<arch>.tar.gz` archives (mickeyzzc/releases).
+	tag=""
 	if [ -z "$version" ]; then
 		# newest first, stable only: both patterns end at the closing quote, so a
-		# pre-release tag (mibeebell-v0.2.0-rc.1) never matches as "0.2.0"
+		# pre-release tag (v0.2.1-rc.1) never matches as "0.2.1"
 		if fetch "$releases_api" "$tmp/releases.json" 2>/dev/null; then
-			version="$(grep -o '"tag_name": *"mibeebell-v[0-9][0-9.]*"' "$tmp/releases.json" | head -n 1 | sed 's/.*mibeebell-v//; s/"$//')"
+			tag="$(grep -oE '"tag_name": *"(mibeebell-)?v[0-9][0-9.]*"' "$tmp/releases.json" | head -n 1 | sed 's/.*"\([^"]*\)"$/\1/')"
 		fi
-		if [ -z "$version" ] && fetch "$releases_feed" "$tmp/releases.atom" 2>/dev/null; then
+		if [ -z "$tag" ] && fetch "$releases_feed" "$tmp/releases.atom" 2>/dev/null; then
 			# the API is rate-limited per IP (shared NAT); the feed is not
-			version="$(grep -o 'releases/tag/mibeebell-v[0-9][0-9.]*"' "$tmp/releases.atom" | head -n 1 | sed 's/.*mibeebell-v//; s/"$//')"
+			tag="$(grep -oE 'releases/tag/(mibeebell-)?v[0-9][0-9.]*"' "$tmp/releases.atom" | head -n 1 | sed 's|.*releases/tag/||; s/"$//')"
 		fi
+		version="${tag##*v}"
 		[ -n "$version" ] || die "cannot find the latest MiBeeBell release; pass --version X.Y.Z"
+	else
+		tag="v$version"
 	fi
-	asset="mibee-bell_linux_${arch}.tar.gz"
-	base="$download_base/mibeebell-v$version"
 	say "downloading MiBeeBell $version ($arch)..."
-	fetch "$base/$asset" "$tmp/$asset" || die "download failed: $base/$asset"
-	fetch "$base/checksums.txt" "$tmp/checksums.txt" || die "download failed: $base/checksums.txt"
-	has sha256sum || die "need sha256sum to verify the download"
-	(cd "$tmp" && grep "[ *]$asset\$" checksums.txt | sha256sum -c - >/dev/null) ||
-		die "checksum mismatch for $asset — not installing"
+	found=0
+	for candidate_tag in "$tag" "mibeebell-v$version"; do
+		[ "$found" -eq 0 ] || break
+		base="$download_base/$candidate_tag"
+		for asset in "mibee-bell-$arch" "mibee-bell_linux_$arch.tar.gz"; do
+			fetch "$base/$asset" "$tmp/$asset" 2>/dev/null || continue
+			fetch "$base/checksums.txt" "$tmp/checksums.txt" || die "download failed: $base/checksums.txt"
+			has sha256sum || die "need sha256sum to verify the download"
+			(cd "$tmp" && grep "[ *]$asset\$" checksums.txt | sha256sum -c - >/dev/null) ||
+				die "checksum mismatch for $asset -- not installing"
+			found=1
+			break
+		done
+	done
+	[ "$found" -eq 1 ] || die "download failed: no release asset for MiBeeBell $version ($arch)"
 	say "checksum ok"
-	tar -xzf "$tmp/$asset" -C "$tmp"
+	case "$asset" in
+	*.tar.gz) tar -xzf "$tmp/$asset" -C "$tmp" ;;
+	*) cp "$tmp/$asset" "$tmp/mibee-bell" ;;
+	esac
 fi
 [ -f "$tmp/mibee-bell" ] || die "no mibee-bell binary in the package"
 
