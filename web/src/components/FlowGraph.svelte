@@ -83,7 +83,7 @@
     try { ai = await api.aiStatus(); } catch { ai = null; }
   }
   loadAI();
-  const topoTimer = setInterval(() => { loadTopo(); loadStats(); loadAI(); if (!Array.isArray(notifications)) loadNotes(); }, 120000);
+  const topoTimer = setInterval(() => { loadTopo(); loadAI(); if (!Array.isArray(notifications)) loadNotes(); }, 120000);
 
   const AUTO_FOLD = 7; // tiers larger than this fold until the user says otherwise
   const flow = $derived(scopeFlow(buildFlow({ rules, channels, notifications: notes }), scope));
