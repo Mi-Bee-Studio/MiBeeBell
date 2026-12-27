@@ -24,6 +24,17 @@ const defaultRewriteInstructions = `You rewrite alert notification text. Rules: 
 type Rewriter struct {
 	providers    []*OpenAICompat
 	instructions string
+	styles       []RewriteStyle
+}
+
+// RewriteStyle is one per-channel tone override (#68): match by exact
+// channel name (takes precedence) or by channel type; the first matching
+// entry wins. Its instructions are APPENDED to the base instructions (the
+// base hard rules — never invent facts, keep severity — always hold).
+type RewriteStyle struct {
+	ChannelName  string
+	ChannelType  string
+	Instructions string
 }
 
 // RewriteConfig mirrors config.AI.Rewrite (yaml), kept here as the ai
@@ -31,6 +42,7 @@ type Rewriter struct {
 type RewriteConfig struct {
 	Enabled      bool
 	Instructions string
+	Styles       []RewriteStyle
 }
 
 // NewRewriter builds the rewriter, or nil when disabled / no providers.
@@ -42,15 +54,34 @@ func NewRewriter(cfg RewriteConfig, providers []*OpenAICompat) *Rewriter {
 	if strings.TrimSpace(instr) == "" {
 		instr = defaultRewriteInstructions
 	}
-	return &Rewriter{providers: providers, instructions: instr}
+	return &Rewriter{providers: providers, instructions: instr, styles: cfg.Styles}
+}
+
+// styleFor returns the instructions for one delivery target: the first
+// style whose channel name matches wins, then the first whose channel type
+// matches; no match falls back to the base instructions.
+func (rw *Rewriter) styleFor(channelName, channelType string) string {
+	for _, s := range rw.styles {
+		if s.ChannelName != "" && s.ChannelName == channelName && strings.TrimSpace(s.Instructions) != "" {
+			return rw.instructions + "\n\nChannel style: " + s.Instructions
+		}
+	}
+	for _, s := range rw.styles {
+		if s.ChannelType != "" && s.ChannelType == channelType && strings.TrimSpace(s.Instructions) != "" {
+			return rw.instructions + "\n\nChannel style: " + s.Instructions
+		}
+	}
+	return rw.instructions
 }
 
 // Rewrite returns a message with only Title/Body replaced. ok=false on
 // any failure — the caller then sends the original text (degradation is
 // silent by design: a cosmetic layer must not delay or drop deliveries).
-func (rw *Rewriter) Rewrite(ctx context.Context, msg bellapi.RenderedMessage) (bellapi.RenderedMessage, bool) {
+// channelName/channelType pick the per-channel style (#68).
+func (rw *Rewriter) Rewrite(ctx context.Context, msg bellapi.RenderedMessage, channelName, channelType string) (bellapi.RenderedMessage, bool) {
+	instructions := rw.styleFor(channelName, channelType)
 	for _, p := range rw.providers {
-		out, ok := rw.rewriteOne(ctx, p, msg)
+		out, ok := rw.rewriteOne(ctx, p, instructions, msg)
 		if ok {
 			metrics.AIRewrite.WithLabelValues("ok").Inc()
 			return out, true
@@ -60,7 +91,7 @@ func (rw *Rewriter) Rewrite(ctx context.Context, msg bellapi.RenderedMessage) (b
 	return msg, false
 }
 
-func (rw *Rewriter) rewriteOne(ctx context.Context, p *OpenAICompat, msg bellapi.RenderedMessage) (bellapi.RenderedMessage, bool) {
+func (rw *Rewriter) rewriteOne(ctx context.Context, p *OpenAICompat, instructions string, msg bellapi.RenderedMessage) (bellapi.RenderedMessage, bool) {
 	payload, err := json.Marshal(map[string]string{
 		"title": msg.Title, "body": msg.Body, "severity": msg.Severity,
 		"lang": msg.Lang,
@@ -68,7 +99,7 @@ func (rw *Rewriter) rewriteOne(ctx context.Context, p *OpenAICompat, msg bellapi
 	if err != nil {
 		return msg, false
 	}
-	content, err := p.Chat(ctx, rw.instructions, string(payload), 500)
+	content, err := p.Chat(ctx, instructions, string(payload), 500)
 	if err != nil {
 		return msg, false
 	}

@@ -518,6 +518,29 @@
       <p class="hint" style="margin:2px 0 6px">{t(lang, 'aiRewriteInstructionsHint')}</p>
       <textarea id="rw-instr" rows="3" bind:value={ai.rewrite.instructions} placeholder={t(lang, 'aiRewritePlaceholder')}></textarea>
     </div>
+    <!-- per-channel tone overrides (#68): match by channel name or type -->
+    <div style="margin-top:12px;padding-top:10px;border-top:1px dashed var(--line)">
+      <div class="row" style="justify-content:space-between">
+        <strong style="font-size:13px">{t(lang, 'aiRewriteStylesTitle')}</strong>
+        <button class="sm" onclick={() => { ai.rewrite.styles = [...(ai.rewrite.styles ?? []), { name: '', type: '', instructions: '' }]; }}>
+          <Icon name="plus" size={12} /> {t(lang, 'aiRewriteStyleAdd')}
+        </button>
+      </div>
+      <p class="hint" style="margin:2px 0 6px">{t(lang, 'aiRewriteStylesHint')}</p>
+      {#each ai.rewrite.styles ?? [] as st, i}
+        <div style="display:grid;grid-template-columns:1fr 1fr 2fr auto;gap:6px;margin:6px 0;align-items:center">
+          <input class="mono" style="font-size:12px" bind:value={st.name} placeholder={t(lang, 'aiRewriteStyleName')} aria-label={t(lang, 'aiRewriteStyleName')} />
+          <input class="mono" style="font-size:12px" bind:value={st.type} placeholder={t(lang, 'aiRewriteStyleType')} aria-label={t(lang, 'aiRewriteStyleType')} />
+          <input bind:value={st.instructions} placeholder={t(lang, 'aiRewriteStyleInstrPh')} aria-label={t(lang, 'aiRewriteStyleInstructions')} />
+          <button class="sm danger" onclick={() => { ai.rewrite.styles = ai.rewrite.styles.filter((_, j) => j !== i); }} aria-label={t(lang, 'delete')}>
+            <Icon name="trash" size={12} />
+          </button>
+        </div>
+      {/each}
+      {#if (ai.rewrite.styles ?? []).length === 0}
+        <p class="muted" style="margin:4px 0 0">—</p>
+      {/if}
+    </div>
   {/if}
 </div>
 
