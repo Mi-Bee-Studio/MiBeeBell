@@ -23,6 +23,9 @@ type CorrelateItem struct {
 	SourceRef string
 	DedupKey  string
 	Severity  string
+	// Tags carries the event tags; only depends_on matters for the
+	// cross-source dependency links (#68).
+	Tags      map[string]string
 	CreatedAt time.Time
 }
 
@@ -62,11 +65,18 @@ func (c CorrelateConfig) withDefaults() CorrelateConfig {
 }
 
 // related reports whether two notifications plausibly share a cause:
-// identical titles, or same source AND (same source_ref, one source_ref a
-// prefix of the other — device-tree cascades — or matching dedup keys
-// whose refs are prefix-related).
+// identical titles, a declared depends_on chain (cross-source, #68), or
+// same source AND (same source_ref, one source_ref a prefix of the other —
+// device-tree cascades — or matching dedup keys whose refs are
+// prefix-related).
 func related(a, b CorrelateItem) bool {
 	if a.Title != "" && a.Title == b.Title {
+		return true
+	}
+	// cross-source dependency chain (#68): either side declaring the other
+	// as upstream via its depends_on tag links them — switch down → the
+	// cameras behind it collapse into the same incident.
+	if dependsOnLinks(a, b) {
 		return true
 	}
 	if a.Source != b.Source {
@@ -88,6 +98,31 @@ func related(a, b CorrelateItem) bool {
 	bsh, btyp, bref := splitDedup(b.DedupKey)
 	return ash == bsh && atyp == btyp && aref != "" && bref != "" &&
 		(strings.HasPrefix(aref, bref) || strings.HasPrefix(bref, aref))
+}
+
+// dependsOnLinks reports whether either side declares the other as its
+// upstream via the depends_on tag (comma-separated upstream identities).
+// An identity matches the source name, the source_ref, or the
+// "source/ref" composite — the shapes producers naturally have.
+func dependsOnLinks(a, b CorrelateItem) bool {
+	return depMatches(a, b) || depMatches(b, a)
+}
+
+func depMatches(upstream, downstream CorrelateItem) bool {
+	dep := strings.TrimSpace(downstream.Tags["depends_on"])
+	if dep == "" {
+		return false
+	}
+	for _, v := range strings.Split(dep, ",") {
+		v = strings.TrimSpace(v)
+		if v == "" {
+			continue
+		}
+		if v == upstream.Source || v == upstream.SourceRef || v == upstream.Source+"/"+upstream.SourceRef {
+			return true
+		}
+	}
+	return false
 }
 
 // splitDedup parses the default dedup key shape source/type/ref.

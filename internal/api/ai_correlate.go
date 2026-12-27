@@ -33,12 +33,25 @@ func (h *Handler) aiCorrelate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	items := make([]ai.CorrelateItem, 0, len(rows))
+	// event tags power the cross-source depends_on links (#68); a fetch
+	// failure only loses the links, never the clusters themselves
+	evs, evErr := h.db.ListEvents(r.Context(), store.EventFilter{Since: since.UnixMilli(), Limit: 400})
+	tagsByID := map[string]map[string]string{}
+	if evErr == nil {
+		for _, ev := range evs {
+			if len(ev.Tags) > 0 {
+				tagsByID[ev.ID] = ev.Tags
+			}
+		}
+	}
 	for _, n := range rows {
 		// DedupKey is not carried on notification rows; the algorithm
-		// clusters on source + source_ref (+ prefix cascades) and titles.
+		// clusters on source + source_ref (+ prefix cascades), titles,
+		// and declared depends_on chains.
 		items = append(items, ai.CorrelateItem{
 			ID: n.ID, Title: n.Title, Source: n.Source, SourceRef: n.SourceRef,
 			Severity: n.Severity, CreatedAt: n.CreatedAt,
+			Tags: tagsByID[n.EventID],
 		})
 	}
 	clusters := ai.Correlate(items, ai.CorrelateConfig{Window: 10 * time.Minute, MaxClusters: 20})
