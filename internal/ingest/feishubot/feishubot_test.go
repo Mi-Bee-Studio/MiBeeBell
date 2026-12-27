@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -191,4 +192,72 @@ func tsIntStr(ms int64) string {
 func jsonNumber(ms int64) string {
 	b, _ := json.Marshal(ms)
 	return string(b)
+}
+
+func TestEdgeCases(t *testing.T) {
+	rec := &recorder{}
+	h := New(entries{"tok": {}}, rec, "bell-a")
+
+	// GET rejected (transport-level, Bell envelope)
+	req := httptest.NewRequest(http.MethodGet, "/api/ingest/feishu-bot/tok", nil)
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, req)
+	assert.Equal(t, http.StatusMethodNotAllowed, w.Code)
+
+	// bad JSON → platform envelope
+	w = post(h, nil, "/api/ingest/feishu-bot/tok", `not json`)
+	require.Equal(t, http.StatusOK, w.Code)
+	var env map[string]any
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &env))
+	assert.EqualValues(t, 900001, env["code"])
+
+	// unsupported msg_type (image carries no text)
+	w = post(h, nil, "/api/ingest/feishu-bot/tok", `{"msg_type":"image","content":{"image_key":"img_v2"}}`)
+	require.Equal(t, http.StatusOK, w.Code)
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &env))
+	assert.EqualValues(t, 900002, env["code"])
+
+	// empty text
+	w = post(h, nil, "/api/ingest/feishu-bot/tok", `{"msg_type":"text","content":{"text":"  "}}`)
+	require.Equal(t, http.StatusOK, w.Code)
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &env))
+	assert.EqualValues(t, 900002, env["code"])
+	assert.Nil(t, rec.last())
+
+	// post falls back to en_us when zh_cn is empty; a-node href rides the text
+	w = post(h, nil, "/api/ingest/feishu-bot/tok",
+		`{"msg_type":"post","content":{"post":{"en_us":{"title":"Deploy window","content":[`+
+			`[{"tag":"text","text":"v0.3.0 shipped"},{"tag":"a","text":"changelog","href":"https://example.com/c"},`+
+			`{"tag":"at","user_name":"on-call"}]]}}}}`)
+	require.Equal(t, http.StatusOK, w.Code)
+	ev := rec.last()
+	require.NotNil(t, ev)
+	assert.Equal(t, "Deploy window", ev.Title, "en_us fallback when zh_cn is empty")
+	assert.Contains(t, ev.Body, "changelog")
+	assert.Contains(t, ev.Body, "@on-call")
+
+	// seconds-epoch timestamp header (Feishu's historical format) accepted
+	secret := "SECfeishu2"
+	h2 := New(entries{"tok": {secret: secret}}, rec, "bell-a")
+	ts := time.Now().Unix() // SECONDS
+	body := `{"msg_type":"text","content":{"text":"seconds-timestamp sign"}}`
+	sign := larkSign(secret, strconv.FormatInt(ts, 10), "n-9", body)
+	w = post(h2, map[string]string{
+		"X-Lark-Request-Timestamp": strconv.FormatInt(ts, 10),
+		"X-Lark-Request-Nonce":     "n-9",
+		"X-Lark-Signature":         sign,
+	}, "/api/ingest/feishu-bot/tok", body)
+	require.Equal(t, http.StatusOK, w.Code)
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &env))
+	assert.EqualValues(t, 0, env["code"], "seconds-epoch timestamp accepted")
+
+	// unparseable timestamp header → sign rejected
+	w = post(h2, map[string]string{
+		"X-Lark-Request-Timestamp": "abc",
+		"X-Lark-Request-Nonce":     "n-9",
+		"X-Lark-Signature":         sign,
+	}, "/api/ingest/feishu-bot/tok", body)
+	require.Equal(t, http.StatusOK, w.Code)
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &env))
+	assert.EqualValues(t, 9498, env["code"])
 }

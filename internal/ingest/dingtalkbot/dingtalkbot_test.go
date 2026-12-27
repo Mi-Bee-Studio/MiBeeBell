@@ -150,3 +150,58 @@ func TestUnknownToken(t *testing.T) {
 	w := post(h, "/api/ingest/dingtalk-bot/nope", `{"msgtype":"text","text":{"content":"x"}}`)
 	assert.Equal(t, http.StatusNotFound, w.Code)
 }
+
+func TestEdgeCases(t *testing.T) {
+	rec := &recorder{}
+	h := New(entries{"tok": {}}, rec, "bell-a")
+
+	// GET rejected (transport-level, Bell envelope)
+	req := httptest.NewRequest(http.MethodGet, "/api/ingest/dingtalk-bot/tok", nil)
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, req)
+	assert.Equal(t, http.StatusMethodNotAllowed, w.Code)
+
+	// bad JSON → platform envelope, nothing published
+	w = post(h, "/api/ingest/dingtalk-bot/tok", `not json`)
+	require.Equal(t, http.StatusOK, w.Code)
+	var env map[string]any
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &env))
+	assert.EqualValues(t, 400004, env["errcode"])
+
+	// unsupported msgtype
+	w = post(h, "/api/ingest/dingtalk-bot/tok", `{"msgtype":"feedCard","feedCard":{"items":[]}}`)
+	require.Equal(t, http.StatusOK, w.Code)
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &env))
+	assert.EqualValues(t, 400010, env["errcode"])
+
+	// empty content
+	w = post(h, "/api/ingest/dingtalk-bot/tok", `{"msgtype":"text","text":{"content":"  "}}`)
+	require.Equal(t, http.StatusOK, w.Code)
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &env))
+	assert.EqualValues(t, 400010, env["errcode"])
+	assert.Nil(t, rec.last())
+
+	// link + actionCard extraction, isAtAll tag
+	w = post(h, "/api/ingest/dingtalk-bot/tok",
+		`{"msgtype":"link","link":{"title":"发布页","text":"v0.3.0 上线","messageUrl":"https://example.com"}}`)
+	require.Equal(t, http.StatusOK, w.Code)
+	ev := rec.last()
+	require.NotNil(t, ev)
+	assert.Equal(t, "发布页", ev.Title)
+	assert.Equal(t, "https://example.com", ev.Tags["dingtalk.link_url"])
+
+	w = post(h, "/api/ingest/dingtalk-bot/tok",
+		`{"msgtype":"actionCard","actionCard":{"title":"一键升级","text":"确认后执行"},"at":{"isAtAll":true}}`)
+	require.Equal(t, http.StatusOK, w.Code)
+	ev = rec.last()
+	require.NotNil(t, ev)
+	assert.Equal(t, "一键升级", ev.Title)
+	assert.Equal(t, "true", ev.Tags["dingtalk.at_all"])
+
+	// timestamp that is not a number → sign path rejects
+	h2 := New(entries{"tok": {secret: "SEC"}}, rec, "bell-a")
+	w = post(h2, "/api/ingest/dingtalk-bot/tok?timestamp=abc&sign=x", `{"msgtype":"text","text":{"content":"y"}}`)
+	require.Equal(t, http.StatusOK, w.Code)
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &env))
+	assert.EqualValues(t, 310000, env["errcode"])
+}
