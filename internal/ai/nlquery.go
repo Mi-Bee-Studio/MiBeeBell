@@ -35,7 +35,7 @@ Today's date: %s. Known sources vocabulary: %s.`
 // NLQueryFilter asks the tier-2 providers in order to translate the
 // question; first successful parse wins. Providers are the same L2 set the
 // enrich layer uses (ai.providers).
-func NLQueryFilter(ctx context.Context, providers []*OpenAICompat, question string, now time.Time, sources []string) (QueryFilter, error) {
+func NLQueryFilter(ctx context.Context, providers []*OpenAICompat, question string, now time.Time, sources []string, prev *QueryFilter, prevQuestion string) (QueryFilter, error) {
 	if len(providers) == 0 {
 		return QueryFilter{}, fmt.Errorf("no tier-2 LLM provider configured (settings → AI → providers)")
 	}
@@ -48,9 +48,21 @@ func NLQueryFilter(ctx context.Context, providers []*OpenAICompat, question stri
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
 	system := fmt.Sprintf(nlQuerySystem, now.Format("2006-01-02"), strings.Join(sources, ", "))
+	// Multi-turn (#68): resolve follow-ups against the previous turn. The
+	// model must carry forward every key the question does not change —
+	// the response is the FULL new filter, not a delta.
+	user := question
+	if prev != nil {
+		prevJSON, _ := json.Marshal(prev)
+		system += "\n\nThis is a FOLLOW-UP question in an ongoing conversation. " +
+			"Previous question: " + prevQuestion + "\nPrevious filter: " + string(prevJSON) +
+			"\nResolve pronouns and ellipsis against that context and return the " +
+			"COMPLETE new filter (carry forward every key the question does not change)."
+		user = question
+	}
 	var lastErr error
 	for _, p := range providers {
-		content, err := p.Chat(ctx, system, question, 200)
+		content, err := p.Chat(ctx, system, user, 200)
 		if err != nil {
 			lastErr = err
 			continue

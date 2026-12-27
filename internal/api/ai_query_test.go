@@ -19,7 +19,7 @@ import (
 )
 
 // newQueryAPI wires the handler with a stubbed AIQuery fn (nil = no L2).
-func newQueryAPI(t *testing.T, fn func(ctx context.Context, q string, sources []string) (ai.QueryFilter, error)) (*store.DB, http.Handler, string) {
+func newQueryAPI(t *testing.T, fn func(ctx context.Context, q string, sources []string, prev *ai.QueryFilter, prevQuestion string) (ai.QueryFilter, error)) (*store.DB, http.Handler, string) {
 	t.Helper()
 	db, err := store.Open(config.Storage{Driver: "sqlite", Path: t.TempDir() + "/q.db"})
 	require.NoError(t, err)
@@ -27,7 +27,7 @@ func newQueryAPI(t *testing.T, fn func(ctx context.Context, q string, sources []
 	require.NoError(t, db.Migrate(context.Background()))
 	hash, _ := config.HashPassword("pw123")
 	h := New(Config{DB: db, Hub: NewHub(64), Password: hash,
-		Auth: auth.New(hash, "test"), AIQuery: fn})
+		Auth: auth.New(hash, "test"), AIQuery: fn, QuerySessions: ai.NewQuerySessions()})
 	mux := http.NewServeMux()
 	h.Register(mux)
 	req := httptest.NewRequest(http.MethodPost, "/api/v1/auth/login", strings.NewReader(`{"password":"pw123"}`))
@@ -43,7 +43,7 @@ func newQueryAPI(t *testing.T, fn func(ctx context.Context, q string, sources []
 
 func TestAIQueryFiltersRows(t *testing.T) {
 	db, mux, token := newQueryAPI(t,
-		func(_ context.Context, q string, sources []string) (ai.QueryFilter, error) {
+		func(_ context.Context, q string, sources []string, prev *ai.QueryFilter, prevQuestion string) (ai.QueryFilter, error) {
 			assert.Equal(t, "昨天的严重告警", q)
 			assert.Contains(t, sources, "mibee-nvr", "vocabulary carries the seeded sources")
 			return ai.QueryFilter{Severity: "critical", SinceHours: 24}, nil
@@ -81,7 +81,7 @@ func TestAIQueryNoL2Configured(t *testing.T) {
 }
 
 func TestAIQueryEmptyQ(t *testing.T) {
-	_, mux, token := newQueryAPI(t, func(context.Context, string, []string) (ai.QueryFilter, error) {
+	_, mux, token := newQueryAPI(t, func(context.Context, string, []string, *ai.QueryFilter, string) (ai.QueryFilter, error) {
 		return ai.QueryFilter{}, nil
 	})
 	w, _ := doJSON(t, mux, http.MethodPost, "/api/v1/ai/query", token, `{"q":"  "}`)
@@ -89,9 +89,65 @@ func TestAIQueryEmptyQ(t *testing.T) {
 }
 
 func TestAIQueryProviderFailure(t *testing.T) {
-	_, mux, token := newQueryAPI(t, func(context.Context, string, []string) (ai.QueryFilter, error) {
+	_, mux, token := newQueryAPI(t, func(context.Context, string, []string, *ai.QueryFilter, string) (ai.QueryFilter, error) {
 		return ai.QueryFilter{}, context.DeadlineExceeded
 	})
 	w, _ := doJSON(t, mux, http.MethodPost, "/api/v1/ai/query", token, `{"q":"x"}`)
 	assert.Equal(t, http.StatusBadGateway, w.Code)
+}
+
+func TestAIQueryFollowUpCarriesContext(t *testing.T) {
+	db, mux, token := newQueryAPI(t,
+		func(_ context.Context, q string, sources []string, prev *ai.QueryFilter, prevQuestion string) (ai.QueryFilter, error) {
+			if prev == nil {
+				assert.Empty(t, prevQuestion)
+				return ai.QueryFilter{Severity: "critical", Source: "mibee-nvr", SinceHours: 24}, nil
+			}
+			// the follow-up sees the previous filter + question
+			assert.Equal(t, "critical", prev.Severity)
+			assert.Equal(t, "mibee-nvr", prev.Source)
+			assert.Equal(t, "第一问", prevQuestion)
+			return ai.QueryFilter{Severity: "warning", Source: prev.Source, SinceHours: prev.SinceHours}, nil
+		})
+	ctx := context.Background()
+	now := time.Now()
+	require.NoError(t, db.InsertEvent(ctx, &bellapi.Event{
+		ID: "e1", Source: "mibee-nvr", Type: "t", Severity: "warning",
+		Title: "w", Body: "b", FiredAt: now, CreatedAt: now,
+	}))
+	require.NoError(t, db.InsertNotification(ctx, &store.Notification{ID: "n1", EventID: "e1",
+		Severity: "warning", Title: "w", Body: "b", CreatedAt: now, Source: "mibee-nvr"}))
+
+	// first turn: no conversation id → new conversation returned
+	w, _ := doJSON(t, mux, http.MethodPost, "/api/v1/ai/query", token, `{"q":"第一问"}`)
+	require.Equal(t, http.StatusOK, w.Code)
+	var r1 struct {
+		ConversationID string `json:"conversation_id"`
+		FollowUp       bool   `json:"follow_up"`
+	}
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &r1))
+	require.NotEmpty(t, r1.ConversationID)
+	assert.False(t, r1.FollowUp)
+
+	// second turn with that id → follow-up: prev reaches the translator
+	w, _ = doJSON(t, mux, http.MethodPost, "/api/v1/ai/query", token,
+		`{"q":"那 warnings 呢","conversation_id":"`+r1.ConversationID+`"}`)
+	require.Equal(t, http.StatusOK, w.Code)
+	var r2 struct {
+		ConversationID string `json:"conversation_id"`
+		FollowUp       bool   `json:"follow_up"`
+		Filter         ai.QueryFilter
+	}
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &r2))
+	assert.True(t, r2.FollowUp)
+	assert.Equal(t, r1.ConversationID, r2.ConversationID)
+	assert.Equal(t, "warning", r2.Filter.Severity)
+	assert.Equal(t, "mibee-nvr", r2.Filter.Source, "carried forward from the previous turn")
+
+	// unknown conversation id → fresh conversation
+	w, _ = doJSON(t, mux, http.MethodPost, "/api/v1/ai/query", token,
+		`{"q":"新会话","conversation_id":"q-nonexistent"}`)
+	require.Equal(t, http.StatusOK, w.Code)
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &r2))
+	assert.False(t, r2.FollowUp)
 }

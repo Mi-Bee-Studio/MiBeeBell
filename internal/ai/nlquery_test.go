@@ -28,7 +28,7 @@ func fakeL2(t *testing.T, content string) *OpenAICompat {
 
 func TestNLQueryFilterParsesFencedJSON(t *testing.T) {
 	p := fakeL2(t, "```json\n{\"since_hours\":24,\"severity\":\"critical\",\"source\":\"mibee-nvr\"}\n```")
-	f, err := NLQueryFilter(context.Background(), []*OpenAICompat{p}, "昨天 NVR 的严重告警", time.Now(), []string{"mibee-nvr", "mibee-steward"})
+	f, err := NLQueryFilter(context.Background(), []*OpenAICompat{p}, "昨天 NVR 的严重告警", time.Now(), []string{"mibee-nvr", "mibee-steward"}, nil, "")
 	require.NoError(t, err)
 	assert.Equal(t, 24, f.SinceHours)
 	assert.Equal(t, "critical", f.Severity)
@@ -37,7 +37,7 @@ func TestNLQueryFilterParsesFencedJSON(t *testing.T) {
 
 func TestNLQueryFilterSanitizes(t *testing.T) {
 	p := fakeL2(t, `{"since_hours":99999,"severity":"SUPER_BAD","keyword":"`+strings.Repeat("x", 200)+`","unread":true}`)
-	f, err := NLQueryFilter(context.Background(), []*OpenAICompat{p}, "junk", time.Now(), nil)
+	f, err := NLQueryFilter(context.Background(), []*OpenAICompat{p}, "junk", time.Now(), nil, nil, "")
 	require.NoError(t, err)
 	assert.Equal(t, 720, f.SinceHours, "window clamps to 30d")
 	assert.Empty(t, f.Severity, "unknown severity drops")
@@ -46,7 +46,7 @@ func TestNLQueryFilterSanitizes(t *testing.T) {
 }
 
 func TestNLQueryFilterNoProvider(t *testing.T) {
-	_, err := NLQueryFilter(context.Background(), nil, "anything", time.Now(), nil)
+	_, err := NLQueryFilter(context.Background(), nil, "anything", time.Now(), nil, nil, "")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "no tier-2")
 }
@@ -54,14 +54,14 @@ func TestNLQueryFilterNoProvider(t *testing.T) {
 func TestNLQueryFilterFailsOverToSecondProvider(t *testing.T) {
 	bad := NewOpenAICompat(ProviderConfig{Name: "bad", BaseURL: "http://127.0.0.1:1", Model: "m", Timeout: 300 * time.Millisecond})
 	good := fakeL2(t, `{"severity":"warning"}`)
-	f, err := NLQueryFilter(context.Background(), []*OpenAICompat{bad, good}, "q", time.Now(), nil)
+	f, err := NLQueryFilter(context.Background(), []*OpenAICompat{bad, good}, "q", time.Now(), nil, nil, "")
 	require.NoError(t, err)
 	assert.Equal(t, "warning", f.Severity)
 }
 
 func TestNLQueryFilterGarbageOutput(t *testing.T) {
 	p := fakeL2(t, "I cannot answer that in JSON")
-	_, err := NLQueryFilter(context.Background(), []*OpenAICompat{p}, "q", time.Now(), nil)
+	_, err := NLQueryFilter(context.Background(), []*OpenAICompat{p}, "q", time.Now(), nil, nil, "")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "no JSON object")
 }
