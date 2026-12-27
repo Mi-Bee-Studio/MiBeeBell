@@ -8,6 +8,33 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- **Per-channel AI rewrite styles** (#68): `ai.rewrite.styles` — a list of
+  {name, type, instructions} matched at delivery time by exact channel name
+  (precedence) or channel type; the matched instructions are appended after
+  the base hard rules (terse for SMS-like channels, verbose for Feishu,
+  etc.). The Rewriter signature gains the channel identity; the settings AI
+  card gains a style-override editor; the management API maps
+  `rewrite.styles` end-to-end. Also documents that the tag-expression rule
+  conditions (#68 item 1) shipped earlier via #31.
+
+- **Compat robot ingest entries** (#86): three new routes that accept the
+  payload formats external systems natively send to IM robot webhooks —
+  `POST /api/ingest/feishu-bot/{token}` (Feishu custom robot: text / post
+  rich text / interactive cards, `{"code":0}` envelope),
+  `/api/ingest/wecom-bot/{token}` (WeCom group robot: text / markdown /
+  news / template_card, `{"errcode":0}` envelope) and
+  `/api/ingest/dingtalk-bot/{token}` (DingTalk custom robot: text /
+  markdown / link / actionCard + at, `{"errcode":0}` envelope, with
+  platform sign-mode verification when the entry carries a bot secret).
+  Repointing an existing sender at MiBeeBell is a URL swap — Bell then
+  routes those notifications through its dedup / cooldown / escalation
+  pipeline into any of the 16+ channels. Entries share the ingest tokens
+  (ADR-034): migration 013 adds an optional per-token `bot_secret`
+  (Feishu X-Lark-Signature / DingTalk sign verification; WeCom has no
+  signature mechanism), the settings card shows one-click-copy URLs per
+  platform plus the secret state, and the management API accepts
+  `bot_secret` (write-only; responses carry `has_bot_secret` only).
+
 - **macOS tray variant** (#62): `-tags darwin_tray` + cgo builds carry the
   same tray menu as Windows/Linux (icon in the menu bar); darwin runs the
   systray loop on main.main (`SetupTray` split + `runtime.LockOSThread`)

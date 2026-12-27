@@ -41,6 +41,10 @@ type ingestTokenDTO struct {
 	Name          string `json:"name"`
 	Token         string `json:"token"`
 	DefaultSource string `json:"default_source"`
+	// BotSecret is write-only (#86): requests may set/clear it, responses
+	// only carry the boolean so the credential never leaves the server.
+	BotSecret    string `json:"bot_secret,omitempty"`
+	HasBotSecret bool   `json:"has_bot_secret"`
 	// Heartbeat dead man's switch (migration 005): timeout_s > 0 monitors
 	// the source; state is the live watch ("ok"/"alerted", "" = never
 	// beat), last_beat_ms echoes the most recent /api/ingest/heartbeat hit.
@@ -84,7 +88,7 @@ func (h *Handler) ingestTokensList(w http.ResponseWriter, r *http.Request) {
 	} // join failure is non-fatal: the list still renders without state
 	out := make([]ingestTokenDTO, 0, len(rows))
 	for _, t := range rows {
-		dto := ingestTokenDTO{ID: t.ID, Name: t.Name, Token: maskToken(t.Token), DefaultSource: t.DefaultSource}
+		dto := ingestTokenDTO{ID: t.ID, Name: t.Name, Token: maskToken(t.Token), DefaultSource: t.DefaultSource, HasBotSecret: t.BotSecret != ""}
 		dto.Heartbeat.TimeoutS = t.HeartbeatTimeoutS
 		if w, ok := byID[t.ID]; ok {
 			dto.Heartbeat.State = string(w.State)
@@ -116,6 +120,9 @@ func (h *Handler) ingestTokensCreate(w http.ResponseWriter, r *http.Request) {
 		Token             string `json:"token"` // empty = generate a secure random one
 		DefaultSource     string `json:"default_source"`
 		HeartbeatTimeoutS int    `json:"heartbeat_timeout_s"`
+		// BotSecret (#86): optional platform-signature secret for the compat
+		// robot routes; write-only, responses expose has_bot_secret only.
+		BotSecret string `json:"bot_secret"`
 	}
 	if !decodeBody(w, r, &req) {
 		return
@@ -145,14 +152,14 @@ func (h *Handler) ingestTokensCreate(w http.ResponseWriter, r *http.Request) {
 			req.Name = "custom"
 		}
 	}
-	t := &store.IngestToken{Name: req.Name, Token: req.Token, DefaultSource: req.DefaultSource, HeartbeatTimeoutS: timeout}
+	t := &store.IngestToken{Name: req.Name, Token: req.Token, DefaultSource: req.DefaultSource, BotSecret: strings.TrimSpace(req.BotSecret), HeartbeatTimeoutS: timeout}
 	if err := h.db.InsertIngestToken(r.Context(), t); err != nil {
 		writeErr(w, http.StatusConflict, "duplicate", err.Error())
 		return
 	}
-	h.ingestTokensReg.Add(t.Token, t.DefaultSource) // hot: live immediately
+	h.ingestTokensReg.AddEntry(t.Token, t.DefaultSource, t.BotSecret) // hot: live immediately
 	// full token shown exactly once (create response only)
-	dto := ingestTokenDTO{ID: t.ID, Name: t.Name, Token: t.Token, DefaultSource: t.DefaultSource}
+	dto := ingestTokenDTO{ID: t.ID, Name: t.Name, Token: t.Token, DefaultSource: t.DefaultSource, BotSecret: t.BotSecret, HasBotSecret: t.BotSecret != ""}
 	dto.Heartbeat.TimeoutS = t.HeartbeatTimeoutS
 	writeJSON(w, http.StatusCreated, dto)
 }
@@ -170,6 +177,8 @@ func (h *Handler) ingestTokensUpdate(w http.ResponseWriter, r *http.Request, idS
 		Name              string `json:"name"`
 		DefaultSource     string `json:"default_source"`
 		HeartbeatTimeoutS int    `json:"heartbeat_timeout_s"`
+		// BotSecret (#86): absent string clears it (full-object PUT semantics).
+		BotSecret string `json:"bot_secret"`
 	}
 	if !decodeBody(w, r, &req) {
 		return
@@ -186,12 +195,12 @@ func (h *Handler) ingestTokensUpdate(w http.ResponseWriter, r *http.Request, idS
 		return
 	}
 	if err := h.db.UpdateIngestToken(r.Context(), id,
-		strings.TrimSpace(req.Name), strings.TrimSpace(req.DefaultSource), timeout); err != nil {
+		strings.TrimSpace(req.Name), strings.TrimSpace(req.DefaultSource), strings.TrimSpace(req.BotSecret), timeout); err != nil {
 		writeErr(w, http.StatusInternalServerError, "db", err.Error())
 		return
 	}
-	// re-key the live registry entry (source may have changed)
-	h.ingestTokensReg.Add(row.Token, strings.TrimSpace(req.DefaultSource))
+	// re-key the live registry entry (source or secret may have changed)
+	h.ingestTokensReg.AddEntry(row.Token, strings.TrimSpace(req.DefaultSource), strings.TrimSpace(req.BotSecret))
 	writeJSON(w, http.StatusOK, map[string]string{"status": "saved"})
 }
 

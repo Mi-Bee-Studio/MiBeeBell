@@ -68,7 +68,7 @@ func TestIngestTokenHeartbeatField(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, 600, got.HeartbeatTimeoutS)
 
-	require.NoError(t, db.UpdateIngestToken(ctx, tok.ID, "n2", "s2", 0))
+	require.NoError(t, db.UpdateIngestToken(ctx, tok.ID, "n2", "s2", "", 0))
 	got, err = db.GetIngestToken(ctx, tok.ID)
 	require.NoError(t, err)
 	assert.Equal(t, 0, got.HeartbeatTimeoutS, "超时可清零（停监护）")

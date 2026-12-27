@@ -205,17 +205,30 @@
   // open-time snapshots for the two simple modals (password / token)
   function openPwd() { editPwd = { current: '', next: '', confirm: '' }; modalSnap = sortedStringify(editPwd); }
   function openToken() {
-    editToken = { name: '', default_source: '', token: '', heartbeat_timeout_s: 0 };
+    editToken = { name: '', default_source: '', token: '', heartbeat_timeout_s: 0, bot_secret: '', has_bot_secret: false, clear_bot_secret: false };
     modalSnap = sortedStringify(editToken);
   }
-  // edit an existing token's metadata (name / source / heartbeat timeout);
-  // the token value itself is immutable by design — rotate via recreate.
+  // edit an existing token's metadata (name / source / bot secret / heartbeat
+  // timeout); the token value itself is immutable by design — rotate via
+  // recreate. bot_secret stays out of the editable snapshot: an untouched
+  // field must not silently clear a configured secret, so saveToken omits it
+  // from the PUT body unless the user typed a replacement or ticked clear.
   function editTokenRow(tk) {
     editToken = {
       id: tk.id, name: tk.name, default_source: tk.default_source || '',
       token: '', heartbeat_timeout_s: tk.heartbeat?.timeout_s ?? 0,
+      bot_secret: '', has_bot_secret: !!tk.has_bot_secret, clear_bot_secret: false,
     };
     modalSnap = sortedStringify(editToken);
+  }
+  // compat robot entry URL (#86) — the address pasted into the sending
+  // system's "robot webhook" configuration box.
+  function compatUrl(kind, token) {
+    return `${location.origin}/api/ingest/${kind}-bot/${token}`;
+  }
+  function copyCompat(kind, token) {
+    navigator.clipboard?.writeText(compatUrl(kind, token));
+    toast.ok(t(lang, 'copied'));
   }
   function toggleDigestChannel(name) {
     digest.channels = digest.channels.includes(name)
@@ -259,9 +272,14 @@
         name: editToken.name, default_source: editToken.default_source,
         heartbeat_timeout_s: Number(editToken.heartbeat_timeout_s) || 0,
       };
-      if (editToken.id) await api.updateIngestToken(editToken.id, body);
-      else {
-        const tk = await api.createIngestToken({ ...body, token: editToken.token || '' });
+      if (editToken.id) {
+        // bot_secret rides along only when the user typed a replacement or
+        // ticked clear — an untouched field keeps the configured secret.
+        if (editToken.clear_bot_secret) body.bot_secret = '';
+        else if (editToken.bot_secret) body.bot_secret = editToken.bot_secret;
+        await api.updateIngestToken(editToken.id, body);
+      } else {
+        const tk = await api.createIngestToken({ ...body, token: editToken.token || '', bot_secret: editToken.bot_secret || '' });
         createdToken = tk.token;
       }
       editToken = null;
@@ -500,6 +518,29 @@
       <p class="hint" style="margin:2px 0 6px">{t(lang, 'aiRewriteInstructionsHint')}</p>
       <textarea id="rw-instr" rows="3" bind:value={ai.rewrite.instructions} placeholder={t(lang, 'aiRewritePlaceholder')}></textarea>
     </div>
+    <!-- per-channel tone overrides (#68): match by channel name or type -->
+    <div style="margin-top:12px;padding-top:10px;border-top:1px dashed var(--line)">
+      <div class="row" style="justify-content:space-between">
+        <strong style="font-size:13px">{t(lang, 'aiRewriteStylesTitle')}</strong>
+        <button class="sm" onclick={() => { ai.rewrite.styles = [...(ai.rewrite.styles ?? []), { name: '', type: '', instructions: '' }]; }}>
+          <Icon name="plus" size={12} /> {t(lang, 'aiRewriteStyleAdd')}
+        </button>
+      </div>
+      <p class="hint" style="margin:2px 0 6px">{t(lang, 'aiRewriteStylesHint')}</p>
+      {#each ai.rewrite.styles ?? [] as st, i}
+        <div style="display:grid;grid-template-columns:1fr 1fr 2fr auto;gap:6px;margin:6px 0;align-items:center">
+          <input class="mono" style="font-size:12px" bind:value={st.name} placeholder={t(lang, 'aiRewriteStyleName')} aria-label={t(lang, 'aiRewriteStyleName')} />
+          <input class="mono" style="font-size:12px" bind:value={st.type} placeholder={t(lang, 'aiRewriteStyleType')} aria-label={t(lang, 'aiRewriteStyleType')} />
+          <input bind:value={st.instructions} placeholder={t(lang, 'aiRewriteStyleInstrPh')} aria-label={t(lang, 'aiRewriteStyleInstructions')} />
+          <button class="sm danger" onclick={() => { ai.rewrite.styles = ai.rewrite.styles.filter((_, j) => j !== i); }} aria-label={t(lang, 'delete')}>
+            <Icon name="trash" size={12} />
+          </button>
+        </div>
+      {/each}
+      {#if (ai.rewrite.styles ?? []).length === 0}
+        <p class="muted" style="margin:4px 0 0">—</p>
+      {/if}
+    </div>
   {/if}
 </div>
 
@@ -656,6 +697,24 @@
               <button class="sm" onclick={() => editTokenRow(tk)}><Icon name="edit" size={12} /> {t(lang, 'edit')}</button>
               <button class="sm danger" onclick={() => delToken(tk.id)}><Icon name="trash" size={12} /> {t(lang, 'delete')}</button>
             </div>
+          </div>
+          <!-- compat robot entries (#86): the URLs pasted into external
+               systems' "send to robot" webhook box -->
+          <div style="margin-top:10px;padding-top:10px;border-top:1px dashed var(--line)">
+            <div class="hint" style="display:flex;align-items:center;gap:6px;margin:0 0 6px">
+              <Icon name="inbox" size={12} /> {t(lang, 'compatEntryTitle')}
+              <span class="chip" class:hbc-ok={tk.has_bot_secret} title={t(lang, tk.has_bot_secret ? 'botSecretOn' : 'botSecretOff')}>
+                {t(lang, tk.has_bot_secret ? 'botSecretOn' : 'botSecretOff')}
+              </span>
+            </div>
+            {#each [['feishu', 'feishuBot'], ['wecom', 'wecomBot'], ['dingtalk', 'dingtalkBot']] as [kind, label] (kind)}
+              <div class="row" style="align-items:center;gap:6px;margin:4px 0">
+                <span class="chip mono" style="flex:none">{t(lang, label)}</span>
+                <code class="mono" style="flex:1;word-break:break-all;font-size:11px">{compatUrl(kind, tk.token)}</code>
+                <button class="sm" onclick={() => copyCompat(kind, tk.token)} aria-label="copy" title={t(lang, 'copied')}><Icon name="copy" size={12} /></button>
+              </div>
+            {/each}
+            <p class="hint" style="margin:4px 0 0">{t(lang, 'compatEntryHint')}</p>
           </div>
         </div>
       {/each}
@@ -862,6 +921,20 @@
     <label class="lbl" for="lf36">{t(lang, 'tokenHeartbeat')}</label>
     <input id="lf36" type="number" min="0" max="604800" bind:value={editToken.heartbeat_timeout_s} placeholder="0" />
     <p class="hint">{t(lang, 'tokenHeartbeatHint')}</p>
+    <label class="lbl" for="lf37">{t(lang, 'botSecret')}</label>
+    {#if editToken.id && editToken.has_bot_secret && !editToken.bot_secret}
+      <input id="lf37" class="mono" bind:value={editToken.bot_secret} placeholder={t(lang, 'botSecretKeepPh')} autocomplete="off" />
+    {:else}
+      <input id="lf37" class="mono" bind:value={editToken.bot_secret} placeholder="SEC… / 密钥" autocomplete="off" />
+    {/if}
+    <p class="hint">{t(lang, 'botSecretHint')}</p>
+    {#if editToken.id && editToken.has_bot_secret}
+      <label class="toggle" style="margin-top:6px">
+        <input type="checkbox" bind:checked={editToken.clear_bot_secret} />
+        <span class="knob"></span>
+        <span class="hint" style="margin:0 0 0 8px">{t(lang, 'botSecretClear')}</span>
+      </label>
+    {/if}
     {#snippet footer(close)}
       <button onclick={close}>{t(lang, 'cancel')}</button>
       <button class="primary" onclick={saveToken}>{t(lang, 'confirm')}</button>

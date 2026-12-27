@@ -2,6 +2,7 @@ package api
 
 import (
 	"net/http"
+	"strings"
 
 	"github.com/Mi-Bee-Studio/MiBeeBell/internal/config"
 )
@@ -58,6 +59,15 @@ type aiGatesDTO struct {
 
 type aiRewriteDTO struct {
 	Enabled      bool   `json:"enabled"`
+	Instructions string `json:"instructions"`
+	// Per-channel tone overrides (#68): match by exact channel name
+	// (precedence) or channel type; appended to the base instructions.
+	Styles []aiRewriteStyleDTO `json:"styles,omitempty"`
+}
+
+type aiRewriteStyleDTO struct {
+	Name         string `json:"name"`
+	Type         string `json:"type"`
 	Instructions string `json:"instructions"`
 }
 
@@ -119,6 +129,7 @@ func (h *Handler) settingsAIGet(w http.ResponseWriter) {
 			Rewrite: aiRewriteDTO{
 				Enabled:      c.AI.Rewrite.Enabled,
 				Instructions: c.AI.Rewrite.Instructions,
+				Styles:       rewriteStylesDTO(c.AI.Rewrite.Styles),
 			},
 		},
 	}
@@ -175,6 +186,7 @@ func (h *Handler) settingsAIPut(w http.ResponseWriter, r *http.Request) {
 		Rewrite: config.AIRewrite{
 			Enabled:      body.AI.Rewrite.Enabled,
 			Instructions: body.AI.Rewrite.Instructions,
+			Styles:       rewriteStylesCfg(body.AI.Rewrite.Styles),
 		},
 	}
 	// keep-if-masked: credential fields echoed back as *** retain the
@@ -242,4 +254,25 @@ func (h *Handler) settingsAIPut(w http.ResponseWriter, r *http.Request) {
 	h.baseCfg.AI = newAI
 	h.baseCfg.Enrich = newEnrich
 	writeJSON(w, http.StatusOK, map[string]any{"status": "saved", "restart_required": true})
+}
+
+// rewriteStylesDTO / rewriteStylesCfg convert between the wire shape and the
+// config shape for ai.rewrite.styles (#68 per-channel tone overrides).
+func rewriteStylesDTO(in []config.AIRewriteStyle) []aiRewriteStyleDTO {
+	out := make([]aiRewriteStyleDTO, 0, len(in))
+	for _, s := range in {
+		out = append(out, aiRewriteStyleDTO{Name: s.Name, Type: s.Type, Instructions: s.Instructions})
+	}
+	return out
+}
+
+func rewriteStylesCfg(in []aiRewriteStyleDTO) []config.AIRewriteStyle {
+	out := make([]config.AIRewriteStyle, 0, len(in))
+	for _, s := range in {
+		out = append(out, config.AIRewriteStyle{
+			Name: strings.TrimSpace(s.Name), Type: strings.TrimSpace(s.Type),
+			Instructions: strings.TrimSpace(s.Instructions),
+		})
+	}
+	return out
 }

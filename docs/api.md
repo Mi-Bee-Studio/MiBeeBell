@@ -15,6 +15,9 @@
 | POST | `/api/ingest/grafana` | Grafana 告警原生格式（`ingest.grafana` 开关） |
 | POST | `/api/ingest/simple` | 简单 JSON 形态（ntfy/Gotify 类客户端，`ingest.simple` 开关） |
 | POST | `/{key}/{title}/{body}`<br>POST `/{key}`（JSON body） | Bark 兼容路由：`key` **不做渠道解析**——进 `tags.bark_key`，按常规规则路由（未命中规则仅落库）；参数兼容 Bark（sound/group/copy/autoCopy 等原样透传进 tags，未知参数忽略不报错）——**白嫖存量 Bark 生态**（NAS/Docker 脚本零改造迁入）；`ingest.bark_compat` 开关 |
+| POST | `/api/ingest/wecom-bot/{token}` | **企微群机器人兼容入口（#86）**：接受发往企微群机器人的原生载荷（`msgtype` = text / markdown / news / template_card），响应对手方信封 `{"errcode":0,"errmsg":"ok"}`（错误同为 HTTP 200 + 非零 errcode——发送方的既有错误判断照常工作）。文本首行→title 其余→body；`mentioned_list` / `news.url` 进 tags；severity 默认 warning（由规则分类）。令牌即凭证（企微机器人无签名机制） |
+| POST | `/api/ingest/dingtalk-bot/{token}` | **钉钉自定义机器人兼容入口（#86）**：接受钉钉机器人原生载荷（text / markdown / link / actionCard + `at`），信封同企微（errcode 0 / 非 0）。令牌配 `bot_secret` 后校验**加签模式**（URL `timestamp`+`sign`，HMAC-SHA256(ts+"\n"+secret)，60s 重放窗，错配 errcode 310000）；未配 secret = 宽松模式（不校验）。keyword 模式是发送方过滤，无服务端动作 |
+| POST | `/api/ingest/feishu-bot/{token}` | **飞书自定义机器人兼容入口（#86）**：接受飞书机器人原生载荷（`msg_type` = text / post 富文本 / interactive 卡片），信封 `{"code":0,"msg":"success"}`。令牌配 `bot_secret` 后校验 `X-Lark-Signature`（HMAC-SHA256 ts+"\n"+nonce+"\n"+body，秒/毫秒时间戳均收，300s 重放窗，错配 code 9498）；未配 = 宽松模式。三入口的 token 即摄取令牌（设置页同一入口管理，可配 `bot_secret`）；URL 从令牌卡片一键复制 |
 | POST | `/api/ingest/heartbeat/{token}` | **源心跳（dead man's switch，迁移 005）**：空 body，令牌鉴权同 webhook。令牌设 `heartbeat_timeout_s > 0` 后，源须在该窗口内定期心跳；超时由 watchdog 生成一条 `heartbeat.timeout`（error 级、`source`=令牌绑定源、dedup key `<source>/heartbeat.timeout`）走正常管道，恢复心跳自动配对 resolved。**首次心跳前不告警**（无基线）。响应 `{"status":"ok","source":"...","timeout_s":300,"recovered":false}`；未知令牌 404、超频 429 |
 | GET | `/healthz` | 存活 + 版本 |
 

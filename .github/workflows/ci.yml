@@ -31,11 +31,18 @@ jobs:
       - run: npm run build
         working-directory: web
       # dist freshness guard: go:embed serves the committed dist — a source
-      # edit without a rebuilt dist ships a stale UI (caught on R4S 2026-12-15)
+      # edit without a rebuilt dist ships a stale UI (caught on R4S 2026-12-15).
+      # On failure print the diff head first — platform-dependent output
+      # differences (line endings, minifier) are otherwise undebuggable.
       - name: dist freshness (embedded UI must match source)
         run: |
-          git diff --exit-code -- web/dist \
-            || { echo "::error::web/dist is stale — run npm run build in web/ and commit the result"; exit 1; }
+          git diff --exit-code -- web/dist || {
+            echo "---- dist diff (first 60 lines) ----"
+            git diff --stat -- web/dist || true
+            git diff -- web/dist | head -60 || true
+            echo "::error::web/dist is stale — run npm run build in web/ and commit the result"
+            exit 1
+          }
 
   lint:
     runs-on: ubuntu-latest
@@ -353,3 +360,42 @@ jobs:
               --dest-creds "${DOCKERHUB_USERNAME}:${DOCKERHUB_TOKEN}"
             echo "::endgroup::"
           done
+
+  # ---- winget auto-submit -----------------------------------------------------
+  # Auto-bump the MiBee.Bell package in microsoft/winget-pkgs so
+  # `winget install/upgrade MiBee.Bell` tracks releases. Lives in THIS
+  # workflow (needs: release) instead of a dedicated on:release one: the
+  # release is created with the default GITHUB_TOKEN, and GITHUB_TOKEN events
+  # do not cascade into other workflows — the MiBeeNvr winget.yml never fired
+  # once for exactly that reason (see MiBeeNvr#1469). komac can only bump an
+  # existing package — the first version enters via the manual PR (manifests
+  # under manifests/m/MiBee/Bell), so the submit step skips with a notice
+  # until that lands.
+  winget-submit:
+    needs: release
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Check the package exists in winget-pkgs
+        id: pkg
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ "$(gh api repos/microsoft/winget-pkgs/contents/manifests/m/MiBee/Bell --jq '.type' 2>/dev/null)" = "dir" ]; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::MiBee.Bell is not in winget-pkgs yet (first manual PR pending); skipping auto-submit"
+          fi
+      - name: Submit manifest to winget-pkgs
+        if: steps.pkg.outputs.exists == 'true'
+        uses: vedantmgoyal9/winget-releaser@v2
+        with:
+          identifier: MiBee.Bell
+          installers-regex: '^mibee-bell-windows.*\.exe$'
+          # The winget-pkgs fork lives under the PAT owner's personal account
+          # (repo owner is an org and cannot hold the fork).
+          fork-user: mickeyzzc
+          token: ${{ secrets.WINGET_PAT }}

@@ -234,7 +234,7 @@ The settings page has four tabs:
 
   ![AI & budget settings](../images/settings-ai-tab.webp)
 
-- **Ingest & tokens**: five compat-route switches (Alertmanager/PagerDuty/simple JSON/Grafana/Bark), ingest token management (add/remove takes effect immediately), and the OpenTelemetry export switch;
+- **Ingest & tokens**: five compat-route switches (Alertmanager/PagerDuty/simple JSON/Grafana/Bark), ingest token management (add/remove takes effect immediately), compat robot entries (#86: every token card carries one-click-copy Feishu/WeCom/DingTalk ingest URLs and an optional signature secret — point a sender's "robot webhook" address at Bell to take over its notifications), and the OpenTelemetry export switch;
 
   ![Ingest & tokens settings](../images/settings-ingest-tab.webp)
 

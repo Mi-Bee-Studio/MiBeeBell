@@ -233,7 +233,7 @@ mibee-bell service uninstall
 
   ![AI 与预算设置](images/settings-ai-tab.webp)
 
-- **接入与令牌**：五个兼容路由开关（Alertmanager/PagerDuty/简单 JSON/Grafana/Bark）、摄取令牌管理（增删即时生效）、OpenTelemetry 导出开关；
+- **接入与令牌**：五个兼容路由开关（Alertmanager/PagerDuty/简单 JSON/Grafana/Bark）、摄取令牌管理（增删即时生效），兼容机器人入口（#86：每个令牌卡片附飞书/企微/钉钉三平台摄取 URL 一键复制，可选签名密钥——把外部系统"发到机器人"的地址直接换成 Bell 即接管其通知）、OpenTelemetry 导出开关；
 
   ![接入与令牌设置](images/settings-ingest-tab.webp)
 
