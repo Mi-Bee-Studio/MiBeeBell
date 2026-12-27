@@ -5,6 +5,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Mi-Bee-Studio/MiBeeBell/internal/ai"
 	"github.com/Mi-Bee-Studio/MiBeeBell/internal/store"
 )
 
@@ -24,7 +25,8 @@ func (h *Handler) aiQuery(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req struct {
-		Q string `json:"q"`
+		Q              string `json:"q"`
+		ConversationID string `json:"conversation_id"` // optional: follow-up within a conversation (#68)
 	}
 	if !decodeBody(w, r, &req) {
 		return
@@ -32,6 +34,20 @@ func (h *Handler) aiQuery(w http.ResponseWriter, r *http.Request) {
 	if strings.TrimSpace(req.Q) == "" {
 		writeErr(w, http.StatusBadRequest, "empty_q", "q is required")
 		return
+	}
+	// multi-turn (#68): a live session supplies the previous filter + question
+	// so the translator can resolve follow-ups ("那 warnings 呢"). Unknown or
+	// expired ids start a fresh conversation.
+	var prevFilter *ai.QueryFilter
+	prevQuestion := ""
+	isFollowUp := false
+	if req.ConversationID != "" && h.querySessions != nil {
+		if sess, ok := h.querySessions.Get(req.ConversationID); ok {
+			f := sess.Filter
+			prevFilter = &f
+			prevQuestion = sess.Question
+			isFollowUp = true
+		}
 	}
 
 	// recent window feeds the source vocabulary (grounding) and is also
@@ -51,10 +67,19 @@ func (h *Handler) aiQuery(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	filter, err := h.aiQueryFn(r.Context(), req.Q, sources)
+	filter, err := h.aiQueryFn(r.Context(), req.Q, sources, prevFilter, prevQuestion)
 	if err != nil {
 		writeErr(w, http.StatusBadGateway, "ai_failed", err.Error())
 		return
+	}
+	// persist the conversation (fresh id when the caller had none or it had
+	// expired) so the NEXT question can be a follow-up
+	convID := req.ConversationID
+	if convID == "" || !isFollowUp {
+		convID = ai.NewQueryID()
+	}
+	if h.querySessions != nil {
+		h.querySessions.Put(ai.QuerySession{ID: convID, Filter: filter, Question: req.Q})
 	}
 
 	var sinceMs int64
@@ -85,8 +110,10 @@ func (h *Handler) aiQuery(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"filter":        filter,
-		"total":         len(out),
-		"notifications": out,
+		"conversation_id": convID,
+		"follow_up":       isFollowUp,
+		"filter":          filter,
+		"total":           len(out),
+		"notifications":   out,
 	})
 }

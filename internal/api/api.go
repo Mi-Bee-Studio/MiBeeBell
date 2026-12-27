@@ -40,9 +40,10 @@ type Handler struct {
 	onReload        func()                           // dispatcher reload hook (may be nil)
 	onSilenceChange func(op string, s store.Silence) // mesh sync hook (may be nil)
 	meshStatusFn    func() any                       // /api/v1/mesh source (may be nil)
-	aiStatusFn      func() pipeline.AIStatusSnapshot // /api/v1/ai/status source (may be nil)
-	aiQueryFn       func(ctx context.Context, q string, sources []string) (ai.QueryFilter, error)
-	aiCorrelateFn   func(ctx context.Context, clusters []ai.CorrelateCluster)
+	aiStatusFn   func() pipeline.AIStatusSnapshot // /api/v1/ai/status source (may be nil)
+	aiQueryFn    func(ctx context.Context, q string, sources []string, prev *ai.QueryFilter, prevQuestion string) (ai.QueryFilter, error)
+	querySessions *ai.QuerySessions // nl-query conversation state (#68; nil = single-turn only)
+	aiCorrelateFn func(ctx context.Context, clusters []ai.CorrelateCluster)
 	ingestTokensReg *webhook.Registry                                        // hot ingest-token registry (may be nil)
 	digestTick      func(ctx context.Context, manual bool) digest.TickResult // daily-digest trigger (settings test button; may be nil)
 	baseCfg         *config.Config                                           // settings API source of truth
@@ -64,7 +65,8 @@ type Config struct {
 	OnSilenceChange    func(op string, s store.Silence) // mesh sync hook
 	MeshStatus         func() any                       // /api/v1/mesh source
 	AIStatus           func() pipeline.AIStatusSnapshot // /api/v1/ai/status source
-	AIQuery            func(ctx context.Context, q string, sources []string) (ai.QueryFilter, error)
+	AIQuery            func(ctx context.Context, q string, sources []string, prev *ai.QueryFilter, prevQuestion string) (ai.QueryFilter, error)
+	QuerySessions      *ai.QuerySessions // nl-query follow-up state (#68; nil = single-turn only)
 	AICorrelate        func(ctx context.Context, clusters []ai.CorrelateCluster)
 	IngestTokens       *webhook.Registry                                         // hot ingest-token registry
 	DigestTick         func(ctx context.Context, manual bool) digest.TickResult  // manual digest trigger for the settings test button (reports sent/skipped)
@@ -79,7 +81,7 @@ type Config struct {
 func New(cfg Config) *Handler {
 	return &Handler{db: cfg.DB, auth: cfg.Auth, hub: cfg.Hub, password: cfg.Password,
 		onReload: cfg.OnReload, onSilenceChange: cfg.OnSilenceChange, meshStatusFn: cfg.MeshStatus,
-		aiStatusFn: cfg.AIStatus, aiQueryFn: cfg.AIQuery, aiCorrelateFn: cfg.AICorrelate, ingestTokensReg: cfg.IngestTokens,
+		aiStatusFn: cfg.AIStatus, aiQueryFn: cfg.AIQuery, querySessions: cfg.QuerySessions, aiCorrelateFn: cfg.AICorrelate, ingestTokensReg: cfg.IngestTokens,
 		baseCfg: cfg.BaseCfg, cfgPath: cfg.CfgPath, loginLimiter: newLoginLimiter(), digestTick: cfg.DigestTick,
 		identity: cfg.Identity, federationSitesFn: cfg.FederationSites, onSilenceFederated: cfg.OnSilenceFederated}
 }

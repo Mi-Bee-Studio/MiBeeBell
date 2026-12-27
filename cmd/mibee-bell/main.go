@@ -782,9 +782,10 @@ func runServe(args []string) int {
 				})
 			},
 			AIStatus: runner.AIStatus,
-			AIQuery: func(ctx context.Context, q string, sources []string) (ai.QueryFilter, error) {
-				return ai.NLQueryFilter(ctx, l2Providers, q, time.Now(), sources)
+			AIQuery: func(ctx context.Context, q string, sources []string, prev *ai.QueryFilter, prevQuestion string) (ai.QueryFilter, error) {
+				return ai.NLQueryFilter(ctx, l2Providers, q, time.Now(), sources, prev, prevQuestion)
 			},
+			QuerySessions: ai.NewQuerySessions(),
 			AICorrelate: func(ctx context.Context, clusters []ai.CorrelateCluster) {
 				ai.AnnotateCauses(ctx, l2Providers, clusters, cfg.Render.DefaultLang)
 			},

@@ -85,3 +85,33 @@ func TestAnnotateCausesReplacesWithLLMSentence(t *testing.T) {
 	AnnotateCauses(context.Background(), []*OpenAICompat{p}, clusters, "zh-CN")
 	assert.Contains(t, clusters[0].Cause, "交换机")
 }
+
+func TestCrossSourceDependsOnLinks(t *testing.T) {
+	// switch down (upstream, steward-monitored) + the cameras behind it
+	// (downstream, nvr-monitored, depends_on declared) → ONE incident
+	up := CorrelateItem{ID: "sw", Title: "交换机 switch-3 离线", Source: "mibee-steward",
+		SourceRef: "switch-3", Severity: "critical",
+		CreatedAt: time.Now().Add(-2 * time.Minute)}
+	cam := CorrelateItem{ID: "cam", Title: "摄像头 cam-9 离线", Source: "mibee-nvr",
+		SourceRef: "cam-9", Severity: "error",
+		Tags:      map[string]string{"depends_on": "switch-3"},
+		CreatedAt: time.Now().Add(-1 * time.Minute)}
+
+	assert.True(t, related(up, cam), "declared dependency links across sources")
+	assert.True(t, related(cam, up), "direction-agnostic")
+
+	clusters := Correlate([]CorrelateItem{up, cam}, CorrelateConfig{})
+	require.Len(t, clusters, 1)
+	assert.ElementsMatch(t, clusters[0].Sources, []string{"mibee-steward", "mibee-nvr"})
+
+	// without the depends_on tag the same pair stays unrelated
+	camNoDep := cam
+	camNoDep.Tags = nil
+	assert.False(t, related(up, camNoDep), "cross-source without a declared link never correlates")
+	assert.Len(t, Correlate([]CorrelateItem{up, camNoDep}, CorrelateConfig{}), 2)
+
+	// multi-valued depends_on ("switch-3, ups-a") still matches
+	camMulti := cam
+	camMulti.Tags = map[string]string{"depends_on": "ups-a, switch-3"}
+	assert.True(t, related(up, camMulti))
+}
