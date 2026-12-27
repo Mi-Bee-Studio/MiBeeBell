@@ -34,7 +34,7 @@ const (
 // over untouched, and ok=false means "send the original": a rewrite
 // failure must never delay or drop a delivery.
 type Rewriter interface {
-	Rewrite(ctx context.Context, msg bellapi.RenderedMessage) (out bellapi.RenderedMessage, ok bool)
+	Rewrite(ctx context.Context, msg bellapi.RenderedMessage, channelName, channelType string) (out bellapi.RenderedMessage, ok bool)
 }
 
 // Dispatcher fans notifications out to configured channels.
@@ -388,7 +388,13 @@ func (d *Dispatcher) deliver(key string, j job) {
 	d.mu.Unlock()
 	if rewriter != nil {
 		rctx, rcancel := context.WithTimeout(dctx, 15*time.Second)
-		if rw, ok := rewriter.Rewrite(rctx, msg); ok {
+		// per-channel rewrite style (#68): look up the channel row's type —
+		// styles match by exact channel name first, then by type.
+		chType := ""
+		if row, known := d.rows[name]; known {
+			chType = row.typ
+		}
+		if rw, ok := rewriter.Rewrite(rctx, msg, name, chType); ok {
 			rw.SnapshotURL = msg.SnapshotURL
 			rw.Severity = msg.Severity
 			rw.Markdown = msg.Markdown

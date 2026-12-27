@@ -225,10 +225,23 @@ type AI struct {
 	BreakerCooldownSeconds  int `yaml:"breaker_cooldown_seconds"`
 }
 
+// AIRewriteStyle overrides the rewrite tone for one channel: match by exact
+// channel name (takes precedence) or by channel type; the first matching
+// entry wins and its instructions are APPENDED to the base instructions (the
+// base hard rules — never invent facts, keep severity — always hold).
+type AIRewriteStyle struct {
+	Name         string `yaml:"name"`
+	Type         string `yaml:"type"`
+	Instructions string `yaml:"instructions"`
+}
+
 // AIRewrite configures the annotate-tier text rewrite (off by default).
 type AIRewrite struct {
 	Enabled      bool   `yaml:"enabled"`
 	Instructions string `yaml:"instructions"` // style instructions; empty = built-in default
+	// Styles (#68): per-channel tone overrides evaluated at delivery time —
+	// terse for SMS-like channels, verbose for Feishu, etc.
+	Styles []AIRewriteStyle `yaml:"styles"`
 }
 
 // AIGates is the ADR-036 controlled pipeline intervention. Every switch
