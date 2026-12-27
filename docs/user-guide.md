@@ -75,6 +75,8 @@ sudo sh install.sh --local mibee-bell_linux_arm64.tar.gz       # 离线：用已
 
 ### 1.3 Docker / Docker Compose
 
+命名说明：`mibeebell` 为主名，`mibee-bell` 是为防止搜索错误增加的别名；当前容器镜像与发布资产使用 `mibee-bell`，两者指向同一项目。
+
 官方镜像 `ghcr.io/mi-bee-studio/mibee-bell`（linux/amd64 · arm64 · armv6，随发版推送；标签 `X.Y.Z` / `X.Y` / `latest`；Docker Hub 同步镜像 `mibeestudio/mibee-bell` 同标签，国内拉取更快）：
 
 ```bash
