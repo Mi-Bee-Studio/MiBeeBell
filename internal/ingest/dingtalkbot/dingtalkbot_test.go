@@ -65,7 +65,7 @@ func post(h *Handler, target, body string) *httptest.ResponseRecorder {
 // HMAC-SHA256 over timestamp+"\n"+secret, base64, URL-escaped.
 func dingSign(secret string, ts int64) string {
 	mac := hmac.New(sha256.New, []byte(secret))
-	mac.Write([]byte(fmt.Sprintf("%d\n%s", ts, secret)))
+	fmt.Fprintf(mac, "%d\n%s", ts, secret)
 	return url.QueryEscape(base64.StdEncoding.EncodeToString(mac.Sum(nil)))
 }
 
