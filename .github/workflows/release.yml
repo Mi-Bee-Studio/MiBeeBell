@@ -1,0 +1,198 @@
+name: Release
+
+# Automates what v0.2.1 assembled by hand. Reproduces the existing release
+# asset set exactly (legacy names preserved so install.sh / download URLs
+# keep working): mibee-bell-amd64 / -arm64 / -armv6 (linux), the windows
+# portable exe, install.sh, user-guide.md, checksums.txt — plus darwin
+# amd64/arm64 headless builds for the brew channel (CGO_ENABLED=0, per #62:
+# the cgo tray build stays a local/CI experiment until the owner decides to
+# switch the release over). The fnOS fpk job is opt-in via the ENABLE_FPK
+# repo variable (needs the pinned fnpack binary + signing secrets; missing
+# variable → job skips, never blocks a release — same pattern as Steward's
+# ENABLE_GITEE). The winget-submit job auto-bumps the winget-pkgs package
+# once it exists; an on:release workflow would never fire because these
+# releases are created with the default GITHUB_TOKEN, whose events do not
+# cascade into other workflows (the MiBeeNvr winget.yml never ran once for
+# exactly that reason — see MiBeeNvr#1469).
+#
+# Version stamping matches deploy/fnos/build.sh and the install.sh path:
+#   go build -trimpath -ldflags "-s -w -X main.version=<v>"
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write  # softprops/action-gh-release creates/attaches the release
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    strategy:
+      matrix:
+        include:
+          - { goos: linux,   goarch: amd64, asset: mibee-bell-amd64 }
+          - { goos: linux,   goarch: arm64, asset: mibee-bell-arm64 }
+          - { goos: linux,   goarch: arm, goarm: "6", asset: mibee-bell-armv6 }
+          - { goos: windows, goarch: amd64, asset: mibee-bell-windows-amd64.exe }
+          - { goos: darwin,  goarch: amd64, asset: mibee-bell-darwin-amd64 }
+          - { goos: darwin,  goarch: arm64, asset: mibee-bell-darwin-arm64 }
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - name: Build binary
+        env:
+          CGO_ENABLED: "0"
+          GOOS: ${{ matrix.goos }}
+          GOARCH: ${{ matrix.goarch }}
+          GOARM: ${{ matrix.goarm }}
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"
+          go build -trimpath -ldflags "-s -w -X main.version=${VERSION}" \
+            -o "${{ matrix.asset }}" ./cmd/mibee-bell
+      - name: Verify version (native-executable targets only)
+        # Cross binaries cannot run on the ubuntu runner; linux/amd64 is the
+        # one artifact this machine can execute.
+        if: matrix.goos == 'linux' && matrix.goarch == 'amd64'
+        run: |
+          ./${{ matrix.asset }} --version
+          [ "$(${{ matrix.asset }} --version | awk '{print $2}')" = "${GITHUB_REF_NAME#v}" ]
+      - uses: actions/upload-artifact@v7
+        with:
+          name: bell-${{ matrix.asset }}
+          path: ${{ matrix.asset }}
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Download binaries
+        uses: actions/download-artifact@v8
+        with:
+          pattern: bell-*
+          merge-multiple: true
+      - name: Stage static assets
+        run: |
+          cp deploy/install.sh .
+          cp docs/user-guide.md .
+      - name: Checksum the binaries
+        # checksums.txt contract from v0.2.1: one flat sha256sum line per
+        # binary, no path prefixes (release assets land in one directory, so
+        # `sha256sum -c checksums.txt` must work in-place). Static assets
+        # (install.sh / user-guide.md) are not hashed — same scope as v0.2.1.
+        run: |
+          sha256sum mibee-bell-amd64 mibee-bell-arm64 mibee-bell-armv6 \
+            mibee-bell-windows-amd64.exe mibee-bell-darwin-amd64 mibee-bell-darwin-arm64 \
+            > checksums.txt
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          draft: false
+          prerelease: ${{ contains(github.ref_name, '-') }}
+          # Release notes are hand-curated (house style across MiBee repos:
+          # no auto-generated "What's Changed" list).
+          generate_release_notes: false
+          files: |
+            mibee-bell-amd64
+            mibee-bell-arm64
+            mibee-bell-armv6
+            mibee-bell-windows-amd64.exe
+            mibee-bell-darwin-amd64
+            mibee-bell-darwin-arm64
+            install.sh
+            user-guide.md
+            checksums.txt
+
+  # ---- fnOS fpk (opt-in) ------------------------------------------------------
+  # Signs with the org fnOS developer certificate when the secrets are
+  # present; skipped entirely unless the repo Variable ENABLE_FPK=true — a
+  # missing/incorrect signing secret must never block a release.
+  fnos-fpk:
+    needs: build
+    if: vars.ENABLE_FPK == 'true' && startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Download fnpack 1.3.4 (SHA-256 pinned)
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/fnpack" \
+            https://static2.fnnas.com/fnpack/fnpack-1.3.4-linux-amd64
+          # Pin the bytes (hash from the MiBeeNvr pipeline, 2026-11-14).
+          # Rotate URL+hash together on a fnpack version bump.
+          echo "f1c8579c161b4dea79cbe193343a32a52b238a77312c73ade7672880408a0269  $RUNNER_TEMP/fnpack" | sha256sum -c -
+          chmod +x "$RUNNER_TEMP/fnpack"
+          echo "FNPACK_BIN=$RUNNER_TEMP/fnpack" >> "$GITHUB_ENV"
+
+      - name: Import fnOS signing certificate
+        env:
+          FNOS_SIGNING_KEY: ${{ secrets.FNOS_SIGNING_KEY }}
+          FNOS_SIGNING_CERT: ${{ secrets.FNOS_SIGNING_CERT }}
+        run: |
+          set -euo pipefail
+          DIR="$RUNNER_TEMP/fnos-signing"
+          mkdir -p "$DIR" && chmod 700 "$DIR"
+          printf '%s' "$FNOS_SIGNING_KEY" | base64 -d > "$DIR/developer.key"
+          printf '%s' "$FNOS_SIGNING_CERT" | base64 -d > "$DIR/developer.crt"
+          chmod 600 "$DIR/developer.key"
+          "$FNPACK_BIN" cert import -key "$DIR/developer.key" -crt "$DIR/developer.crt"
+          "$FNPACK_BIN" cert status
+
+      - name: Build fpk (amd64 + arm64)
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"
+          for ARCH in amd64 arm64; do
+            FNOS_ARCH=${ARCH} FNPACK_BIN="$FNPACK_BIN" bash deploy/fnos/build.sh "${VERSION}"
+            # Bell's build.sh stages the project only; fnpack build runs here.
+            ( cd "deploy/fnos/out/mibee-bell-${ARCH}" && "$FNPACK_BIN" build -d . )
+          done
+          ls -la deploy/fnos/out/mibee-bell-*/
+
+      - name: Wipe fnOS signing material
+        if: always()
+        run: rm -rf "$RUNNER_TEMP/fnos-signing"
+
+      - name: Attach .fpk to the Release
+        uses: softprops/action-gh-release@v2
+        with:
+          # File-only attach — never touch the hand-curated release body.
+          files: deploy/fnos/out/mibee-bell-*/*.fpk
+          append_body: false
+
+  # ---- winget auto-submit -----------------------------------------------------
+  winget-submit:
+    needs: publish
+    # komac can only bump an existing package — the first version enters via
+    # the manual PR (manifests/m/MiBee/Bell), so the submit step skips with a
+    # notice until that lands.
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check the package exists in winget-pkgs
+        id: pkg
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ "$(gh api repos/microsoft/winget-pkgs/contents/manifests/m/MiBee/Bell --jq '.type' 2>/dev/null)" = "dir" ]; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::MiBee.Bell is not in winget-pkgs yet (first manual PR pending); skipping auto-submit"
+          fi
+      - name: Submit manifest to winget-pkgs
+        if: steps.pkg.outputs.exists == 'true'
+        uses: vedantmgoyal9/winget-releaser@v2
+        with:
+          identifier: MiBee.Bell
+          installers-regex: '^mibee-bell-windows.*\.exe$'
+          # The winget-pkgs fork lives under the PAT owner's personal account
+          # (repo owner is an org and cannot hold the fork).
+          fork-user: mickeyzzc
+          token: ${{ secrets.WINGET_PAT }}
