@@ -8,6 +8,15 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- **Per-channel AI rewrite styles** (#68): `ai.rewrite.styles` — a list of
+  {name, type, instructions} matched at delivery time by exact channel name
+  (precedence) or channel type; the matched instructions are appended after
+  the base hard rules (terse for SMS-like channels, verbose for Feishu,
+  etc.). The Rewriter signature gains the channel identity; the settings AI
+  card gains a style-override editor; the management API maps
+  `rewrite.styles` end-to-end. Also documents that the tag-expression rule
+  conditions (#68 item 1) shipped earlier via #31.
+
 - **Compat robot ingest entries** (#86): three new routes that accept the
   payload formats external systems natively send to IM robot webhooks —
   `POST /api/ingest/feishu-bot/{token}` (Feishu custom robot: text / post

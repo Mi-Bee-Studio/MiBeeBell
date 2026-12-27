@@ -44,10 +44,16 @@ type stubRewriter struct {
 	out   bellapi.RenderedMessage
 	ok    bool
 	calls atomic.Int64 // written from delivery workers, read by the test
+
+	// last channel identity seen (per-channel style plumbed through, #68)
+	lastName string
+	lastType string
 }
 
-func (s *stubRewriter) Rewrite(_ context.Context, msg bellapi.RenderedMessage) (bellapi.RenderedMessage, bool) {
+func (s *stubRewriter) Rewrite(_ context.Context, msg bellapi.RenderedMessage, channelName, channelType string) (bellapi.RenderedMessage, bool) {
 	s.calls.Add(1)
+	s.lastName = channelName
+	s.lastType = channelType
 	out := s.out
 	// simulate the real contract: text-only replacement
 	out.SnapshotURL = msg.SnapshotURL
