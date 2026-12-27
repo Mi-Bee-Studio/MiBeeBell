@@ -37,7 +37,7 @@ func NewQuerySessions() *QuerySessions {
 	return &QuerySessions{m: map[string]QuerySession{}, ttl: QuerySessionTTL, now: time.Now}
 }
 
-// NewID mints a conversation id ("q-" + 12 hex chars).
+// NewQueryID mints a conversation id ("q-" + 12 hex chars).
 func NewQueryID() string {
 	raw := make([]byte, 6)
 	if _, err := rand.Read(raw); err != nil { // crypto/rand, never math/rand
