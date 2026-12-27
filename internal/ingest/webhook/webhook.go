@@ -30,20 +30,40 @@ type TokenSource interface {
 	Source(token string) (string, bool)
 }
 
-// Registry is the live token set (token → default source), safe for
-// concurrent use: the ingest hot path reads, the management API writes.
+// Registry is the live token set (token → default source + compat bot
+// secret), safe for concurrent use: the ingest hot path reads, the
+// management API writes.
 type Registry struct {
 	mu sync.RWMutex
 	m  map[string]string
+	// entries carries the extended per-token data (compat robot routes,
+	// #86): secrets live here, keyed by token; entries[token].Source always
+	// mirrors m[token] so the two views cannot drift.
+	entries map[string]Entry
 }
 
-// NewRegistry builds an empty Registry; seed it via Replace.
-func NewRegistry() *Registry { return &Registry{m: map[string]string{}} }
+// Entry is the full per-token data set: the webhook path only needs Source,
+// the compat robot routes (#86) additionally verify signatures with Secret.
+type Entry struct {
+	Source    string
+	BotSecret string
+}
 
-// Add registers (or re-keys) one token.
+// NewRegistry builds an empty Registry; seed it via Replace / ReplaceEntries.
+func NewRegistry() *Registry {
+	return &Registry{m: map[string]string{}, entries: map[string]Entry{}}
+}
+
+// Add registers (or re-keys) one token (no bot secret — see AddEntry).
 func (r *Registry) Add(token, source string) {
+	r.AddEntry(token, source, "")
+}
+
+// AddEntry registers (or re-keys) one token with its bot secret.
+func (r *Registry) AddEntry(token, source, botSecret string) {
 	r.mu.Lock()
 	r.m[token] = source
+	r.entries[token] = Entry{Source: source, BotSecret: botSecret}
 	r.mu.Unlock()
 }
 
@@ -51,17 +71,29 @@ func (r *Registry) Add(token, source string) {
 func (r *Registry) Remove(token string) {
 	r.mu.Lock()
 	delete(r.m, token)
+	delete(r.entries, token)
 	r.mu.Unlock()
 }
 
-// Replace swaps the whole set (startup load).
+// Replace swaps the whole set (startup load), dropping any bot secrets —
+// use ReplaceEntries when the secrets are known.
 func (r *Registry) Replace(m map[string]string) {
-	next := make(map[string]string, len(m))
+	next := make(map[string]Entry, len(m))
 	for k, v := range m {
-		next[k] = v
+		next[k] = Entry{Source: v}
+	}
+	r.ReplaceEntries(next)
+}
+
+// ReplaceEntries swaps the whole set including bot secrets (startup load).
+func (r *Registry) ReplaceEntries(entries map[string]Entry) {
+	next := make(map[string]string, len(entries))
+	for k, v := range entries {
+		next[k] = v.Source
 	}
 	r.mu.Lock()
 	r.m = next
+	r.entries = entries
 	r.mu.Unlock()
 }
 
@@ -71,6 +103,16 @@ func (r *Registry) Source(token string) (string, bool) {
 	defer r.mu.RUnlock()
 	src, ok := r.m[token]
 	return src, ok
+}
+
+// Entry resolves the full per-token data set (compat robot routes, #86);
+// the signature matches botcompat.EntrySource so *Registry plugs in
+// directly without an adapter.
+func (r *Registry) Entry(token string) (source, botSecret string, ok bool) {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	e, found := r.entries[token]
+	return e.Source, e.BotSecret, found
 }
 
 // Len reports the live token count (diagnostics).

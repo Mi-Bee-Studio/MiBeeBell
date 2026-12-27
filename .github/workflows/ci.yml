@@ -31,11 +31,18 @@ jobs:
       - run: npm run build
         working-directory: web
       # dist freshness guard: go:embed serves the committed dist — a source
-      # edit without a rebuilt dist ships a stale UI (caught on R4S 2026-12-15)
+      # edit without a rebuilt dist ships a stale UI (caught on R4S 2026-12-15).
+      # On failure print the diff head first — platform-dependent output
+      # differences (line endings, minifier) are otherwise undebuggable.
       - name: dist freshness (embedded UI must match source)
         run: |
-          git diff --exit-code -- web/dist \
-            || { echo "::error::web/dist is stale — run npm run build in web/ and commit the result"; exit 1; }
+          git diff --exit-code -- web/dist || {
+            echo "---- dist diff (first 60 lines) ----"
+            git diff --stat -- web/dist || true
+            git diff -- web/dist | head -60 || true
+            echo "::error::web/dist is stale — run npm run build in web/ and commit the result"
+            exit 1
+          }
 
   lint:
     runs-on: ubuntu-latest

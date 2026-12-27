@@ -46,13 +46,16 @@ import (
 	"github.com/Mi-Bee-Studio/MiBeeBell/internal/heartbeat"
 	"github.com/Mi-Bee-Studio/MiBeeBell/internal/ingest/alertmanager"
 	"github.com/Mi-Bee-Studio/MiBeeBell/internal/ingest/bark"
+	"github.com/Mi-Bee-Studio/MiBeeBell/internal/ingest/dingtalkbot"
 	"github.com/Mi-Bee-Studio/MiBeeBell/internal/ingest/email"
+	"github.com/Mi-Bee-Studio/MiBeeBell/internal/ingest/feishubot"
 	"github.com/Mi-Bee-Studio/MiBeeBell/internal/ingest/grafana"
 	beat "github.com/Mi-Bee-Studio/MiBeeBell/internal/ingest/heartbeat"
 	"github.com/Mi-Bee-Studio/MiBeeBell/internal/ingest/mqtt"
 	"github.com/Mi-Bee-Studio/MiBeeBell/internal/ingest/pagerduty"
 	"github.com/Mi-Bee-Studio/MiBeeBell/internal/ingest/simple"
 	"github.com/Mi-Bee-Studio/MiBeeBell/internal/ingest/webhook"
+	"github.com/Mi-Bee-Studio/MiBeeBell/internal/ingest/wecombot"
 	"github.com/Mi-Bee-Studio/MiBeeBell/internal/mesh"
 	"github.com/Mi-Bee-Studio/MiBeeBell/internal/metrics"
 	"github.com/Mi-Bee-Studio/MiBeeBell/internal/pipeline"
@@ -631,14 +634,21 @@ func runServe(args []string) int {
 		logger.Error("load ingest tokens", "err", err)
 		return 1
 	} else {
-		m := make(map[string]string, len(rows))
+		entries := make(map[string]webhook.Entry, len(rows))
 		for _, t := range rows {
-			m[t.Token] = t.DefaultSource
+			entries[t.Token] = webhook.Entry{Source: t.DefaultSource, BotSecret: t.BotSecret}
 		}
-		tokReg.Replace(m)
-		logger.Info("ingest tokens loaded", "count", len(m))
+		tokReg.ReplaceEntries(entries)
+		logger.Info("ingest tokens loaded", "count", len(entries))
 	}
 	mux.Handle("/api/ingest/webhook/", webhook.New(tokReg, bus, node))
+	// Compat robot routes (#86): the platform-shaped endpoints external
+	// systems natively point at (their "send to robot" URL swap). Same
+	// entries as the webhook path; platform protocols do the parsing and
+	// answer in their own response envelope.
+	mux.Handle("/api/ingest/feishu-bot/", feishubot.New(tokReg, bus, node))
+	mux.Handle("/api/ingest/wecom-bot/", wecombot.New(tokReg, bus, node))
+	mux.Handle("/api/ingest/dingtalk-bot/", dingtalkbot.New(tokReg, bus, node))
 	// Dead man's switch (migration 005): beat endpoint + watchdog. The
 	// runner always starts — zero monitored tokens means one cheap scan
 	// query per 30s tick; opting in is per-token (heartbeat_timeout_s).

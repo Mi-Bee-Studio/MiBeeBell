@@ -15,6 +15,11 @@ type IngestToken struct {
 	Name          string
 	Token         string
 	DefaultSource string
+	// BotSecret verifies platform signatures on the compat robot routes
+	// (#86): feishu X-Lark-Signature / dingtalk timestamp+sign; wecom-bot
+	// has none and ignores it. Plaintext like the token column itself; the
+	// management API returns only a has_bot_secret boolean.
+	BotSecret string
 	// HeartbeatTimeoutS > 0 enables the dead man's switch on this token:
 	// the source must POST /api/ingest/heartbeat/{token} within this many
 	// seconds or the watchdog raises heartbeat.timeout (migration 005).
@@ -33,7 +38,7 @@ func (d *DB) CountIngestTokens(ctx context.Context) (int64, error) {
 // ListIngestTokens returns all tokens ordered by id (creation order).
 func (d *DB) ListIngestTokens(ctx context.Context) ([]IngestToken, error) {
 	rows, err := d.QueryContext(ctx, d.Rebind(
-		`SELECT id, name, token, default_source, heartbeat_timeout_s, created_at, updated_at FROM ingest_tokens ORDER BY id`))
+		`SELECT id, name, token, default_source, bot_secret, heartbeat_timeout_s, created_at, updated_at FROM ingest_tokens ORDER BY id`))
 	if err != nil {
 		return nil, fmt.Errorf("list ingest tokens: %w", err)
 	}
@@ -42,7 +47,7 @@ func (d *DB) ListIngestTokens(ctx context.Context) ([]IngestToken, error) {
 	for rows.Next() {
 		var t IngestToken
 		var created, updated int64
-		if err := rows.Scan(&t.ID, &t.Name, &t.Token, &t.DefaultSource, &t.HeartbeatTimeoutS, &created, &updated); err != nil {
+		if err := rows.Scan(&t.ID, &t.Name, &t.Token, &t.DefaultSource, &t.BotSecret, &t.HeartbeatTimeoutS, &created, &updated); err != nil {
 			return nil, fmt.Errorf("scan ingest token: %w", err)
 		}
 		t.CreatedAt, t.UpdatedAt = time.UnixMilli(created), time.UnixMilli(updated)
@@ -55,9 +60,9 @@ func (d *DB) ListIngestTokens(ctx context.Context) ([]IngestToken, error) {
 func (d *DB) InsertIngestToken(ctx context.Context, t *IngestToken) error {
 	now := nowMS()
 	err := d.QueryRowContext(ctx, d.Rebind(`INSERT INTO ingest_tokens
-		(name, token, default_source, heartbeat_timeout_s, created_at, updated_at)
-		VALUES (?,?,?,?,?,?) RETURNING id`),
-		t.Name, t.Token, t.DefaultSource, t.HeartbeatTimeoutS, now, now).Scan(&t.ID)
+		(name, token, default_source, bot_secret, heartbeat_timeout_s, created_at, updated_at)
+		VALUES (?,?,?,?,?,?,?) RETURNING id`),
+		t.Name, t.Token, t.DefaultSource, t.BotSecret, t.HeartbeatTimeoutS, now, now).Scan(&t.ID)
 	if err != nil {
 		return fmt.Errorf("insert ingest token: %w", err)
 	}
@@ -66,12 +71,12 @@ func (d *DB) InsertIngestToken(ctx context.Context, t *IngestToken) error {
 }
 
 // UpdateIngestToken changes the editable metadata (name, default source,
-// heartbeat timeout); the token value itself is immutable — rotate by
-// delete + re-create.
-func (d *DB) UpdateIngestToken(ctx context.Context, id int64, name, defaultSource string, heartbeatTimeoutS int) error {
+// bot secret, heartbeat timeout); the token value itself is immutable —
+// rotate by delete + re-create.
+func (d *DB) UpdateIngestToken(ctx context.Context, id int64, name, defaultSource, botSecret string, heartbeatTimeoutS int) error {
 	res, err := d.ExecContext(ctx, d.Rebind(
-		`UPDATE ingest_tokens SET name = ?, default_source = ?, heartbeat_timeout_s = ?, updated_at = ? WHERE id = ?`),
-		name, defaultSource, heartbeatTimeoutS, nowMS(), id)
+		`UPDATE ingest_tokens SET name = ?, default_source = ?, bot_secret = ?, heartbeat_timeout_s = ?, updated_at = ? WHERE id = ?`),
+		name, defaultSource, botSecret, heartbeatTimeoutS, nowMS(), id)
 	if err != nil {
 		return fmt.Errorf("update ingest token: %w", err)
 	}
@@ -84,10 +89,10 @@ func (d *DB) UpdateIngestToken(ctx context.Context, id int64, name, defaultSourc
 // GetIngestToken fetches one row by id.
 func (d *DB) GetIngestToken(ctx context.Context, id int64) (*IngestToken, error) {
 	row := d.QueryRowContext(ctx, d.Rebind(
-		`SELECT id, name, token, default_source, heartbeat_timeout_s, created_at, updated_at FROM ingest_tokens WHERE id = ?`), id)
+		`SELECT id, name, token, default_source, bot_secret, heartbeat_timeout_s, created_at, updated_at FROM ingest_tokens WHERE id = ?`), id)
 	var t IngestToken
 	var created, updated int64
-	if err := row.Scan(&t.ID, &t.Name, &t.Token, &t.DefaultSource, &t.HeartbeatTimeoutS, &created, &updated); err != nil {
+	if err := row.Scan(&t.ID, &t.Name, &t.Token, &t.DefaultSource, &t.BotSecret, &t.HeartbeatTimeoutS, &created, &updated); err != nil {
 		return nil, fmt.Errorf("get ingest token: %w", err)
 	}
 	t.CreatedAt, t.UpdatedAt = time.UnixMilli(created), time.UnixMilli(updated)
@@ -98,10 +103,10 @@ func (d *DB) GetIngestToken(ctx context.Context, id int64) (*IngestToken, error)
 // beat path; indexed by the UNIQUE token column).
 func (d *DB) GetIngestTokenByValue(ctx context.Context, tokenValue string) (*IngestToken, error) {
 	row := d.QueryRowContext(ctx, d.Rebind(
-		`SELECT id, name, token, default_source, heartbeat_timeout_s, created_at, updated_at FROM ingest_tokens WHERE token = ?`), tokenValue)
+		`SELECT id, name, token, default_source, bot_secret, heartbeat_timeout_s, created_at, updated_at FROM ingest_tokens WHERE token = ?`), tokenValue)
 	var t IngestToken
 	var created, updated int64
-	if err := row.Scan(&t.ID, &t.Name, &t.Token, &t.DefaultSource, &t.HeartbeatTimeoutS, &created, &updated); err != nil {
+	if err := row.Scan(&t.ID, &t.Name, &t.Token, &t.DefaultSource, &t.BotSecret, &t.HeartbeatTimeoutS, &created, &updated); err != nil {
 		return nil, fmt.Errorf("get ingest token by value: %w", err)
 	}
 	t.CreatedAt, t.UpdatedAt = time.UnixMilli(created), time.UnixMilli(updated)
