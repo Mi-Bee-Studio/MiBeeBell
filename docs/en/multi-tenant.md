@@ -10,7 +10,7 @@
 1. **Create an ingest token**: admin API `POST /api/v1/ingest-tokens` (or the "Ingest tokens" settings page) —
    `name` = team name, `default_source` = `mibee-<team>` (**lowercase with hyphens, mibee- prefix**).
    The token takes effect immediately; hand it to that team's senders.
-2. **Wire up the senders**: POST `/api/ingest/webhook/<token>`; the envelope is documented in
+2. **Wire up the senders**: POST `/hook/<token>`; the envelope is documented in
    [ingest-guide.md](ingest-guide.md). Teams wanting non-Chinese notifications include `"lang": "en-US"` in the envelope.
 3. **Create channels** (if the team wants its own): channel names `<type>-<owner>` (e.g. `feishu-ops`,
    `ntfy-infra`). When multiple teams share one notification group, **do not create a new channel** — reuse the existing one.
@@ -89,7 +89,7 @@ convention applies as-is.
 **Member station (one channel + one rule)**
 
 1. Create a channel of type "Bell federation forward" (`bell-forward`): the
-   aggregator ingest URL `http://<hub>:9080/api/ingest/webhook/<token>` and the site
+   aggregator ingest URL `http://<hub>:9080/hook/<token>` and the site
    name `site=home`; optional filtering uses the rule selector syntax
    (`source`/`type`/`severity_gte`/`tags`/`expr`; everything empty = forward all);
 2. Route "what must be reported" to it with a rule (e.g. `severity_gte=error` → `fwd-hub`).
@@ -128,7 +128,7 @@ convention applies as-is.
 **Member station (one channel + one rule)**
 
 1. Create a channel of type "Bell federation forward" (`bell-forward`): the
-   aggregator ingest URL `http://<hub>:9080/api/ingest/webhook/<token>` and the site
+   aggregator ingest URL `http://<hub>:9080/hook/<token>` and the site
    name `site=home`; optional filtering uses the rule selector syntax
    (`source`/`type`/`severity_gte`/`tags`/`expr`; everything empty = forward all);
 2. Route "what must be reported" to it with a rule (e.g. `severity_gte=error` → `fwd-hub`).

@@ -5,7 +5,7 @@
 MiBeeNvr (the open-source NVR) ships a built-in "alert notification" outbound capability: it POSTs camera offline/frame freeze, storage health, motion detection, AI events, doorbell, GB28181 alarms and more as `mibee-alert/1` JSON payloads to a webhook receiver. MiBeeBell is that receiver, out of the box — direct, zero conversion.
 
 ```
-NVR ──POST /api/ingest/webhook/{token}──▶ MiBeeBell pipeline ──▶ channels (WeCom/TG/email…)
+NVR ──POST /hook/{token}──▶ MiBeeBell pipeline ──▶ channels (WeCom/TG/email…)
 ```
 
 ## 1. Register an ingest token
@@ -26,15 +26,14 @@ notifications:
   enabled: true
   sinks:
     - name: "bell"
-      url: "http://<bell-host>:9080/api/ingest/webhook"
+      url: "http://<bell-host>:9080/hook"   # the NVR appends the token: /hook/<token>
       token: "nvr-ingest-9f3k2"
 ```
 
 Matching tokens on both sides is all it takes. The NVR panel's "Send test alert" button sends the `notify.test` type, bypassing the NVR-side event filter and going straight through — **but Bell's pipeline gates work as usual** (verified 2026-10):
 
-- the default `warning`-severity test alert gets swallowed by the **persist_filter** (the L0 sustained filter: only the 3rd occurrence within a 10-minute window passes) — use `error`/`critical` severity for first-connectivity checks;
 - consecutive similar tests run into **simagg** (similarity aggregation) and **dedup** (all `notify.test` events share the `mibee-nvr/notify.test/system` dedup key, 60s window) — change the title and wait 60+ seconds between repeated tests;
-- to let warning-severity tests go straight through as well: set `persist_filter: 1` on the test rule.
+- `notify.test` is `warning`-severity by default; UI-created rules now default to persist filter `1` (notify on first occurrence), so tests go straight through — only rules you deliberately set to "N occurrences" will hold a test back.
 
 ## 2. What the NVR sends
 
@@ -55,6 +54,10 @@ Matching tokens on both sides is all it takes. The NVR panel's "Send test alert"
 ```
 
 Bell's ingest mapping: `type/severity/title/body/tags` pass through; `source_ref` passes through (= the camera ID; the cooldown and routing dimension); `dedup_key` overrides the default key; `resolved:true` pierces dedup/cooldown/silence and marks a recovery.
+
+The NVR-side UI (Settings → Notifications): put `http://<bell>:9080/hook` in the sink URL and the token in its own field; "Send test alert" shows delivered/failed counters:
+
+![NVR alert notification sink configuration](images/nvr-alert-sink.webp)
 
 **Event type vocabulary** (additions only, semantics never change; unknown types take the default rules):
 

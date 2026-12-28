@@ -5,7 +5,7 @@
 MiBeeNvr（开源 NVR）内置「告警通知」外发能力：把相机离线/画面冻结、存储健康、移动侦测、AI 事件、门铃、GB28181 告警等以 `mibee-alert/1` JSON 报文 POST 到 webhook 接收端。MiBeeBell 是它开箱即用的接收端——零转换直连。
 
 ```
-NVR ──POST /api/ingest/webhook/{token}──▶ MiBeeBell 管道 ──▶ 渠道（企微/TG/邮件…）
+NVR ──POST /hook/{token}──▶ MiBeeBell 管道 ──▶ 渠道（企微/TG/邮件…）
 ```
 
 ## 1. 注册摄取 token
@@ -26,15 +26,14 @@ notifications:
   enabled: true
   sinks:
     - name: "bell"
-      url: "http://<bell-host>:9080/api/ingest/webhook"
+      url: "http://<bell-host>:9080/hook"   # NVR 自动把令牌拼到 URL 后：/hook/<token>
       token: "nvr-ingest-9f3k2"
 ```
 
 两侧 token 一致即通。NVR 面板上的「发送测试告警」按钮发送 `notify.test` 类型，绕过 NVR 侧的事件过滤直达——**但 Bell 侧的管道闸照常工作**（2026-10 实测）：
 
-- 测试告警默认 `warning` 级会被 **persist_filter** 吞（L0 持续过滤：10 分钟窗内第 3 次才放行）——首次联通验证请用 `error`/`critical` 级；
 - 连续相似的测试会撞 **simagg**（相似聚合）与 **dedup**（所有 `notify.test` 共用 `mibee-nvr/notify.test/system` 去重键，60s 窗）——重复测试请换标题并间隔 60 秒以上；
-- 想让 warning 级测试也直达：给测试规则配 `persist_filter: 1`。
+- `notify.test` 默认 `warning` 级，UI 手建规则的持续过滤已默认 `1`（首条即通知），正常直达；只有把规则的持续过滤调大（N 次才报）时测试才会被压。
 
 ## 2. NVR 发什么
 
@@ -55,6 +54,10 @@ notifications:
 ```
 
 Bell 的摄取映射：`type/severity/title/body/tags` 直传；`source_ref` 直传（= 相机 ID，冷却与路由维度）；`dedup_key` 覆盖默认键；`resolved:true` 穿透去抖/冷却/静默并标记恢复。
+
+NVR 侧配置界面（设置 → 通知）：接收端 URL 填 `http://<bell>:9080/hook`、令牌单独一栏，「发送测试告警」显示已送达/失败计数：
+
+![NVR 告警通知接收端配置](images/nvr-alert-sink.webp)
 
 **事件类型词汇表**（只增不改语义；未知类型走默认规则）：
 

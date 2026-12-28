@@ -159,6 +159,14 @@ After the password is set for the first time, the "**Setup wizard**" opens autom
 | ③ Ingest | The built-in default token is ready (mibee) | One-click copy of the universal ingest URL; create more tokens with explicit protocol sets — token and URLs are shown once |
 | ④ Self test | One-click test alert | Runs the real ingest → rules → channels → notification center chain, with the round-trip confirmed live over SSE |
 
+![Wizard step 1: pick a channel type](images/wizard-channel-picker.webp)
+
+Feishu robot example: paste the webhook URL, optional sign secret / custom keyword; saving fires a test message right away:
+
+![Wizard step 1: Feishu robot form (URL redacted)](images/wizard-channel-feishu.webp)
+
+![Wizard step 3: built-in token and protocol picker](images/wizard-ingest.webp)
+
 - Every step can be **skipped** — the "**Setup progress**" card at the top of the notification center keeps guiding you (it disappears automatically once all four items are set, and can be dismissed manually);
 - The wizard's catch-all rule works as "notify on every event" (no sustained-N debounce); when you need debouncing / escalation / fine-grained matching, adjust it or create another rule on the Rules page;
 - Want to run it again mid-way: the "Setup wizard" button on the notification center's empty list, or the entry on the progress card.
@@ -201,7 +209,9 @@ The quick-silence buttons at the top of the list (30 minutes / 1 hour / 6 hours 
 
 ![Rules page](../images/rules.webp)
 
-Each rule = "which events from which sources → delivered to which channels + cooldown/dedup/escalation knobs". The rule cards show the match conditions, target-channel chips, cooldown seconds, and priority right on them; the top-right toggle can disable one temporarily. On the Rules page the data-flow graph focuses the routing tier — sources and channels recede into context, matched traffic at a glance, while the Sources tier still lists all configured ingress entries unpruned. The source tier also has a dynamic fold/cleanup mechanism (owner ruling 2026-12-28): **sources with no traffic for 7 days are folded out of the graph first** (the footer shows how many), and **entryless sources with no notifications for 30 days are deleted whole by the daily retention janitor** (notifications, deliveries and events together; token-backed sources are never touched; `storage.retention.stale_sources` is adjustable, `0` disables).
+Each rule = "which events from which sources → delivered to which channels + cooldown/dedup/escalation knobs". The rule cards show the match conditions, target-channel chips, cooldown seconds, and priority right on them. The editor's **Persist filter (count)** controls how many occurrences within 10 minutes an info/warning event needs before the first notification (error/critical exempt); **new rules default to 1 = notify on first occurrence** (same as the wizard catch-all), raise it only for "N-strikes" debouncing:
+
+![Rule editor: persist filter](images/rule-persist-filter.webp); the top-right toggle can disable one temporarily. On the Rules page the data-flow graph focuses the routing tier — sources and channels recede into context, matched traffic at a glance, while the Sources tier still lists all configured ingress entries unpruned. The source tier also has a dynamic fold/cleanup mechanism (owner ruling 2026-12-28): **sources with no traffic for 7 days are folded out of the graph first** (the footer shows how many), and **entryless sources with no notifications for 30 days are deleted whole by the daily retention janitor** (notifications, deliveries and events together; token-backed sources are never touched; `storage.retention.stale_sources` is adjustable, `0` disables).
 
 ### 3.3 Per-person subscriptions
 
@@ -224,6 +234,10 @@ Each subscription card can be toggled, test-fired, and shows 24h stats (delivere
 
 Where notifications go. Each channel card has: a type badge, an enable toggle, a health dot, a **Send test** button (fires one test notification immediately to verify the config), plus edit and delete. On the Channels page the data-flow graph focuses the channel tier; the health dot on each node reflects channel health live, and the Sources tier likewise keeps the full ingress configuration unpruned.
 
+The source tier also folds/cleans itself dynamically: sources with no traffic for 7 days are folded out of the graph (the footer shows the folded count; token-backed sources always stay), and entryless sources idle for 30 days are deleted whole by the daily retention janitor (Settings → System & retention, `0` disables) — stale test data never lingers forever:
+
+![Channels page flow: source fold and ingress summary](images/channels-flow-fold.webp)
+
 ### 3.5 Settings
 
 The settings page has four tabs:
@@ -241,6 +255,8 @@ The settings page has four tabs:
   ![Ingest & tokens settings](../images/settings-ingest-tab.webp)
 
 - **System & retention**: rendering language and timezone, event/notification/delivery retention, entryless-source cleanup (`stale_sources`, default 30 days: tokenless sources idle past the window are deleted whole), OpenTelemetry sampling, and other system parameters.
+
+  ![System & retention: retention windows and entryless-source cleanup](images/settings-retention.webp)
 
 The change-password dialog (saving invalidates sessions on every client):
 
@@ -270,7 +286,7 @@ unaffected.
 **Settings → Ingest & tokens → New token** (pick the default source; the token value is shown only once), then:
 
 ```bash
-curl -X POST http://<bell>:9080/api/ingest/webhook/<token> \
+curl -X POST http://<bell>:9080/hook/<token> \
   -H 'Content-Type: application/json' \
   -d '{"type":"device_lost","severity":"warning","title":"Living room camera offline",
        "body":"no contact for 10 minutes","source_ref":"cam-01"}'
@@ -319,6 +335,10 @@ The delivery path only learns a channel's health when real alerts flow through i
 | Email (IMAP) | Configure `ingest.email` mailbox polling | Mails from designated senders/recipients become alerts — see [mail-design.md](../en/mail-design.md) |
 
 Compat protocols are ticked per token (Settings → Ingest & tokens → New/Edit token); no restart needed. For the complete fields, the detection rules and the adaptation matrix see [ingest-guide.md](ingest-guide.md).
+
+**Worked example: fnOS notification center → MiBeeBell**. In fnOS "System notifications → Notification settings → Webhook robots", create a robot of the **DingTalk robot** type with the webhook URL `http://<bell>:9080/hook/<token>` (enable the dingtalk protocol on that token; the robot name allows Chinese/English letters only), then point a push rule at it — fnOS system alerts (storage/disk/network) flow into MiBeeBell in DingTalk shape and route from there:
+
+![fnOS webhook robot: DingTalk type pointing at the universal hook](images/fnos-webhook-robot.webp)
 
 ### 4.3 Your first pipeline (5 minutes)
 

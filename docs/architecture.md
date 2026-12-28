@@ -140,7 +140,7 @@ flowchart TB
 ## 7. 安全模型
 
 - **管理面**：单管理员 `admin` + bcrypt `auth.password_hash`（生态同款），登录发 JWT（12h）；所有 `/api/v1/*` 需 Bearer。
-- **摄取面**：per-source 长随机 token（路径携带，`/api/ingest/webhook/{token}`），与 JWT 体系分离；token 只授"投递事件"权限。
+- **摄取面**：per-source 长随机 token（路径携带，`/hook/{token}`），与 JWT 体系分离；token 只授"投递事件"权限。
 - **SSE**：EventSource 不能带 header → 登录后换取 5 分钟短期 `stream_token`（`GET /api/stream?token=`），可刷新。
 - **凭证加密**：渠道 secret/token 以 AES-GCM 加密落 `channels.config_json`（`enc:` 前缀），密钥由 `mibee-bell encrypt-config` 生成存 config.yaml（Steward vault 同款思路）；日志与 API 返回一律脱敏。
 - **威胁模型声明**（README 已写）：断网、官方域名失效、公司消失三种情况下全部功能依然可用——即任何路径不出现对运营方服务的强制依赖。
