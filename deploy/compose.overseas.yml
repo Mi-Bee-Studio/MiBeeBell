@@ -7,7 +7,7 @@ services:
     container_name: mibee-bell
     restart: unless-stopped
     ports:
-      - "9080:9080"
+      - "127.0.0.1:9080:9080"
     volumes:
       # 命名卷：首启由镜像初始化属主（容器内以 uid 1000 运行），开箱即可写。
       - bell-data:/data

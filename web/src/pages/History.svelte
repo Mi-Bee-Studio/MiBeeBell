@@ -46,13 +46,16 @@ import FederationCard from '../components/FederationCard.svelte';
   let aiAsk = $state(false);       // modal open
   let aiQ = $state('');            // question
   let aiBusy = $state(false);
-  let aiResult = $state(null);     // { filter, total }
+  let aiResult = $state(null);     // { filter, total, conversation_id, follow_up }
+  let aiConv = $state('');         // multi-turn conversation id (#122)
 
   async function runAIQuery() {
     if (!aiQ.trim() || aiBusy) return;
     aiBusy = true;
     try {
-      aiResult = await api.aiQuery(aiQ.trim());
+      const r = await api.aiQuery(aiQ.trim(), aiConv);
+      aiResult = r;
+      aiConv = r?.conversation_id || '';
     } catch (e) {
       toast.bad(e.message);
     } finally {
@@ -634,7 +637,7 @@ import FederationCard from '../components/FederationCard.svelte';
 {/if}
 
 {#if aiAsk}
-  <Modal title={t(lang, 'aiQueryTitle')} onclose={() => (aiAsk = false)}>
+  <Modal title={t(lang, 'aiQueryTitle')} onclose={() => { aiAsk = false; aiResult = null; aiConv = ''; }}>
     <p class="hint">{t(lang, 'aiQueryDesc')}</p>
     <input bind:value={aiQ} placeholder={t(lang, 'aiQueryPlaceholder')} />
     <div class="err">{aiBusy ? t(lang, 'loading') : ''}</div>
@@ -648,6 +651,7 @@ import FederationCard from '../components/FederationCard.svelte';
           {#if aiResult.filter.keyword}<span class="chip">“{aiResult.filter.keyword}”</span>{/if}
           {#if aiResult.filter.unread}<span class="chip">{t(lang, 'filterUnread')}</span>{/if}
           <span class="chip accent">{t(lang, 'aiQueryTotal')}: {aiResult.total}</span>
+          {#if aiResult.follow_up}<span class="chip">{t(lang, 'aiQueryFollowUp')}</span>{/if}
         </div>
         <button class="primary" style="margin-top:12px" onclick={applyAIResult}>
           <Icon name="search" size={13} /> {t(lang, 'aiQueryApply')}

@@ -70,7 +70,7 @@
   <div class="modal" class:wide role="dialog" aria-modal="true" aria-label={title} bind:this={el}>
     <div class="m-head">
       {title}
-      <button class="ghost icon x" onclick={requestClose} aria-label="close"><Icon name="x" size={15} /></button>
+      <button class="ghost icon x" onclick={requestClose} aria-label={t(lang, 'close')}><Icon name="x" size={15} /></button>
     </div>
     <div class="m-body">
       {@render children?.()}

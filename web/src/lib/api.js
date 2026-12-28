@@ -154,7 +154,7 @@ export const api = {
   putSetupStatus: (body) => request('POST', '/setup/status', body),
   setupDiagnose: (sourceRef) => request('GET', `/setup/diagnose?source_ref=${encodeURIComponent(sourceRef)}`),
   aiStatus: () => request('GET', '/ai/status'),
-  aiQuery: (q) => request('POST', '/ai/query', { q }),
+  aiQuery: (q, conversationId = '') => request('POST', '/ai/query', { q, conversation_id: conversationId }),
   aiCorrelate: (hours = 24) => request('GET', `/ai/correlate?hours=${hours}`),
   listRules: () => request('GET', '/rules'),
   createRule: (r) => request('POST', '/rules', r),

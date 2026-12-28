@@ -40,7 +40,9 @@
   function setLang(l) {
     lang = l;
     globalThis.localStorage?.setItem('mibeebell_lang', l);
+    if (typeof document !== 'undefined') document.documentElement.lang = l;
   }
+  if (typeof document !== 'undefined') document.documentElement.lang = lang;
   // /mesh now lives inside Settings — keep old links working.
   function normalizeRoute(r) { return r === '/mesh' ? '/settings' : r; }
   // Every navigation resets the scroll position — deep-linked or
@@ -260,4 +262,4 @@
 {/if}
 <!-- Toasts live at the root so a session loss (shell → Login) can still
      surface "session expired" instead of unmounting its own message. -->
-<ToastHost />
+<ToastHost {lang} />

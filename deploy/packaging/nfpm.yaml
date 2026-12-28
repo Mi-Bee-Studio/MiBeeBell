@@ -29,7 +29,7 @@ description: |
   federation and mesh HA. Single static binary, zero cloud dependency,
   runs on amd64 / arm64 Linux servers, NAS and SBC boards.
 homepage: https://github.com/Mi-Bee-Studio/MiBeeBell
-license: AGPL-3.0-only
+license: AGPL-3.0-or-later
 
 contents:
   - src: pkgstage/mibee-bell
