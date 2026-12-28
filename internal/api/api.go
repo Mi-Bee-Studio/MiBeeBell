@@ -948,16 +948,17 @@ func (h *Handler) silences(w http.ResponseWriter, r *http.Request) {
 		if req.StartsAt > 0 {
 			s.StartsAt = time.UnixMilli(req.StartsAt)
 		}
-		if req.Duration != "" {
+		switch {
+		case req.Duration != "":
 			d, err := time.ParseDuration(req.Duration)
 			if err != nil || d <= 0 {
 				writeErr(w, http.StatusBadRequest, "bad_duration", "duration must be a positive Go duration (e.g. 30m, 1h)")
 				return
 			}
 			s.EndsAt = s.StartsAt.Add(d)
-		} else if req.EndsAt > 0 {
+		case req.EndsAt > 0:
 			s.EndsAt = time.UnixMilli(req.EndsAt)
-		} else {
+		default:
 			s.EndsAt = now.Add(time.Hour)
 		}
 		if req.Cron != "" {
