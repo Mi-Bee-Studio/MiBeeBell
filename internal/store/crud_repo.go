@@ -176,3 +176,75 @@ func (d *DB) DeleteDeliveriesOlderThan(ctx context.Context, cutoffMS int64) (int
 	}
 	return res.RowsAffected()
 }
+
+// PurgeStaleSources is the owner-ruled dynamic cleanup (2026-12-28): a
+// source with no configured ingest entry and no notification since cutoff
+// is dead test/legacy data — its notifications (with deliveries, escalation
+// timers and the fan-out ledger), and its events are deleted. Configured
+// sources (keepSources = the distinct non-empty ingest_tokens.default_source
+// values) and notifications pinned by feedback are never touched. Returns
+// how many sources were purged. ANSI SQL + Rebind (ADR-026).
+func (d *DB) PurgeStaleSources(ctx context.Context, keepSources []string, cutoffMS int64) (int64, error) {
+	keep := make(map[string]bool, len(keepSources))
+	for _, s := range keepSources {
+		keep[s] = true
+	}
+	rows, err := d.QueryContext(ctx, d.Rebind(
+		`SELECT source FROM notifications WHERE source <> '' GROUP BY source HAVING MAX(created_at) < ?`), cutoffMS)
+	if err != nil {
+		return 0, fmt.Errorf("stale sources: %w", err)
+	}
+	var stale []string
+	for rows.Next() {
+		var s string
+		if err := rows.Scan(&s); err != nil {
+			_ = rows.Close()
+			return 0, fmt.Errorf("scan stale source: %w", err)
+		}
+		if !keep[s] {
+			stale = append(stale, s)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		_ = rows.Close()
+		return 0, fmt.Errorf("stale sources: %w", err)
+	}
+	if err := rows.Close(); err != nil {
+		return 0, fmt.Errorf("stale sources: %w", err)
+	}
+
+	var purged int64
+	for _, s := range stale {
+		const doomed = `SELECT id FROM notifications
+			WHERE source = ? AND id NOT IN (SELECT notification_id FROM feedback)`
+		tx, err := d.BeginTx(ctx, nil)
+		if err != nil {
+			return purged, fmt.Errorf("purge stale source: %w", err)
+		}
+		for _, child := range []string{"escalations", "deliveries", "notification_recipients"} {
+			if _, err := tx.ExecContext(ctx, d.Rebind(`DELETE FROM `+child+
+				` WHERE notification_id IN (`+doomed+`)`), s); err != nil {
+				_ = tx.Rollback()
+				return purged, fmt.Errorf("purge stale source %q (%s): %w", s, child, err)
+			}
+		}
+		if _, err := tx.ExecContext(ctx, d.Rebind(
+			`DELETE FROM notifications WHERE id IN (`+doomed+`)`), s); err != nil {
+			_ = tx.Rollback()
+			return purged, fmt.Errorf("purge stale source %q (notifications): %w", s, err)
+		}
+		// events of the source go too — unless a feedback-pinned notification
+		// still references them (it survives, so its event must as well)
+		if _, err := tx.ExecContext(ctx, d.Rebind(
+			`DELETE FROM events WHERE source = ?
+			 AND id NOT IN (SELECT event_id FROM notifications WHERE source = ?)`), s, s); err != nil {
+			_ = tx.Rollback()
+			return purged, fmt.Errorf("purge stale source %q (events): %w", s, err)
+		}
+		if err := tx.Commit(); err != nil {
+			return purged, fmt.Errorf("purge stale source %q: %w", s, err)
+		}
+		purged++
+	}
+	return purged, nil
+}

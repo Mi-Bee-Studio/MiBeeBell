@@ -49,7 +49,7 @@
       otel = t ?? { enabled: false, endpoint: '', protocol: 'grpc', insecure: true, headers: {}, sample_ratio: 1 };
       otel._headersText = formatHeaders(otel.headers ?? {});
       render = r ?? { default_lang: 'zh-CN', timezone: 'Asia/Shanghai' };
-      retention = rt ?? { events: '30d', notifications: '90d', deliveries: '30d' };
+      retention = rt ?? { events: '30d', notifications: '90d', deliveries: '30d', stale_sources: '30d' };
       healthchk = hc ?? { enabled: false, interval_seconds: 21600, timeout_seconds: 10 };
       digest = dg ?? { enabled: false, hour: 8, channels: [], min_count: 1 };
       digest.channels = digest.channels ?? [];  // unconfigured digest GETs back channels:null
@@ -904,7 +904,12 @@
         <label class="lbl" for="lf29">{t(lang, 'retentionDeliveries')}</label>
         <input id="lf29" bind:value={retention.deliveries} placeholder="30d" />
       </div>
+      <div>
+        <label class="lbl" for="lf30">{t(lang, 'retentionStaleSources')}</label>
+        <input id="lf30" bind:value={retention.stale_sources} placeholder="30d" />
+      </div>
     </div>
+    <p class="hint" style="margin:6px 0 0">{t(lang, 'retentionStaleSourcesHint')}</p>
   </div>
 {/if}
 

@@ -201,7 +201,7 @@ The quick-silence buttons at the top of the list (30 minutes / 1 hour / 6 hours 
 
 ![Rules page](../images/rules.webp)
 
-Each rule = "which events from which sources → delivered to which channels + cooldown/dedup/escalation knobs". The rule cards show the match conditions, target-channel chips, cooldown seconds, and priority right on them; the top-right toggle can disable one temporarily. On the Rules page the data-flow graph focuses the routing tier — sources and channels recede into context, matched traffic at a glance, while the Sources tier still lists all configured ingress entries unpruned.
+Each rule = "which events from which sources → delivered to which channels + cooldown/dedup/escalation knobs". The rule cards show the match conditions, target-channel chips, cooldown seconds, and priority right on them; the top-right toggle can disable one temporarily. On the Rules page the data-flow graph focuses the routing tier — sources and channels recede into context, matched traffic at a glance, while the Sources tier still lists all configured ingress entries unpruned. The source tier also has a dynamic fold/cleanup mechanism (owner ruling 2026-12-28): **sources with no traffic for 7 days are folded out of the graph first** (the footer shows how many), and **entryless sources with no notifications for 30 days are deleted whole by the daily retention janitor** (notifications, deliveries and events together; token-backed sources are never touched; `storage.retention.stale_sources` is adjustable, `0` disables).
 
 ### 3.3 Per-person subscriptions
 
@@ -240,7 +240,7 @@ The settings page has four tabs:
 
   ![Ingest & tokens settings](../images/settings-ingest-tab.webp)
 
-- **System & retention**: rendering language and timezone, event/notification/delivery retention, OpenTelemetry sampling, and other system parameters.
+- **System & retention**: rendering language and timezone, event/notification/delivery retention, entryless-source cleanup (`stale_sources`, default 30 days: tokenless sources idle past the window are deleted whole), OpenTelemetry sampling, and other system parameters.
 
 The change-password dialog (saving invalidates sessions on every client):
 
@@ -422,7 +422,7 @@ The silence manager (maintenance windows) uses the same match syntax, and creati
 
 All data lives in two places: the **config file** (config.yaml — channels/rules are written back automatically by the settings pages) and the **SQLite database** (default `mibee-bell.db` — event/notification/delivery records). Backup = copy those two away. On the fnOS app both live in the app data directory and are kept automatically across upgrades.
 
-Back up with file-level snapshots during quiet hours (SQLite is a single file — a plain cp works; for long-running instances, stop the service first or use `sqlite3 .backup`). Retention (events 30 days / notifications 90 days / deliveries 30 days — all adjustable, "0" = forever) is pruned automatically as it expires.
+Back up with file-level snapshots during quiet hours (SQLite is a single file — a plain cp works; for long-running instances, stop the service first or use `sqlite3 .backup`). Retention (events 30 days / notifications 90 days / deliveries 30 days — all adjustable, "0" = forever) is pruned automatically as it expires. On top of that, `stale_sources` (default 30 days) deletes entire sources that have no ingest token and no notifications for the window — the dynamic cleanup for dead data sources.
 
 ### 8.2 Upgrading
 

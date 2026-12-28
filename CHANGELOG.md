@@ -41,6 +41,26 @@ All notable changes to this project are documented here. The format follows
   heartbeat) with per-URL copy; the ingest switches card is gone with its
   endpoints.
 
+### Fixed
+
+- **History header cards went blank** (#100 regression): `/api/v1/overview`
+  speaks snake_case (`notifications_today` / `notifications_critical_today`
+  / `notifications_unread`) but the page consumed `{today, critical,
+  unread}` directly, so 今日通知/未读/严重告警 rendered empty; the response
+  is now mapped (App.svelte's unread badge was already correct).
+
+- **Data-flow graph resurrected dead sources** (#100 follow-up, owner
+  ruling 2026-12-28): the source tier now folds sources with no traffic in
+  the last 7 days server-side (`GET /api/v1/flow/stats?window_days=N`,
+  default 7, `window_days=0` disables; folded count lands in the new
+  `pruned_sources` field and the footer note). On top of the fold, the
+  daily retention janitor **purges entryless sources idle past
+  `storage.retention.stale_sources` (default 30d, `0` = off)** —
+  notifications with their deliveries/escalations/fan-out ledger and their
+  events are deleted whole; token-backed sources and feedback-pinned rows
+  are never touched (new store purge with tests). Settings → System &
+  retention gains the matching field.
+
 ### Changed
 
 - **Removed the five unauthenticated global ingest endpoints and the

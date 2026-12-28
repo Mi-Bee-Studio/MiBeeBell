@@ -55,6 +55,13 @@ func TestOverviewAndFlowStatsEndpoints(t *testing.T) {
 	require.Len(t, edges, 1)
 	assert.Equal(t, "nvr", edges[0].(map[string]any)["source"])
 	assert.Equal(t, float64(1), edges[0].(map[string]any)["count"])
+	assert.Equal(t, float64(0), body["pruned_sources"], "recent traffic: nothing to fold")
+
+	// an explicit window_days=0 keeps everything; junk window_days is 400
+	w, _ = get(t, h, token, "/api/v1/flow/stats?window_days=0")
+	assert.Equal(t, http.StatusOK, w.Code)
+	w, _ = get(t, h, token, "/api/v1/flow/stats?window_days=-3")
+	assert.Equal(t, http.StatusBadRequest, w.Code)
 
 	// non-GET is rejected
 	req := httptest.NewRequest(http.MethodPost, "/api/v1/flow/stats", nil)

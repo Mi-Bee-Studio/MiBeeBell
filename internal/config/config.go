@@ -133,10 +133,15 @@ type Storage struct {
 }
 
 // Retention holds per-table retention durations ("30d" style, "0" = forever).
+// StaleSources is the owner-ruled dynamic cleanup (2026-12-28): entryless
+// sources idle for this long are purged entirely (notifications + deliveries
+// + escalations + events). The flow graph folds idle sources out of sight
+// after 7 days; the janitor deletes the rows after 30.
 type Retention struct {
 	Events        string `yaml:"events"`
 	Notifications string `yaml:"notifications"`
 	Deliveries    string `yaml:"deliveries"`
+	StaleSources  string `yaml:"stale_sources"`
 }
 
 // MQTTBroker is one MQTT ingest subscription.
@@ -407,7 +412,7 @@ type ChannelSeed struct {
 func Default() Config {
 	return Config{
 		Server:  Server{Listen: ":9080"},
-		Storage: Storage{Driver: "sqlite", Path: "mibee-bell.db", Retention: Retention{Events: "30d", Notifications: "90d", Deliveries: "30d"}},
+		Storage: Storage{Driver: "sqlite", Path: "mibee-bell.db", Retention: Retention{Events: "30d", Notifications: "90d", Deliveries: "30d", StaleSources: "30d"}},
 		Render:  Render{DefaultLang: "zh-CN", Timezone: "Asia/Shanghai"},
 	}
 }
@@ -444,6 +449,9 @@ func (c *Config) ApplyDefaults() {
 	}
 	if c.Storage.Retention.Deliveries == "" {
 		c.Storage.Retention.Deliveries = d.Storage.Retention.Deliveries
+	}
+	if c.Storage.Retention.StaleSources == "" {
+		c.Storage.Retention.StaleSources = d.Storage.Retention.StaleSources
 	}
 	if c.Render.DefaultLang == "" {
 		c.Render.DefaultLang = d.Render.DefaultLang
@@ -493,6 +501,7 @@ func (c *Config) Validate() error {
 		"storage.retention.events":        c.Storage.Retention.Events,
 		"storage.retention.notifications": c.Storage.Retention.Notifications,
 		"storage.retention.deliveries":    c.Storage.Retention.Deliveries,
+		"storage.retention.stale_sources": c.Storage.Retention.StaleSources,
 	} {
 		if _, err := ParseRetention(d); err != nil {
 			return fmt.Errorf("%s: %w", what, err)
@@ -833,6 +842,7 @@ func ValidateRetentionSection(rt Retention) error {
 		"storage.retention.events":        fill(rt.Events, "30d"),
 		"storage.retention.notifications": fill(rt.Notifications, "90d"),
 		"storage.retention.deliveries":    fill(rt.Deliveries, "30d"),
+		"storage.retention.stale_sources": fill(rt.StaleSources, "30d"),
 	} {
 		if _, err := ParseRetention(d); err != nil {
 			return fmt.Errorf("%s: %w", what, err)
