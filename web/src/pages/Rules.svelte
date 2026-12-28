@@ -213,6 +213,8 @@
   <button class="primary" onclick={startNew}><Icon name="plus" size={14} /> {t(lang, 'newRule')}</button>
 </div>
 
+<p class="hint intro">{t(lang, 'rulesIntro')}</p>
+
 <FlowGraph {lang} scope="rules" />
 
 {#if !loaded}
