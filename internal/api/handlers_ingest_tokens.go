@@ -175,7 +175,7 @@ func (h *Handler) ingestTokensCreate(w http.ResponseWriter, r *http.Request) {
 	}
 	h.ingestTokensReg.AddFullEntry(t.Token, entryOf(t)) // hot: live immediately
 	// full token shown exactly once (create response only)
-	dto := ingestTokenDTO{ID: t.ID, Name: t.Name, Token: t.Token, DefaultSource: t.DefaultSource, Protocols: t.Protocols, BotSecret: t.BotSecret, HasBotSecret: t.BotSecret != ""}
+	dto := ingestTokenDTO{ID: t.ID, Name: t.Name, Token: t.Token, DefaultSource: t.DefaultSource, Protocols: t.Protocols, HasBotSecret: t.BotSecret != ""}
 	dto.Heartbeat.TimeoutS = t.HeartbeatTimeoutS
 	writeJSON(w, http.StatusCreated, dto)
 }

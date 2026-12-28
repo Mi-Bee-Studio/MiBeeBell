@@ -11,6 +11,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/Mi-Bee-Studio/MiBeeBell/internal/channel"
+	"github.com/Mi-Bee-Studio/MiBeeBell/internal/secret"
 	"github.com/Mi-Bee-Studio/MiBeeBell/internal/store"
 	"github.com/Mi-Bee-Studio/MiBeeBell/internal/subscription"
 	"github.com/Mi-Bee-Studio/MiBeeBell/pkg/bellapi"
@@ -29,11 +30,10 @@ func maskOverrides(ov map[string]string) map[string]string {
 	}
 	out := make(map[string]string, len(ov))
 	for k, v := range ov {
-		out[k] = v
-		for _, sk := range []string{"key", "token", "secret", "password", "webhook", "url"} {
-			if k == sk && v != "" {
-				out[k] = maskSentinel
-			}
+		if secret.IsSensitive(k) && v != "" {
+			out[k] = maskSentinel
+		} else {
+			out[k] = v
 		}
 	}
 	return out

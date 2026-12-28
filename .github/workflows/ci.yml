@@ -290,11 +290,12 @@ jobs:
           SIGNING_KEY: ${{ secrets.RELEASE_SIGNING_KEY }}
         run: |
           VER="${GITHUB_REF_NAME#v}"
-          BINARIES=$(find dist -type f \( -name "mibee-bell-*" -o -name "mibee-bell-windows-amd64.exe" \))
+          # Emit basename-only checksum lines so install.sh can match them
+          # (a "dist/" prefix silently broke grep + sha256sum -c on empty input).
+          (cd dist && find . -type f \( -name "mibee-bell-*" -o -name "mibee-bell-windows-amd64.exe" \) -printf "%P\n" | xargs -r sha256sum) > checksums.txt
           # 全量校验和覆盖所有发布资产（goreleaser 的 checksums 只覆盖二进制）
-          sha256sum $BINARIES \
-            deploy/fnos/out/*.fpk mibee-bell_*.deb mibee-bell-*.rpm \
-            docs/user-guide.md deploy/install.sh > checksums.txt
+          sha256sum deploy/fnos/out/*.fpk mibee-bell_*.deb mibee-bell-*.rpm \
+            docs/user-guide.md deploy/install.sh >> checksums.txt
           cat checksums.txt
           if [ -n "${SIGNING_KEY}" ]; then
             printf '%s' "$SIGNING_KEY" | base64 -d > "$RUNNER_TEMP/release-signing.key"

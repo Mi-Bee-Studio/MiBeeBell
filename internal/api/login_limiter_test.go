@@ -58,5 +58,22 @@ func TestClientKey(t *testing.T) {
 	r4 := httptest.NewRequest(http.MethodGet, "/", nil)
 	r4.RemoteAddr = "192.0.2.6:5555"
 	r4.Header.Set("X-Forwarded-For", "198.51.100.9:80")
-	assert.Equal(t, "198.51.100.9", clientKey(r4))
+	assert.Equal(t, "192.0.2.6", clientKey(r4), "X-Forwarded-For is never trusted")
+
+	// Rotating XFF cannot bypass login lockout
+	_, mux, _ := newTestAPI(t)
+	for i := 0; i < 5; i++ {
+		req := httptest.NewRequest(http.MethodPost, "/api/v1/auth/login", strings.NewReader(`{"password":"wrong"}`))
+		req.RemoteAddr = "198.51.100.7:1234"
+		req.Header.Set("X-Forwarded-For", "198.51.100."+string(rune('0'+i)))
+		w := httptest.NewRecorder()
+		mux.ServeHTTP(w, req)
+		assert.Equal(t, http.StatusUnauthorized, w.Code)
+	}
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/auth/login", strings.NewReader(`{"password":"pw123"}`))
+	req.RemoteAddr = "198.51.100.7:1234"
+	req.Header.Set("X-Forwarded-For", "198.51.100.99")
+	w := httptest.NewRecorder()
+	mux.ServeHTTP(w, req)
+	assert.Equal(t, http.StatusTooManyRequests, w.Code, "XFF rotation must not bypass lockout")
 }

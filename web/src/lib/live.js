@@ -28,9 +28,6 @@ export function backoffMs(attempt) {
 // liveChipState is the stream chip a page shows: 'on' while connected,
 // 'connecting' until the view has seen any status/reconnect (a fresh load
 // is not an outage), then 'reconnecting' if events had flowed or 'off'.
-// Views seed `connected` from the shared bus: one mounted after the stream
-// came up receives no new status event — it used to sit on "offline" while
-// live updates kept arriving.
 export function liveChipState({ connected, seen, lastEventId }) {
   if (connected) return 'on';
   if (!seen) return 'connecting';
@@ -40,8 +37,15 @@ export function liveChipState({ connected, seen, lastEventId }) {
 let es = null;
 let attempt = 0;
 let retryTimer = null;
+// Session generation: a 401 on /auth/stream-token triggers api.js's
+// signalAuthLost → stopLive(), but startLive's catch used to schedule a
+// reconnect anyway, leaving an infinite background poll after logout.
+let stopped = true;
+let generation = 0;
 
 export function stopLive() {
+  stopped = true;
+  generation++;
   attempt = 0;
   if (retryTimer) { clearTimeout(retryTimer); retryTimer = null; }
   if (es) { es.close(); es = null; }
@@ -51,7 +55,11 @@ export function stopLive() {
   }
 }
 
-export async function startLive({ fetchToken, createSource } = {}) {
+const alive = (gen) => !stopped && generation === gen;
+
+export async function startLive({ fetchToken, createSource, _gen } = {}) {
+  stopped = false;
+  const gen = _gen ?? generation;
   const mkToken = fetchToken || (async () => {
     const r = await request('POST', '/auth/stream-token', {});
     return r.stream_token;
@@ -62,17 +70,17 @@ export async function startLive({ fetchToken, createSource } = {}) {
   try {
     token = await mkToken();
   } catch {
-    return scheduleReconnect({ fetchToken: mkToken, createSource: Ctor });
+    if (alive(gen)) return scheduleReconnect({ fetchToken: mkToken, createSource: Ctor, _gen: gen });
+    return;
   }
+  if (!alive(gen)) return;
   if (!Ctor) return; // no EventSource available: pages fall back to polling
   if (es) { es.close(); es = null; }
   const src = new Ctor(streamURL(token));
   es = src;
   // Every handler checks it still owns the bus slot: a superseded source
-  // can deliver a queued open/error after its replacement was created,
-  // and acting on it used to close the live stream (chip stuck on
-  // "reconnecting" while the request was still open).
-  const owned = () => es === src;
+  // can deliver a queued open/error after its replacement was created.
+  const owned = () => alive(gen) && es === src;
   src.onopen = () => {
     if (!owned()) return;
     attempt = 0;
@@ -81,7 +89,7 @@ export async function startLive({ fetchToken, createSource } = {}) {
   };
   src.onerror = () => {
     if (!owned()) return;
-    scheduleReconnect({ fetchToken: mkToken, createSource: Ctor });
+    scheduleReconnect({ fetchToken: mkToken, createSource: Ctor, _gen: gen });
   };
   for (const kind of ['notification', 'delivery', 'escalation', 'ai_gate']) {
     src.addEventListener(kind, (e) => {
@@ -95,6 +103,8 @@ export async function startLive({ fetchToken, createSource } = {}) {
 }
 
 function scheduleReconnect(opts) {
+  const gen = opts._gen;
+  if (!alive(gen)) return;
   if (es) { es.close(); es = null; }
   if (live.connected) {
     live.connected = false;
@@ -104,6 +114,7 @@ function scheduleReconnect(opts) {
   const wait = backoffMs(attempt++);
   retryTimer = setTimeout(() => {
     retryTimer = null;
+    if (!alive(gen)) return;
     startLive(opts);
   }, wait);
   live.emit({ kind: 'reconnect', inMs: wait });

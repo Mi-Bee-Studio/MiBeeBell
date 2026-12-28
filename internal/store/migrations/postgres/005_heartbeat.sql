@@ -6,7 +6,7 @@
 ALTER TABLE ingest_tokens ADD COLUMN heartbeat_timeout_s INTEGER NOT NULL DEFAULT 0;
 CREATE TABLE IF NOT EXISTS heartbeat_state (
     token_id      BIGINT PRIMARY KEY,
-    last_beat_ms  INTEGER NOT NULL DEFAULT 0,
+    last_beat_ms  BIGINT NOT NULL DEFAULT 0,
     state         TEXT NOT NULL DEFAULT 'ok',
-    alerted_at_ms INTEGER NOT NULL DEFAULT 0
+    alerted_at_ms BIGINT NOT NULL DEFAULT 0
 );

@@ -39,6 +39,33 @@ func init() {
 	}
 }
 
+// IsSensitive reports whether a channel config / override key holds a
+// credential and must be encrypted at rest and masked in API responses.
+func IsSensitive(k string) bool { return sensitive[k] }
+
+// MaskSentinel marks a credential whose real value is withheld from an API
+// response; echoing it back on PUT means "keep the stored value".
+const MaskSentinel = "***"
+
+// MaskConfig blanks every SensitiveKeys value in a channel config JSON blob
+// for API responses. Non-string / malformed JSON is passed through untouched.
+func MaskConfig(cfgJSON string) string {
+	m, ok := parseConfig(cfgJSON)
+	if !ok {
+		return cfgJSON
+	}
+	for k, v := range m {
+		if sensitive[k] && v != "" {
+			m[k] = MaskSentinel
+		}
+	}
+	out, err := json.Marshal(m)
+	if err != nil {
+		return cfgJSON
+	}
+	return string(out)
+}
+
 // Cipher is an AES-256-GCM encryptor for short secret strings.
 type Cipher struct{ aead cipher.AEAD }
 
