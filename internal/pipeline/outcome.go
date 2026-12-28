@@ -38,7 +38,11 @@ func (r *Runner) recordOutcome(ev *bellapi.Event, o Outcome) {
 	if len(r.outcomes) > outcomeRingMax {
 		r.outcomes = r.outcomes[len(r.outcomes)-outcomeRingMax:]
 	}
+	hook := r.outcomeHook
 	r.outcomeMu.Unlock()
+	if hook != nil {
+		hook(o)
+	}
 }
 
 // RecentOutcomes returns the newest-first copy of the pipeline outcome ring.

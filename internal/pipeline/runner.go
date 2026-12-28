@@ -51,8 +51,9 @@ type Runner struct {
 	budget    time.Duration // per deferred delivery (Config.EventBudget)
 
 	// recent pipeline outcomes (setup self-test diagnosis, #108)
-	outcomeMu sync.Mutex
-	outcomes  []Outcome
+	outcomeMu   sync.Mutex
+	outcomes    []Outcome
+	outcomeHook func(Outcome) // SSE gate surface (#125), optional
 
 	// runMu serializes Handle and deferred deliveries: the gates share the
 	// per-run State (the current rule), so two pipeline runs must never
@@ -77,6 +78,8 @@ type Config struct {
 	// EventBudget caps one deferred delivery (main passes the same
 	// per-event ceiling the bus sink applies to Handle); 0 = unbounded.
 	EventBudget time.Duration
+	// OutcomeHook observes every pipeline verdict (SSE gate events, #125).
+	OutcomeHook func(Outcome)
 }
 
 // NewRunner builds a Runner with the default chain.
@@ -143,6 +146,7 @@ func NewRunner(cfg Config) *Runner {
 		rulesTTL: ttl, silences: silences,
 		preRoute: pre, postRoute: post, preDispt: pred,
 		procs: procs, cooldown: cooldownGate, dedup: dedupGate, budget: cfg.EventBudget,
+		outcomeHook: cfg.OutcomeHook,
 	}
 }
 

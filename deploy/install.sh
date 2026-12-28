@@ -241,6 +241,9 @@ storage:
   path: $dir/mibee-bell.db
 EOF
 fi
+# config.yaml carries the admin password hash / crypto key / API keys once
+# the wizard writes them — never group/other readable (#116).
+chmod 0600 "$dir/config.yaml"
 
 if ! id "$user" >/dev/null 2>&1; then
 	if has useradd; then

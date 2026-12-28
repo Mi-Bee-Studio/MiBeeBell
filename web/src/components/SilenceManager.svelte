@@ -4,7 +4,7 @@
   // match selectors + absolute/daily windows since v0.1, this modal is the
   // management surface the quick-silence chips were missing.
   import { t, tf } from '../lib/i18n.js';
-  import { relTime, absTime } from '../lib/time.js';
+  import { relTime, absTime, parseTs } from '../lib/time.js';
   import { toast } from '../lib/toast.js';
   import { api } from '../lib/api.js';
   import { validateSilenceForm } from '../lib/silenceForm.js';
@@ -69,14 +69,18 @@
     return () => clearTimeout(hitTimer);
   });
 
-  function fmt(ms) { return absTime(new Date(ms)); }
+  // Go time.Time serializes as RFC3339, so bounds must be parsed before
+  // comparing with Date.now() — comparing strings directly yielded NaN and
+  // made every expired window look active (#120).
+  function fmt(ms) { return absTime(parseTs(ms)); }
 
   function stateOf(s) {
-    const startMs = s.StartsAt ?? s.starts_at;
-    const endMs = s.EndsAt ?? s.ends_at;
     if (s.CronExpr ?? s.cron_expr) return 'daily';
-    if (Date.now() < startMs) return 'scheduled';
-    if (Date.now() >= endMs) return 'expired';
+    const startMs = parseTs(s.StartsAt ?? s.starts_at);
+    const endMs = parseTs(s.EndsAt ?? s.ends_at);
+    const nowMs = Date.now();
+    if (endMs && nowMs >= endMs) return 'expired';
+    if (startMs && nowMs < startMs) return 'scheduled';
     return 'active';
   }
 
@@ -105,7 +109,8 @@
       if (form.federate && isAggregator) body.federate = true;
       await api.createSilence(body);
       toast.ok(t(lang, 'saved'));
-      form = { ...form, comment: '' };
+      const nowMs = Date.now();
+      form = { ...form, comment: '', starts: nowMs, ends: nowMs + 3600_000 };
       onchanged?.();
     } catch (e) {
       if (isExprError(e)) exprErr = exprErrorView(e.body, form.expr);

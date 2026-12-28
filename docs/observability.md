@@ -127,3 +127,12 @@ service:
 
 - 决策记录：[decisions.md](decisions.md) ADR-032 / ADR-033
 - [architecture.md](architecture.md) §8 可观测性 · [api.md](api.md) §2 管理端点 · [data-model.md](data-model.md) §3 配置模型
+
+### v0.3 新增指标与 SSE 事件（#125）
+
+- `bell_ingest_protocol_total{protocol}`：通用入口 /hook 按检测协议统计；
+- `bell_events_dropped_total{stage}`：L0 闸门拦截（silence / persist_filter / dedup / cooldown / routing）；
+- `bell_subscription_fanout_total{outcome}`：按人订阅扇出结果；
+- `bell_federation_push_total{site,result}`：联邦 M1 跨站静默推送；
+- SSE 事件面扩展：`config`（规则/渠道/令牌/静默/设置变更）、`gate`（L0 闸门丢弃与原因）、`heartbeat`（心跳状态/恢复）、`mesh`、`federation`、`silence`，前端实时拓扑与全链路轨消费这些事件；
+- 单事件追踪：`GET /api/v1/notifications/{id}/trace` 汇总事件、闸门判定、规则、投递、订阅扇出、升级与 TraceID；`deploy/grafana-bell.json` 增加入口协议分布、闸门抑制率、订阅扇出、跨站流量面板。

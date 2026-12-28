@@ -140,6 +140,7 @@ export async function setupStatus() {
 
 export const api = {
   mesh: () => request('GET', '/mesh'),
+  notificationTrace: (id) => request('GET', `/notifications/${encodeURIComponent(id)}/trace`),
   events: (q = '') => request('GET', `/events${q}`),
   getEvent: (id) => request('GET', `/events/${encodeURIComponent(id)}`),
   notifications: (q = '') => request('GET', `/notifications${q}`),

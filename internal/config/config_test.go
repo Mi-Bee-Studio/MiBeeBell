@@ -2,14 +2,17 @@ package config
 
 import (
 	"encoding/base64"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"gopkg.in/yaml.v3"
 )
 
 func TestLoadMissingFileYieldsDefaults(t *testing.T) {
@@ -469,4 +472,49 @@ func TestFederationValidation(t *testing.T) {
 
 	assert.Equal(t, 24, FederationAccept{}.ValidatedMaxDurationHours(), "默认上限 24h")
 	assert.Equal(t, 2, FederationAccept{MaxDurationHours: 2}.ValidatedMaxDurationHours())
+}
+
+// #116: WriteSections is serialized, atomic (same-dir temp + rename), leaves
+// no temp files behind, and always writes 0600 (config carries secrets).
+func TestWriteSectionsConcurrentAtomic0600(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "bell.yaml")
+	require.NoError(t, os.WriteFile(path, []byte("server:\n  listen: \":9080\"\n"), 0o644))
+	require.NoError(t, os.Chmod(path, 0o644)) // legacy loose mode
+
+	var wg sync.WaitGroup
+	for i := 0; i < 20; i++ {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			key := fmt.Sprintf("sec%02d", i)
+			assert.NoError(t, WriteSections(path, map[string]any{key: map[string]any{"v": i}}))
+		}(i)
+	}
+	wg.Wait()
+
+	raw, err := os.ReadFile(path)
+	require.NoError(t, err)
+	var got map[string]any
+	require.NoError(t, yaml.Unmarshal(raw, &got))
+	for i := 0; i < 20; i++ {
+		assert.Contains(t, got, fmt.Sprintf("sec%02d", i), "no concurrent update lost")
+	}
+	assert.Equal(t, ":9080", fmt.Sprint(got["server"].(map[string]any)["listen"]))
+	st, err := os.Stat(path)
+	require.NoError(t, err)
+	assert.Equal(t, os.FileMode(0o600), st.Mode().Perm(), "config must not be group/other readable")
+	entries, err := os.ReadDir(dir)
+	require.NoError(t, err)
+	assert.Len(t, entries, 1, "no temp files left behind")
+}
+
+// #116: hand-edited yaml Validate shares the same set as the settings API
+// (decision block was previously skipped by Validate).
+func TestValidateChecksAIDecision(t *testing.T) {
+	c := Default()
+	c.AI.Decision = AIDecision{Enabled: true, Embedded: true, Criteria: map[string]string{"x": "y"}}
+	assert.ErrorContains(t, c.Validate(), "embedded")
+	c.AI.Decision = AIDecision{Enabled: true, BaseURL: "ftp://x"}
+	assert.ErrorContains(t, c.Validate(), "base_url")
 }

@@ -119,3 +119,17 @@ var SubscriptionFanout = promauto.NewCounterVec(prometheus.CounterOpts{
 var QuietSummaries = promauto.NewCounterVec(prometheus.CounterOpts{
 	Name: "bell_subscription_quiet_summaries_total", Help: "Quiet-hours summaries, by result (sent|failed|peer|discarded).",
 }, []string{"result"})
+
+// IngestProtocols counts accepted /hook requests by detected protocol
+// (Grafana ingress-protocol panel, #125).
+var IngestProtocols = promauto.NewCounterVec(prometheus.CounterOpts{
+	Name: "bell_ingest_protocol_total",
+	Help: "Accepted universal-hook requests by detected protocol.",
+}, []string{"protocol"})
+
+// FederationPushes counts cross-site silence pushes by site and result
+// (Grafana cross-site panel, #125).
+var FederationPushes = promauto.NewCounterVec(prometheus.CounterOpts{
+	Name: "bell_federation_push_total",
+	Help: "Federation M1 silence pushes by site and result (ok|error).",
+}, []string{"site", "result"})

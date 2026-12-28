@@ -27,6 +27,7 @@ const maskedSecret = "***"
 // DTO layer: config structs have no json tags (yaml-only), so the settings
 // API speaks its own snake_case wire format.
 type aiProviderDTO struct {
+	ID             string `json:"id,omitempty"`
 	Name           string `json:"name"`
 	BaseURL        string `json:"base_url"`
 	APIKey         string `json:"api_key"`
@@ -74,19 +75,27 @@ type aiDTO struct {
 }
 
 type enrichDTO struct {
+	ID             string            `json:"id,omitempty"`
 	Name           string            `json:"name"`
 	URL            string            `json:"url"`
 	Headers        map[string]string `json:"headers"`
 	TimeoutSeconds int               `json:"timeout_seconds"`
 	Stage          string            `json:"stage"`
+	// Disabled persists the yaml switch: previously the DTO dropped it, so
+	// any AI settings save resurrected disabled external enrichers (#116).
+	Disabled bool `json:"disabled"`
 }
 
 func toProviderDTO(p config.AIProvider) aiProviderDTO {
-	return aiProviderDTO{p.Name, p.BaseURL, p.APIKey, p.Model, p.TimeoutSeconds, p.Lang}
+	id := p.ID
+	if id == "" {
+		id = p.Name
+	}
+	return aiProviderDTO{ID: id, Name: p.Name, BaseURL: p.BaseURL, APIKey: p.APIKey, Model: p.Model, TimeoutSeconds: p.TimeoutSeconds, Lang: p.Lang}
 }
 
 func fromProviderDTO(p aiProviderDTO) config.AIProvider {
-	return config.AIProvider{Name: p.Name, BaseURL: p.BaseURL, APIKey: p.APIKey, Model: p.Model, TimeoutSeconds: p.TimeoutSeconds, Lang: p.Lang}
+	return config.AIProvider{ID: p.ID, Name: p.Name, BaseURL: p.BaseURL, APIKey: p.APIKey, Model: p.Model, TimeoutSeconds: p.TimeoutSeconds, Lang: p.Lang}
 }
 
 func (h *Handler) settingsAIGet(w http.ResponseWriter) {
@@ -94,6 +103,8 @@ func (h *Handler) settingsAIGet(w http.ResponseWriter) {
 		writeErr(w, http.StatusInternalServerError, "no_config", "config source not wired")
 		return
 	}
+	h.cfgMu.RLock()
+	defer h.cfgMu.RUnlock()
 	c := h.baseCfg
 	out := struct {
 		AI     aiDTO       `json:"ai"`
@@ -134,7 +145,11 @@ func (h *Handler) settingsAIGet(w http.ResponseWriter) {
 				hdrs[k] = v
 			}
 		}
-		out.Enrich = append(out.Enrich, enrichDTO{Name: e.Name, URL: e.URL, Headers: hdrs, TimeoutSeconds: e.TimeoutSeconds, Stage: e.Stage})
+		id := e.ID
+		if id == "" {
+			id = e.Name
+		}
+		out.Enrich = append(out.Enrich, enrichDTO{ID: id, Name: e.Name, URL: e.URL, Headers: hdrs, TimeoutSeconds: e.TimeoutSeconds, Stage: e.Stage, Disabled: e.Disabled})
 	}
 	writeJSON(w, http.StatusOK, out)
 }
@@ -151,6 +166,8 @@ func (h *Handler) settingsAIPut(w http.ResponseWriter, r *http.Request) {
 	if !decodeBody(w, r, &body) {
 		return
 	}
+	h.cfgMu.Lock()
+	defer h.cfgMu.Unlock()
 	newAI := config.AI{
 		DailyBudget:             body.AI.DailyBudget,
 		CacheTTLSeconds:         body.AI.CacheTTLSeconds,
@@ -170,34 +187,92 @@ func (h *Handler) settingsAIPut(w http.ResponseWriter, r *http.Request) {
 		},
 	}
 	// keep-if-masked: credential fields echoed back as *** retain the
-	// stored value (same semantics as channel configs).
+	// stored value. Match by stable ID first, then name, then endpoint
+	// identity (url+model / url+stage) so renaming an entry keeps its
+	// stored credential instead of silently wiping it (#116).
+	findOldProvider := func(cp config.AIProvider) *config.AIProvider {
+		for i := range h.baseCfg.AI.Providers {
+			old := &h.baseCfg.AI.Providers[i]
+			if cp.ID != "" && old.ID == cp.ID {
+				return old
+			}
+		}
+		for i := range h.baseCfg.AI.Providers {
+			old := &h.baseCfg.AI.Providers[i]
+			if old.Name == cp.Name {
+				return old
+			}
+		}
+		for i := range h.baseCfg.AI.Providers {
+			old := &h.baseCfg.AI.Providers[i]
+			if old.BaseURL == cp.BaseURL && old.Model == cp.Model {
+				return old
+			}
+		}
+		return nil
+	}
 	for _, p := range body.AI.Providers {
 		cp := fromProviderDTO(p)
-		if cp.APIKey == maskedSecret {
-			for _, old := range h.baseCfg.AI.Providers {
-				if old.Name == cp.Name {
-					cp.APIKey = old.APIKey
-					break
+		old := findOldProvider(cp)
+		if old != nil {
+			if cp.APIKey == maskedSecret {
+				cp.APIKey = old.APIKey
+			}
+			if cp.ID == "" {
+				if old.ID != "" {
+					cp.ID = old.ID
+				} else {
+					cp.ID = old.Name
 				}
 			}
+		} else if cp.ID == "" {
+			cp.ID = cp.Name
 		}
 		if cp.APIKey == maskedSecret {
 			cp.APIKey = "" // no stored counterpart: treat as unset
 		}
 		newAI.Providers = append(newAI.Providers, cp)
 	}
+	findOldEnrich := func(ce config.EnrichEndpoint) *config.EnrichEndpoint {
+		for i := range h.baseCfg.Enrich {
+			old := &h.baseCfg.Enrich[i]
+			if ce.ID != "" && old.ID == ce.ID {
+				return old
+			}
+		}
+		for i := range h.baseCfg.Enrich {
+			old := &h.baseCfg.Enrich[i]
+			if old.Name == ce.Name {
+				return old
+			}
+		}
+		for i := range h.baseCfg.Enrich {
+			old := &h.baseCfg.Enrich[i]
+			if old.URL == ce.URL && old.Stage == ce.Stage {
+				return old
+			}
+		}
+		return nil
+	}
 	var newEnrich []config.EnrichEndpoint
 	for _, e := range body.Enrich {
-		ce := config.EnrichEndpoint{Name: e.Name, URL: e.URL, Headers: map[string]string{}, TimeoutSeconds: e.TimeoutSeconds, Stage: e.Stage}
+		ce := config.EnrichEndpoint{ID: e.ID, Name: e.Name, URL: e.URL, Headers: map[string]string{}, TimeoutSeconds: e.TimeoutSeconds, Stage: e.Stage, Disabled: e.Disabled}
+		old := findOldEnrich(ce)
+		if old != nil {
+			if ce.ID == "" {
+				if old.ID != "" {
+					ce.ID = old.ID
+				} else {
+					ce.ID = old.Name
+				}
+			}
+		} else if ce.ID == "" {
+			ce.ID = ce.Name
+		}
 		for k, v := range e.Headers {
-			if v == maskedSecret {
-				for _, old := range h.baseCfg.Enrich {
-					if old.Name == e.Name {
-						if oldV, ok := old.Headers[k]; ok {
-							v = oldV
-						}
-						break
-					}
+			if v == maskedSecret && old != nil {
+				if oldV, ok := old.Headers[k]; ok {
+					v = oldV
 				}
 			}
 			if v == maskedSecret {
@@ -233,6 +308,7 @@ func (h *Handler) settingsAIPut(w http.ResponseWriter, r *http.Request) {
 	// in-memory copy follows the file so a GET right after PUT is truthful
 	h.baseCfg.AI = newAI
 	h.baseCfg.Enrich = newEnrich
+	h.configChanged("settings", "updated", 0, "ai")
 	writeJSON(w, http.StatusOK, map[string]any{"status": "saved", "restart_required": true})
 }
 

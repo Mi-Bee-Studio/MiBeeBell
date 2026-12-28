@@ -11,6 +11,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -22,6 +23,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -260,6 +262,17 @@ func runServe(args []string) int {
 
 	// SSE hub: runner + dispatcher publish, /api/stream subscribes
 	hub := api.NewHub(512)
+	if fedPusher != nil {
+		// Federated push outcomes: SSE panel + Prometheus (cross-site panel, #125).
+		fedPusher.WithResultHook(func(site, op string, ok bool, errMsg string) {
+			res := "ok"
+			if !ok {
+				res = "error"
+			}
+			metrics.FederationPushes.WithLabelValues(site, res).Inc()
+			hub.Publish("federation", map[string]any{"site": site, "op": op, "ok": ok, "error": errMsg, "at": time.Now().UnixMilli()})
+		})
+	}
 
 	// The event bus exists before the mesh so lifecycle events (node_down)
 	// flow through the same sink + pipeline as any source.
@@ -565,9 +578,38 @@ func runServe(args []string) int {
 	// deferred deliveries (the runner's own sweep).
 	evtBudget := pipeline.Budget(5*time.Second, analyzers)
 
+	// Mesh status fingerprint publisher: SSE mesh panel refreshes when the
+	// member/claim view changes (and once at startup).
+	if meshNode != nil {
+		go func() {
+			last := ""
+			tick := time.NewTicker(10 * time.Second)
+			defer tick.Stop()
+			for {
+				st := meshNode.Status()
+				if b, err := json.Marshal(st); err == nil {
+					if string(b) != last {
+						last = string(b)
+						hub.Publish("mesh", st)
+					}
+				}
+				select {
+				case <-ctx.Done():
+					return
+				case <-tick.C:
+				}
+			}
+		}()
+	}
 	runner := pipeline.NewRunner(pipeline.Config{
 		Store: db, Logger: logger, Lang: cfg.Render.DefaultLang, Esc: esc,
 		EventBudget: evtBudget,
+		OutcomeHook: func(o pipeline.Outcome) {
+			// L0 gate drops / degraded fallbacks reach the live flow graph (#125).
+			if o.Outcome == "dropped" || o.Outcome == "degraded" {
+				hub.Publish("gate", o)
+			}
+		},
 		AI: pipeline.AIConfig{
 			Analyzers: analyzers, DailyBudget: cfg.AI.DailyBudget,
 			CacheTTL:         time.Duration(cfg.AI.CacheTTLSeconds) * time.Second,
@@ -676,8 +718,12 @@ func runServe(args []string) int {
 	// Dead man's switch (migration 005): beat endpoint + watchdog. The
 	// runner always starts — zero monitored tokens means one cheap scan
 	// query per 30s tick; opting in is per-token (heartbeat_timeout_s).
-	mux.Handle("/api/ingest/heartbeat/", beat.New(tokReg, db, bus, node))
-	go heartbeat.NewRunner(db, bus, node, logger).Run(ctx, 30*time.Second)
+	mux.Handle("/api/ingest/heartbeat/", beat.New(tokReg, db, bus, node).WithHook(func(source, state string) {
+		hub.Publish("heartbeat", map[string]any{"source": source, "state": state, "at": time.Now().UnixMilli()})
+	}))
+	go heartbeat.NewRunner(db, bus, node, logger).WithHook(func(source, name, state string) {
+		hub.Publish("heartbeat", map[string]any{"source": source, "name": name, "state": state, "at": time.Now().UnixMilli()})
+	}).Run(ctx, 30*time.Second)
 	// Scheduled channel health probe (P0-2): strictly opt-in — each probe
 	// sends a real message to every enabled channel, so it only starts
 	// when health_check.enabled with a >=5min interval is configured.
@@ -689,8 +735,12 @@ func runServe(args []string) int {
 	}
 	// Daily digest (P0-3): the runner always ticks (cheap once-a-minute
 	// state read) so the settings test button works even when disabled.
-	// cfgFn reads the LIVE config: settings PUTs take effect next tick.
+	// cfgFn reads the LIVE config under the shared lock: settings PUTs take
+	// effect next tick without a data race against the handler (#116).
+	cfgMu := &sync.RWMutex{}
 	digestRun := digest.NewRunner(db, cfg.Render.Timezone, logger, func() digest.Config {
+		cfgMu.RLock()
+		defer cfgMu.RUnlock()
 		return digest.Config{
 			Enabled: cfg.Digest.Enabled, Hour: cfg.Digest.Hour,
 			Channels: cfg.Digest.Channels, MinCount: cfg.Digest.MinCount,
@@ -767,6 +817,7 @@ func runServe(args []string) int {
 			CfgPath:  *configPath,
 			Identity: bellIdentity,
 			Outcomes: runner.RecentOutcomes,
+			CfgMu:    cfgMu,
 			FederationSites: func() ([]config.FederationSite, []federation.SiteStatus) {
 				if fedPusher == nil {
 					return nil, nil
@@ -795,7 +846,10 @@ func runServe(args []string) int {
 			},
 			QuerySessions: ai.NewQuerySessions(),
 			AICorrelate: func(ctx context.Context, clusters []ai.CorrelateCluster) {
-				ai.AnnotateCauses(ctx, l2Providers, clusters, cfg.Render.DefaultLang)
+				cfgMu.RLock()
+				lang := cfg.Render.DefaultLang
+				cfgMu.RUnlock()
+				ai.AnnotateCauses(ctx, l2Providers, clusters, lang)
 			},
 			DigestTick: digestRun.Tick,
 		}

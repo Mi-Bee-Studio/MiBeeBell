@@ -64,6 +64,8 @@ storage:
 EOF
         log_msg "generated default config at ${CONFIG_FILE}"
     fi
+    # The config holds credentials once the settings API writes to it (#116).
+    chmod 0600 "${CONFIG_FILE}" 2>/dev/null || true
 }
 
 start_process() {

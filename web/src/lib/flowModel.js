@@ -20,6 +20,11 @@ export function pick(o, k) {
 }
 
 export const TIERS = ['sources', 'rules', 'channels'];
+// Full-chain rails (#125): L0 gates and output fan-out sit outside the
+// three routing columns but share the same model, SSE bus and node ids.
+export const GATE_LIST = ['silence', 'persist_filter', 'dedup', 'cooldown', 'routing'];
+export const gateId = (g) => `gate:${g}`;
+export const extraId = (x) => `x:${x}`;
 export const AGG = { sources: 'agg:sources', rules: 'agg:rules', channels: 'agg:channels' };
 export const AI_ID = 'ai:pipeline';
 
@@ -30,6 +35,8 @@ export const chId = (name) => `ch:${name}`;
 export function tierOf(id) {
   if (id.startsWith('src:') || id === AGG.sources) return 'sources';
   if (id.startsWith('rule:') || id === AGG.rules) return 'rules';
+  if (id.startsWith('gate:')) return 'gates';
+  if (id.startsWith('x:')) return 'extra';
   if (id === AI_ID) return 'ai';
   return 'channels';
 }
@@ -451,4 +458,36 @@ export function pulseColor(p) {
   if (p.status === 'failed') return 'bad';
   if (p.status === 'skipped') return 'muted';
   return 'ok';
+}
+
+// buildRails derives the full-chain side rails (#125) from real data:
+// L0 gate drop counts (live SSE gate events) and the fan-out destinations
+// (escalation, per-person subscriptions, federation sites, mesh peers).
+// Gate nodes are always present so their counters/flash work before the
+// first drop arrives; fan-out nodes only appear when configured (or for
+// escalation/subscriptions whenever that path exists).
+export function buildRails({ gateCounts = {}, subscriptions = [], federationSites = [], mesh = null } = {}) {
+  const gates = GATE_LIST.map((g) => ({
+    id: gateId(g), label: g, kind: 'gate', tier: 'gates', gate: g,
+    count: Number(gateCounts[g] ?? 0),
+  }));
+  const fanout = [
+    { id: extraId('escalation'), label: 'escalation', kind: 'extra', tier: 'extra', extra: 'escalation',
+      count: Number(mesh?.escalations ?? subscriptions.escalations ?? 0) },
+  ];
+  if (Array.isArray(subscriptions) && subscriptions.length) {
+    fanout.push({ id: extraId('subscriptions'), label: 'subscriptions', kind: 'extra', tier: 'extra', extra: 'subscriptions', count: subscriptions.length });
+  }
+  if (Array.isArray(federationSites) && federationSites.length) {
+    fanout.push({ id: extraId('federation'), label: 'federation', kind: 'extra', tier: 'extra', extra: 'federation', count: federationSites.length });
+  }
+  if (mesh && (mesh.enabled !== false) && (mesh.members?.length || mesh.node_name || mesh.state)) {
+    fanout.push({ id: extraId('mesh'), label: 'mesh', kind: 'extra', tier: 'extra', extra: 'mesh', count: Number(mesh.members?.length ?? 0) });
+  }
+  return { gates, fanout };
+}
+
+// railNodeIds is the full-chain node id set used for keyboard lists / tests.
+export function railNodeIds(rails) {
+  return [...(rails?.gates ?? []), ...(rails?.fanout ?? [])].map((n) => n.id);
 }

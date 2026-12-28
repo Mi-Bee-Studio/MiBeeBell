@@ -177,6 +177,7 @@ func (h *Handler) ingestTokensCreate(w http.ResponseWriter, r *http.Request) {
 	// full token shown exactly once (create response only)
 	dto := ingestTokenDTO{ID: t.ID, Name: t.Name, Token: t.Token, DefaultSource: t.DefaultSource, Protocols: t.Protocols, HasBotSecret: t.BotSecret != ""}
 	dto.Heartbeat.TimeoutS = t.HeartbeatTimeoutS
+	h.configChanged("tokens", "created", t.ID, t.Name)
 	writeJSON(w, http.StatusCreated, dto)
 }
 
@@ -252,6 +253,7 @@ func (h *Handler) ingestTokensUpdate(w http.ResponseWriter, r *http.Request, idS
 	updated := *row
 	updated.DefaultSource, updated.BotSecret, updated.Protocols = strings.TrimSpace(req.DefaultSource), strings.TrimSpace(req.BotSecret), protocols
 	h.ingestTokensReg.AddFullEntry(row.Token, entryOf(&updated))
+	h.configChanged("tokens", "updated", id, updated.Name)
 	writeJSON(w, http.StatusOK, map[string]string{"status": "saved"})
 }
 
@@ -274,5 +276,6 @@ func (h *Handler) ingestTokensDelete(w http.ResponseWriter, r *http.Request, idS
 		return
 	}
 	h.ingestTokensReg.Remove(row.Token) // hot: ingest 404s immediately
+	h.configChanged("tokens", "deleted", id, row.Name)
 	writeJSON(w, http.StatusOK, map[string]string{"status": "deleted"})
 }

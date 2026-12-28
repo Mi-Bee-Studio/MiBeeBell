@@ -1,5 +1,7 @@
 <script>
+  import { onDestroy } from 'svelte';
   import { api, endSession, appBase } from '../lib/api.js';
+  import { setLeaveGuard } from '../lib/unsaved.js';
   import { t, tf } from '../lib/i18n.js';
   import { toast } from '../lib/toast.js';
   import { parseHeaders, formatHeaders } from '../lib/headers.js';
@@ -28,7 +30,52 @@
   let enrich = $state([]);
   let loaded = $state(false);
   let saving = $state(false);
-  let needRestart = $state(false);
+  let savingKind = $state('');   // per-section busy lock
+  let pwdBusy = $state(false);   // password modal busy lock (#119)
+  let tokenBusy = $state(false); // token modal busy lock
+  // restart banner state: any section answering restart_required adds its
+  // label and stays listed across tab switches / remounts (#119).
+  function readRestart() {
+    try {
+      const v = JSON.parse(globalThis.sessionStorage?.getItem('mibeebell_restart_sections') ?? '[]');
+      return Array.isArray(v) ? v : [];
+    } catch { return []; }
+  }
+  let restartSections = $state(readRestart());
+  function markRestart(kind) {
+    const key = RESTART_KEY[kind] || kind;
+    if (!restartSections.includes(key)) {
+      restartSections = [...restartSections, key];
+      try { globalThis.sessionStorage?.setItem('mibeebell_restart_sections', JSON.stringify(restartSections)); } catch { /* quota */ }
+    }
+  }
+  // per-section saved baselines: the top-level dirty indicator and the
+  // leave guard compare live state against these (#119).
+  let base = $state({ ai: '', otel: '', render: '', retention: '', healthchk: '', digest: '' });
+  const snaps = {
+    ai: () => sortedStringify({ ai, enrich }),
+    otel: () => JSON.stringify(otel),
+    render: () => JSON.stringify(render),
+    retention: () => JSON.stringify(retention),
+    healthchk: () => JSON.stringify(healthchk),
+    digest: () => JSON.stringify(digest),
+  };
+  function markBase(...keys) {
+    const next = { ...base };
+    for (const k of keys) next[k] = snaps[k]();
+    base = next;
+  }
+  function markAllBase() { markBase('ai', 'otel', 'render', 'retention', 'healthchk', 'digest'); }
+  let dirty = $derived({
+    ai: loaded && base.ai !== '' && snaps.ai() !== base.ai,
+    otel: loaded && !!otel && base.otel !== snaps.otel(),
+    render: loaded && !!render && base.render !== snaps.render(),
+    retention: loaded && !!retention && base.retention !== snaps.retention(),
+    healthchk: loaded && !!healthchk && base.healthchk !== snaps.healthchk(),
+    digest: loaded && !!digest && base.digest !== snaps.digest(),
+  });
+  let anyDirty = $derived(Object.values(dirty).some(Boolean));
+  const RESTART_KEY = { ai: 'tabAI', otel: 'observability', render: 'renderRetention', retention: 'renderRetention', healthchk: 'channelCheckTitle', digest: 'digestTitle' };
   let editProvider = $state(null);   // aiProviderDTO under edit
   let editService = $state(null);    // enrichDTO under edit (+ headersText)
   let confirmDel = $state(null);     // {kind:'provider'|'service', name}
@@ -54,25 +101,53 @@
       digest = dg ?? { enabled: false, hour: 8, channels: [], min_count: 1 };
       digest.channels = digest.channels ?? [];  // unconfigured digest GETs back channels:null
       channelsList = (chs?.channels ?? []).filter((c) => (c.Mode ?? 'broadcast') !== 'template').map((c) => c.Name);
-      ai = { daily_budget: 100, cache_ttl_seconds: 600, breaker_failure_threshold: 3, breaker_cooldown_seconds: 60, decision: {}, ...s.ai };
-      if (!ai.decision) ai.decision = {};
-      if (!ai.providers) ai.providers = [];
-      if (!ai.rewrite) ai.rewrite = { enabled: false, instructions: '' };
-      enrich = s.enrich ?? [];
+      applyAI(s);
+      loaded = true;
+      markAllBase();
     } catch (e) { toast.bad(e.message); }
     finally { loaded = true; } // even on error: stop the skeleton (toast explains)
+  }
+  function applyAI(s) {
+    ai = { daily_budget: 100, cache_ttl_seconds: 600, breaker_failure_threshold: 3, breaker_cooldown_seconds: 60, decision: {}, ...s.ai };
+    if (!ai.decision) ai.decision = {};
+    if (!ai.providers) ai.providers = [];
+    if (!ai.rewrite) ai.rewrite = { enabled: false, instructions: '' };
+    enrich = s.enrich ?? [];
+  }
+  // Section-scoped refreshes: saving one section must never re-fetch and
+  // clobber unsaved edits sitting in another section (#119).
+  async function reloadAI() {
+    const s = await api.getAISettings();
+    applyAI(s);
+    markBase('ai');
+    api.getAIStatus().then((st) => { aiStatus = st; }).catch(() => {});
+  }
+  async function reloadTokens() {
+    const r = await api.listIngestTokens();
+    tokens = r?.tokens ?? [];
+  }
+  async function reloadSection(kind) {
+    if (kind === 'ai') return reloadAI();
+    if (kind === 'otel') {
+      const v = await api.getTelemetrySettings();
+      otel = { ...v, _headersText: formatHeaders(v.headers ?? {}) };
+    } else if (kind === 'render') render = await api.getRenderSettings();
+    else if (kind === 'retention') retention = await api.getRetentionSettings();
+    else if (kind === 'healthchk') healthchk = await api.getHealthCheckSettings();
+    else if (kind === 'digest') digest = await api.getDigestSettings();
+    markBase(kind);
   }
 
   // Modal openers all capture an open-time snapshot so Modal's dirty
   // guard can intercept Esc / overlay / X instead of losing input.
   function startProvider() {
-    editProvider = { name: '', base_url: '', api_key: '', model: '', timeout_seconds: 2, lang: 'zh-CN' };
+    editProvider = { id: '', name: '', base_url: '', api_key: '', model: '', timeout_seconds: 2, lang: 'zh-CN' };
     modalSnap = sortedStringify(editProvider);
   }
   function editP(p) { editProvider = { ...p }; modalSnap = sortedStringify(editProvider); }
 
   function startService() {
-    editService = { name: '', url: '', headersText: '', timeout_seconds: 10, stage: '' };
+    editService = { id: '', name: '', url: '', headersText: '', timeout_seconds: 10, stage: '', disabled: false };
     modalSnap = sortedStringify(editService);
   }
   // Prefill from a known-bridge preset (ai-roadmap vision-bridge): the
@@ -81,8 +156,8 @@
     const p = enrichPresets.find((x) => x.id === presetId);
     if (!p) return;
     editService = {
-      name: p.name, url: p.urlHint, headersText: p.headersHint ?? '',
-      timeout_seconds: p.timeoutSeconds, stage: p.stage,
+      id: '', name: p.name, url: p.urlHint, headersText: p.headersHint ?? '',
+      timeout_seconds: p.timeoutSeconds, stage: p.stage, disabled: false,
     };
     modalSnap = sortedStringify(editService);
   }
@@ -104,18 +179,46 @@
   // used by the global save AND by immediate provider/service ops.
   async function persistAI() {
     const r = await api.putAISettings({ ai, enrich });
-    needRestart = !!r.restart_required;
+    if (r?.restart_required) markRestart('ai');
     return r;
   }
 
+  async function putSection(kind) {
+    if (kind === 'otel') {
+      const headers = parseHeaders(otel._headersText);
+      return api.putTelemetrySettings({ ...otel, headers });
+    }
+    if (kind === 'healthchk') return api.putHealthCheckSettings(healthchk);
+    if (kind === 'digest') return api.putDigestSettings(digest);
+    if (kind === 'render') return api.putRenderSettings(render);
+    if (kind === 'retention') return api.putRetentionSettings(retention);
+    return {};
+  }
+
+  // Global Save persists every dirty section in turn, reports partial
+  // failures as an aggregate, and refreshes only the sections it saved.
   async function save() {
+    if (saving) return;
     saving = true;
+    const failed = [];
+    let saved = 0;
     try {
-      await persistAI();
-      toast.ok(t(lang, 'settingsSaved'));
-      await load();
-    } catch (e) { toast.bad(e.message); }
-    finally { saving = false; }
+      if (dirty.ai) {
+        try { await persistAI(); await reloadAI(); saved++; } catch (e) { failed.push(`AI: ${e.message}`); }
+      }
+      for (const k of ['otel', 'render', 'retention', 'healthchk', 'digest']) {
+        if (!dirty[k]) continue;
+        try {
+          const r = await putSection(k);
+          if (r?.restart_required) markRestart(k);
+          await reloadSection(k);
+          saved++;
+        } catch (e) { failed.push(`${t(lang, k === 'otel' ? 'observability' : k === 'render' || k === 'retention' ? 'renderRetention' : k === 'healthchk' ? 'channelCheckTitle' : 'digestTitle')}: ${e.message}`); }
+      }
+      if (failed.length) toast.bad(tf(lang, 'savePartial', { failed: failed.join('; ') }));
+      else if (restartSections.length) toast.ok(t(lang, 'restartHintShort'));
+      else if (saved) toast.ok(t(lang, 'settingsSaved'));
+    } finally { saving = false; }
   }
 
   // Delete persists immediately: the old code only filtered the in-memory
@@ -132,6 +235,7 @@
     }
     try {
       await persistAI();
+      await reloadAI();
       toast.info(t(lang, 'deleted'));
     } catch (e) {
       // rollback to the pre-delete state so the list never lies
@@ -147,13 +251,15 @@
   async function saveProvider() {
     if (!editProvider.name.trim() || !editProvider.base_url.trim()) { toast.bad(t(lang, 'requiredMissing')); return; }
     const snap = JSON.stringify(ai);
-    const exists = ai.providers.some((p) => p.name === editProvider.name);
-    ai.providers = exists
-      ? ai.providers.map((p) => (p.name === editProvider.name ? editProvider : p))
-      : [...ai.providers, editProvider];
+    const id = editProvider.id;
+    const idx = ai.providers.findIndex((p) => (id && p.id ? p.id === id : p.name === editProvider.name));
+    ai.providers = idx >= 0
+      ? ai.providers.map((p, i) => (i === idx ? { ...editProvider } : p))
+      : [...ai.providers, { ...editProvider }];
     try {
       await persistAI();
       editProvider = null;
+      await reloadAI();
       toast.ok(t(lang, 'settingsSaved'));
     } catch (e) {
       ai = JSON.parse(snap);
@@ -162,18 +268,22 @@
   }
 
   async function saveService() {
-    if (!editService.name.trim() || !editService.url.trim()) { toast.bad(t(lang, 'requiredMissing')); return; }
+    if (editService.name.trim() === '' || editService.url.trim() === '') { toast.bad(t(lang, 'requiredMissing')); return; }
     const snap = JSON.stringify(enrich);
     const item = {
+      id: editService.id || undefined,
       name: editService.name, url: editService.url,
       headers: parseHeaders(editService.headersText),
       timeout_seconds: editService.timeout_seconds, stage: editService.stage,
+      disabled: !!editService.disabled,
     };
-    const exists = enrich.some((s) => s.name === item.name);
-    enrich = exists ? enrich.map((s) => (s.name === item.name ? item : s)) : [...enrich, item];
+    const id = editService.id;
+    const idx = enrich.findIndex((s) => (id && s.id ? s.id === id : s.name === item.name));
+    enrich = idx >= 0 ? enrich.map((s, i) => (i === idx ? item : s)) : [...enrich, item];
     try {
       await persistAI();
       editService = null;
+      await reloadAI();
       toast.ok(t(lang, 'settingsSaved'));
     } catch (e) {
       enrich = JSON.parse(snap);
@@ -181,21 +291,54 @@
     }
   }
 
-  async function saveSection(kind) {
+  // Quick enable/disable toggle for an external enricher (#116): persisted
+  // immediately so a later AI save cannot silently drop the flag.
+  async function toggleEnrich(s, enabled) {
+    const snap = JSON.stringify(enrich);
+    enrich = enrich.map((x) => (x === s ? { ...x, disabled: !enabled } : x));
     try {
-      let r;
-      if (kind === 'otel') {
-        const headers = parseHeaders(otel._headersText);
-        r = await api.putTelemetrySettings({ ...otel, headers, });
-        otel._headersText = '';
-        await load();
-      } else if (kind === 'healthchk') { r = await api.putHealthCheckSettings(healthchk); }
-      else if (kind === 'digest') { r = await api.putDigestSettings(digest); }
-      else if (kind === 'render') { r = await api.putRenderSettings(render); }
-      else if (kind === 'retention') { r = await api.putRetentionSettings(retention); }
+      await persistAI();
+      await reloadAI();
+    } catch (e) {
+      enrich = JSON.parse(snap);
+      toast.bad(e.message);
+    }
+  }
+
+  async function saveSection(kind) {
+    if (savingKind) return;
+    savingKind = kind;
+    try {
+      const r = await putSection(kind);
+      if (r?.restart_required) markRestart(kind);
+      await reloadSection(kind);
       if (r?.restart_required) toast.ok(t(lang, 'restartHintShort'));
       else toast.ok(t(lang, 'settingsSaved'));
     } catch (e) { toast.bad(e.message); }
+    finally { savingKind = ''; }
+  }
+
+  // System card saves render + retention sequentially and aggregates any
+  // partial failure instead of firing two uncoordinated PUTs (#119).
+  async function saveRenderRetention() {
+    if (savingKind) return;
+    savingKind = 'render-retention';
+    const failed = [];
+    let restart = false;
+    for (const kind of ['render', 'retention']) {
+      if (!dirty[kind]) continue;
+      try {
+        const r = await putSection(kind);
+        if (r?.restart_required) { restart = true; markRestart(kind); }
+        await reloadSection(kind);
+      } catch (e) {
+        failed.push(`${t(lang, kind === 'render' ? 'promptLang' : 'retentionEvents')}: ${e.message}`);
+      }
+    }
+    if (failed.length) toast.bad(tf(lang, 'savePartial', { failed: failed.join('; ') }));
+    else if (restart) toast.ok(t(lang, 'restartHintShort'));
+    else toast.ok(t(lang, 'settingsSaved'));
+    savingKind = '';
   }
 
   // open-time snapshots for the two simple modals (password / token)
@@ -301,7 +444,9 @@
   }
   async function testDigestNow() {
     try {
-      await api.putDigestSettings(digest); // save first so the runner sees current targets
+      const saved = await api.putDigestSettings(digest); // save first so the runner sees current targets
+      if (saved?.restart_required) markRestart('digest');
+      markBase('digest');
       const res = await api.testDigest();
       if (res?.status === 'sent') toast.ok(t(lang, 'digestTestSent'));
       else toast.info(tf(lang, `digestTestSkipped_${res?.reason || 'error'}`, { n: res?.notifications ?? 0 }));
@@ -318,6 +463,9 @@
   }
 
   async function submitPassword() {
+    if (pwdBusy) return;
+    if (!editPwd || editPwd.next.length < 8 || editPwd.next !== editPwd.confirm) { toast.bad(t(lang, editPwd?.next?.length < 8 ? 'pwdTooShort' : 'pwdMismatch')); return; }
+    pwdBusy = true;
     try {
       await api.changePassword(editPwd.current, editPwd.next);
       editPwd = null;
@@ -328,9 +476,12 @@
       // escapes the app path and lands on a white screen.
       endSession('password');
     } catch (e) { toast.bad(e.message); }
+    finally { pwdBusy = false; }
   }
 
   async function saveToken() {
+    if (tokenBusy) return;
+    tokenBusy = true;
     try {
       const body = {
         name: editToken.name, default_source: editToken.default_source,
@@ -349,15 +500,19 @@
       }
       editToken = null;
       toast.ok(t(lang, 'saved'));
-      await load();
+      await reloadTokens();
     } catch (e) { toast.bad(e.message); }
+    finally { tokenBusy = false; }
   }
   async function delToken(id) {
+    if (tokenBusy) return;
+    tokenBusy = true;
     try {
       await api.deleteIngestToken(id);
       toast.info(t(lang, 'deleted'));
-      await load();
+      await reloadTokens();
     } catch (e) { toast.bad(e.message); }
+    finally { tokenBusy = false; }
   }
 
   const providerCount = $derived(ai.providers?.length ?? 0);
@@ -379,6 +534,17 @@
     }
   }
   load();
+
+  // Leave guard (#119): in-app route switches ask via App's nav guard and a
+  // browser unload/refresh prompts while any section has unsaved edits.
+  const unsetGuard = setLeaveGuard(() => !anyDirty || globalThis.confirm?.(t(lang, 'unsavedConfirm')) === true);
+  $effect(() => {
+    if (!anyDirty) return;
+    const onBeforeUnload = (e) => { e.preventDefault(); e.returnValue = ''; };
+    globalThis.addEventListener?.('beforeunload', onBeforeUnload);
+    return () => globalThis.removeEventListener?.('beforeunload', onBeforeUnload);
+  });
+  onDestroy(unsetGuard);
 </script>
 
 <div class="page-head">
@@ -388,15 +554,18 @@
   </div>
   <div class="row" style="gap:8px">
     <button onclick={openPwd}><Icon name="key" size={14} /> {t(lang, 'changePassword')}</button>
-    <button class="primary" onclick={save} disabled={saving || !loaded}>
-      {saving ? t(lang, 'loading') : t(lang, 'save')}
+    <button class="primary" onclick={save} disabled={saving || !loaded || !anyDirty}>
+      {saving ? t(lang, 'loading') : t(lang, 'save')}{#if anyDirty}<span aria-hidden="true"> •</span>{/if}
     </button>
   </div>
 </div>
 
-{#if needRestart}
-  <div class="card" style="border-color:var(--warn);margin-bottom:14px">
+{#if restartSections.length}
+  <div class="card" role="status" style="border-color:var(--warn);margin-bottom:14px">
     <span style="color:var(--warn)"><Icon name="clock" size={14} /></span> {t(lang, 'restartHint')}
+    <span class="row" style="gap:6px;margin-left:8px;flex-wrap:wrap">
+      {#each restartSections as k (k)}<span class="chip warn">{t(lang, k)}</span>{/each}
+    </span>
   </div>
 {/if}
 
@@ -624,7 +793,7 @@
           <input type="checkbox" checked={otel.enabled} onchange={(e) => (otel.enabled = e.currentTarget.checked)} />
           <span class="knob"></span>
         </label>
-        <button onclick={() => saveSection('otel')}>{t(lang, 'saveSection')}</button>
+        <button onclick={() => saveSection('otel')} disabled={savingKind !== '' || !dirty.otel}>{t(lang, 'saveSection')}{#if dirty.otel}<span aria-hidden="true"> •</span>{/if}</button>
       </div>
     </div>
     {#if otel.enabled}
@@ -750,7 +919,7 @@
     </div>
     <div class="row">
       <button onclick={testDigestNow} title={t(lang, 'digestTestHint')}><Icon name="send" size={13} /> {t(lang, 'digestTest')}</button>
-      <button onclick={() => saveSection('digest')}>{t(lang, 'saveSection')}</button>
+      <button onclick={() => saveSection('digest')} disabled={savingKind !== '' || !dirty.digest}>{t(lang, 'saveSection')}{#if dirty.digest}<span aria-hidden="true"> •</span>{/if}</button>
     </div>
   </div>
   <div class="field-grid" style="margin-top:10px">
@@ -792,7 +961,7 @@
       <p class="hint" style="margin:4px 0 0">{t(lang, 'channelCheckDesc')}</p>
       <p class="hint" style="margin:2px 0 0;color:var(--warn)"><Icon name="alert" size={12} /> {t(lang, 'channelCheckWarn')}</p>
     </div>
-    <button onclick={() => saveSection('healthchk')}>{t(lang, 'saveSection')}</button>
+    <button onclick={() => saveSection('healthchk')} disabled={savingKind !== '' || !dirty.healthchk}>{t(lang, 'saveSection')}{#if dirty.healthchk}<span aria-hidden="true"> •</span>{/if}</button>
   </div>
   <div class="field-grid" style="margin-top:10px">
     <div>
@@ -822,7 +991,7 @@
         <strong><Icon name="database" size={15} /> {t(lang, 'renderRetention')}</strong>
         <p class="hint" style="margin:4px 0 0">{t(lang, 'renderRetentionDesc')}</p>
       </div>
-      <button onclick={() => { saveSection('render'); saveSection('retention'); }}>{t(lang, 'saveSection')}</button>
+      <button onclick={saveRenderRetention} disabled={savingKind !== '' || !(dirty.render || dirty.retention)}>{t(lang, 'saveSection')}{#if dirty.render || dirty.retention}<span aria-hidden="true"> •</span>{/if}</button>
     </div>
     <div class="field-grid" style="margin-top:10px">
       <div>
@@ -879,15 +1048,20 @@
   {:else}
     <div class="grid2" style="margin-top:12px">
       {#each enrich as s (s.name)}
-        <div class="item-card">
+        <div class="item-card" class:off={s.disabled}>
           <div class="head">
             <div class="ico"><Icon name="plug" size={18} /></div>
             <div class="ttl">
               <div class="nm">{s.name}</div>
               <div class="ty mono">{s.url}</div>
             </div>
+            {#if s.disabled}<span class="chip" title={t(lang, 'enrichDisabledHint')}>{t(lang, 'disabled')}</span>{/if}
           </div>
           <div class="foot">
+            <label class="toggle" title={t(lang, s.disabled ? 'enrichDisabledHint' : 'enabled')}>
+              <input type="checkbox" checked={!s.disabled} onchange={(e) => toggleEnrich(s, e.currentTarget.checked)} />
+              <span class="knob"></span>
+            </label>
             <span class="muted" style="font-size:11px;display:inline-flex;align-items:center;gap:4px"><Icon name="clock" size={12} /> {s.timeout_seconds || 10}s{#if s.stage} · {s.stage}{/if}</span>
             <div class="right">
               <button class="sm" onclick={() => editS(s)}><Icon name="edit" size={12} /> {t(lang, 'edit')}</button>
@@ -903,27 +1077,30 @@
 
 {#if editPwd}
   <Modal title={t(lang, 'changePassword')} onclose={() => (editPwd = null)} dirty={modalDirty} {lang}>
-    <label class="lbl" for="lf30">{t(lang, 'currentPassword')}</label>
-    <input id="lf30" type="password" bind:value={editPwd.current} autocomplete="current-password" />
-    <label class="lbl" for="lf31">{t(lang, 'newPassword')}</label>
-    <input id="lf31" type="password" bind:value={editPwd.next} autocomplete="new-password" />
+    <label class="lbl" for="pwd-current">{t(lang, 'currentPassword')}</label>
+    <input id="pwd-current" type="password" bind:value={editPwd.current} autocomplete="current-password" />
+    <label class="lbl" for="pwd-next">{t(lang, 'newPassword')}</label>
+    <input id="pwd-next" type="password" bind:value={editPwd.next} autocomplete="new-password" aria-describedby="pwd-next-hint" />
+    {#if editPwd.next && editPwd.next.length < 8}<p class="hint" id="pwd-next-hint" style="color:var(--bad)">{t(lang, 'pwdTooShort')}</p>{/if}
     {#if editPwd.next && editPwd.next !== editPwd.confirm}<p class="hint" style="color:var(--bad)">{t(lang, 'pwdMismatch')}</p>{/if}
-    <label class="lbl" for="lf32">{t(lang, 'confirmNewPassword')}</label>
-    <input id="lf32" type="password" bind:value={editPwd.confirm} autocomplete="new-password" />
+    <label class="lbl" for="pwd-confirm">{t(lang, 'confirmNewPassword')}</label>
+    <input id="pwd-confirm" type="password" bind:value={editPwd.confirm} autocomplete="new-password" />
     {#snippet footer(close)}
-      <button onclick={close}>{t(lang, 'cancel')}</button>
-      <button class="primary" disabled={!editPwd.current || !editPwd.next || editPwd.next !== editPwd.confirm} onclick={submitPassword}>{t(lang, 'confirm')}</button>
+      <button onclick={close} disabled={pwdBusy}>{t(lang, 'cancel')}</button>
+      <button class="primary" disabled={pwdBusy || !editPwd.current || editPwd.next.length < 8 || editPwd.next !== editPwd.confirm} onclick={submitPassword}>
+        {pwdBusy ? t(lang, 'loading') : t(lang, 'confirm')}
+      </button>
     {/snippet}
   </Modal>
 {/if}
 
 {#if editToken}
   <Modal title={t(lang, editToken.id ? 'editTokenTitle' : 'newToken')} onclose={() => (editToken = null)} dirty={modalDirty} {lang}>
-    <label class="lbl" for="lf33">{t(lang, 'tokenName')}</label>
-    <input id="lf33" bind:value={editToken.name} placeholder="steward / nvr / zabbix…" />
-    <label class="lbl" for="lf34">{t(lang, 'defaultSource')}</label>
-    <input id="lf34" bind:value={editToken.default_source} placeholder={t(lang, 'tokenSourcePh')} />
-    <label class="lbl" style="margin-top:8px">{t(lang, 'protocols')}</label>
+    <label class="lbl" for="tok-name">{t(lang, 'tokenName')}</label>
+    <input id="tok-name" bind:value={editToken.name} placeholder="steward / nvr / zabbix…" />
+    <label class="lbl" for="tok-source">{t(lang, 'defaultSource')}</label>
+    <input id="tok-source" bind:value={editToken.default_source} placeholder={t(lang, 'tokenSourcePh')} />
+    <span class="lbl" style="display:block;margin-top:8px">{t(lang, 'protocols')}</span>
     <!-- lit-up tag toggles: protocols that feature-detect without
          collisions all ride the one /hook URL together -->
     <div class="pick" role="group" aria-label={t(lang, 'protocols')}>
@@ -936,7 +1113,7 @@
     </div>
     <!-- radio pair: wecom/dingtalk minimal text is byte-identical, so the
          two cannot ride the same URL unpinned — one, or neither -->
-    <label class="lbl" style="margin-top:8px">{t(lang, 'robotProtocols')}</label>
+    <span class="lbl" style="display:block;margin-top:8px">{t(lang, 'robotProtocols')}</span>
     <div class="row" role="radiogroup" aria-label={t(lang, 'robotProtocols')} style="gap:14px;margin:4px 0 0">
       {#each ['', ...ROBOT_PROTOCOLS] as p (p)}
         <label class="lbl" style="margin:0;display:inline-flex;align-items:center;gap:6px;cursor:pointer">
@@ -947,17 +1124,17 @@
     </div>
     <p class="hint">{t(lang, 'protocolsHint')}</p>
     {#if !editToken.id}
-      <label class="lbl" for="lf35">{t(lang, 'tokenValue')}</label>
-      <input id="lf35" class="mono" bind:value={editToken.token} placeholder="bell-…" autocomplete="off" />
+      <label class="lbl" for="tok-value">{t(lang, 'tokenValue')}</label>
+      <input id="tok-value" class="mono" bind:value={editToken.token} placeholder="bell-…" autocomplete="off" />
     {/if}
-    <label class="lbl" for="lf36">{t(lang, 'tokenHeartbeat')}</label>
-    <input id="lf36" type="number" min="0" max="604800" bind:value={editToken.heartbeat_timeout_s} placeholder="0" />
+    <label class="lbl" for="tok-hb">{t(lang, 'tokenHeartbeat')}</label>
+    <input id="tok-hb" type="number" min="0" max="604800" bind:value={editToken.heartbeat_timeout_s} placeholder="0" />
     <p class="hint">{t(lang, 'tokenHeartbeatHint')}</p>
-    <label class="lbl" for="lf37">{t(lang, 'botSecret')}</label>
+    <label class="lbl" for="tok-secret">{t(lang, 'botSecret')}</label>
     {#if editToken.id && editToken.has_bot_secret && !editToken.bot_secret}
-      <input id="lf37" class="mono" bind:value={editToken.bot_secret} placeholder={t(lang, 'botSecretKeepPh')} autocomplete="off" />
+      <input id="tok-secret" class="mono" bind:value={editToken.bot_secret} placeholder={t(lang, 'botSecretKeepPh')} autocomplete="off" />
     {:else}
-      <input id="lf37" class="mono" bind:value={editToken.bot_secret} placeholder="SEC… / 密钥" autocomplete="off" />
+      <input id="tok-secret" class="mono" bind:value={editToken.bot_secret} placeholder="SEC… / 密钥" autocomplete="off" />
     {/if}
     <p class="hint">{t(lang, 'botSecretHint')}</p>
     {#if editToken.id && editToken.has_bot_secret}
@@ -969,7 +1146,7 @@
     {/if}
     {#snippet footer(close)}
       <button onclick={close}>{t(lang, 'cancel')}</button>
-      <button class="primary" onclick={saveToken}>{t(lang, 'confirm')}</button>
+      <button class="primary" disabled={tokenBusy} onclick={saveToken}>{tokenBusy ? t(lang, 'loading') : t(lang, 'confirm')}</button>
     {/snippet}
   </Modal>
 {/if}
@@ -985,33 +1162,33 @@
 {/if}
 
 {#if editProvider}
-  <Modal title={t(lang, 'newProvider')} onclose={() => (editProvider = null)} dirty={modalDirty} {lang}>
+  <Modal title={t(lang, editProvider.id ? 'editProvider' : 'newProvider')} onclose={() => (editProvider = null)} dirty={modalDirty} {lang}>
     <div class="field-grid">
       <div>
-        <label class="lbl" for="lf36">{t(lang, 'providerName')}<span class="req">*</span></label>
-        <input id="lf36" bind:value={editProvider.name} placeholder="deepseek" />
+        <label class="lbl" for="prov-name">{t(lang, 'providerName')}<span class="req">*</span></label>
+        <input id="prov-name" bind:value={editProvider.name} placeholder="deepseek" />
       </div>
       <div>
-        <label class="lbl" for="lf37">{t(lang, 'model')}</label>
-        <input id="lf37" bind:value={editProvider.model} placeholder="deepseek-chat" />
+        <label class="lbl" for="prov-model">{t(lang, 'model')}</label>
+        <input id="prov-model" bind:value={editProvider.model} placeholder="deepseek-chat" />
       </div>
     </div>
-    <label class="lbl" for="lf38">{t(lang, 'baseUrl')}<span class="req">*</span></label>
-    <input id="lf38" bind:value={editProvider.base_url} placeholder="https://api.deepseek.com/v1" />
-    <label class="lbl" for="lf39">{t(lang, 'apiKey')}</label>
-    <input id="lf39" type="password" bind:value={editProvider.api_key} placeholder="sk-…" autocomplete="off" />
+    <label class="lbl" for="prov-url">{t(lang, 'baseUrl')}<span class="req">*</span></label>
+    <input id="prov-url" bind:value={editProvider.base_url} placeholder="https://api.deepseek.com/v1" />
+    <label class="lbl" for="prov-key">{t(lang, 'apiKey')}</label>
+    <input id="prov-key" type="password" bind:value={editProvider.api_key} placeholder="sk-…" autocomplete="off" />
     {#if editProvider.api_key === '***'}<p class="hint">{t(lang, 'maskHint')}</p>{/if}
     <div class="field-grid">
       <div>
-        <label class="lbl" for="lf40">{t(lang, 'promptLang')}</label>
-        <select id="lf40" bind:value={editProvider.lang}>
+        <label class="lbl" for="prov-lang">{t(lang, 'promptLang')}</label>
+        <select id="prov-lang" bind:value={editProvider.lang}>
           <option value="zh-CN">zh-CN</option>
           <option value="en-US">en-US</option>
         </select>
       </div>
       <div>
-        <label class="lbl" for="lf41">{t(lang, 'timeoutSec')}</label>
-        <input id="lf41" type="number" min="0" max="30" bind:value={editProvider.timeout_seconds} />
+        <label class="lbl" for="prov-timeout">{t(lang, 'timeoutSec')}</label>
+        <input id="prov-timeout" type="number" min="0" max="30" bind:value={editProvider.timeout_seconds} />
       </div>
     </div>
     {#snippet footer(close)}
@@ -1022,28 +1199,33 @@
 {/if}
 
 {#if editService}
-  <Modal title={t(lang, 'newService')} onclose={() => (editService = null)} dirty={modalDirty} {lang}>
+  <Modal title={t(lang, editService.id ? 'editService' : 'newService')} onclose={() => (editService = null)} dirty={modalDirty} {lang}>
     <div class="field-grid">
       <div>
-        <label class="lbl" for="lf42">{t(lang, 'serviceName')}<span class="req">*</span></label>
-        <input id="lf42" bind:value={editService.name} placeholder="cmdb-tagger" />
+        <label class="lbl" for="svc-name">{t(lang, 'serviceName')}<span class="req">*</span></label>
+        <input id="svc-name" bind:value={editService.name} placeholder="cmdb-tagger" />
       </div>
       <div>
-        <label class="lbl" for="lf43">{t(lang, 'stage')}</label>
-        <select id="lf43" bind:value={editService.stage}>
+        <label class="lbl" for="svc-stage">{t(lang, 'stage')}</label>
+        <select id="svc-stage" bind:value={editService.stage}>
           <option value="">pre_dispatch</option>
           <option value="pre_route">pre_route</option>
           <option value="post_route">post_route</option>
         </select>
       </div>
     </div>
-    <label class="lbl" for="lf44">{t(lang, 'serviceUrl')}<span class="req">*</span></label>
-    <input id="lf44" bind:value={editService.url} placeholder="http://steward:8080/api/enrich" />
-    <label class="lbl" for="lf45">{t(lang, 'headers')}</label>
-    <textarea id="lf45" class="code" rows="3" bind:value={editService.headersText} placeholder="Authorization: Bearer xxx"></textarea>
+    <label class="lbl" for="svc-url">{t(lang, 'serviceUrl')}<span class="req">*</span></label>
+    <input id="svc-url" bind:value={editService.url} placeholder="http://steward:8080/api/enrich" />
+    <label class="lbl" for="svc-headers">{t(lang, 'headers')}</label>
+    <textarea id="svc-headers" class="code" rows="3" bind:value={editService.headersText} placeholder="Authorization: Bearer xxx"></textarea>
     <p class="hint">{t(lang, 'headersHint')}</p>
-    <label class="lbl" for="lf46">{t(lang, 'timeoutSec')}</label>
-    <input id="lf46" type="number" min="0" max="30" bind:value={editService.timeout_seconds} />
+    <label class="lbl" for="svc-timeout">{t(lang, 'timeoutSec')}</label>
+    <input id="svc-timeout" type="number" min="0" max="30" bind:value={editService.timeout_seconds} />
+    <label class="toggle" style="margin-top:8px" title={t(lang, 'enrichDisabledHint')}>
+      <input type="checkbox" checked={!editService.disabled} onchange={(e) => (editService.disabled = !e.currentTarget.checked)} />
+      <span class="knob"></span>
+      <span class="hint" style="margin:0 0 0 8px">{t(lang, editService.disabled ? 'disabled' : 'enabled')}</span>
+    </label>
     {#snippet footer(close)}
       <button onclick={close}>{t(lang, 'cancel')}</button>
       <button class="primary" onclick={saveService}>{t(lang, 'confirm')}</button>

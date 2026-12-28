@@ -102,3 +102,52 @@ describe('backoffMs', () => {
     expect(backoffMs(-1)).toBe(1000);
   });
 });
+
+describe('stream cursor + replay suppression (#120)', () => {
+  it('streamURL carries a numeric or latest cursor', () => {
+    expect(streamURL('t', '/x/', 'latest')).toBe('/x/api/stream?token=t&last_event_id=latest');
+    expect(streamURL('t', '', 42)).toBe('api/stream?token=t&last_event_id=42');
+  });
+  it('first connect asks for latest; reconnect sends the last seen id and drops replays', async () => {
+    const { fetchToken, resolvers } = deferredTokens();
+    const got = [];
+    const off = live.subscribe((e) => { if (e.kind === 'notification') got.push(e.data.n); });
+    const p = startLive({ fetchToken, createSource: FakeES });
+    resolvers[0]('t1');
+    await p;
+    const first = sources[0];
+    expect(first.url).toContain('last_event_id=latest');
+    first.open();
+    const fire = (id, n) => first.handlers.notification.forEach((fn) => fn({ lastEventId: String(id), data: JSON.stringify({ n }) }));
+    fire(5, 'a');
+    fire(5, 'a-dup'); // same id: suppressed
+    fire(4, 'older'); // older than cursor: suppressed
+    fire(6, 'b');
+    expect(got).toEqual(['a', 'b']);
+    expect(live.lastEventId).toBe(6);
+
+    vi.useFakeTimers();
+    first.error();
+    await vi.advanceTimersByTimeAsync(1000);
+    resolvers[1]('t2');
+    await Promise.resolve();
+    await Promise.resolve();
+    const second = sources[1];
+    expect(second.url).toContain('last_event_id=6');
+    second.open();
+    second.handlers.notification.forEach((fn) => fn({ lastEventId: '6', data: JSON.stringify({ n: 'replay-dup' }) }));
+    second.handlers.notification.forEach((fn) => fn({ lastEventId: '7', data: JSON.stringify({ n: 'missed' }) }));
+    expect(got).toEqual(['a', 'b', 'missed']);
+    off();
+    vi.useRealTimers();
+  });
+  it('listens for the extended #125 event surface', async () => {
+    const { fetchToken, resolvers } = deferredTokens();
+    const p = startLive({ fetchToken, createSource: FakeES });
+    resolvers[0]('t2');
+    await p;
+    for (const k of ['config', 'gate', 'heartbeat', 'mesh', 'federation', 'silence', 'ai']) {
+      expect(sources.at(-1).handlers[k]).toBeTruthy();
+    }
+  });
+});

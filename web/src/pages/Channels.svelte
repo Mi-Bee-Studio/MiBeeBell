@@ -78,15 +78,35 @@
     editing.configText = JSON.stringify(cfg, null, 2);
   }
 
+  // Single source of truth when switching form ↔ JSON (#120): entering
+  // JSON always serializes the form (so form edits are never lost); leaving
+  // JSON always parses the JSON back into every schema field (so JSON edits
+  // are never silently overwritten by stale non-empty form fields). Invalid
+  // JSON refuses the switch and keeps JSON mode with an explicit error.
   function syncFieldsFromJson() {
-    try {
-      const cfg = JSON.parse(editing.configText);
-      for (const f of schemaFor(editing.Type)?.fields ?? []) {
-        if (editing.fields[f.key] === '' || editing.fields[f.key] === '***') {
-          editing.fields[f.key] = cfg[f.key] ?? '';
-        }
+    const cfg = JSON.parse(editing.configText);
+    if (!cfg || typeof cfg !== 'object' || Array.isArray(cfg)) throw new Error('not an object');
+    for (const f of schemaFor(editing.Type)?.fields ?? []) {
+      const v = cfg[f.key];
+      editing.fields[f.key] = v === undefined || v === null ? '' : String(v);
+    }
+    const known = new Set((schemaFor(editing.Type)?.fields ?? []).map((f) => f.key));
+    editing.extraKeys = Object.keys(cfg).filter((k) => !known.has(k));
+  }
+
+  function toggleJsonMode() {
+    if (editing.jsonMode) {
+      try {
+        syncFieldsFromJson();
+      } catch {
+        toast.bad(t(lang, 'jsonParseErr'));
+        return;
       }
-    } catch { /* leave fields as-is; validation happens on save */ }
+      editing.jsonMode = false;
+    } else {
+      syncJsonFromFields();
+      editing.jsonMode = true;
+    }
   }
 
   function missingRequired() {
@@ -312,12 +332,7 @@
         <span class="knob"></span>
       </label>
       <span>{t(lang, editing.Enabled ? 'enabled' : 'disabled')}</span>
-      <button class="sm ghost" style="margin-left:auto"
-        onclick={() => {
-          if (editing.jsonMode) syncFieldsFromJson();
-          else syncJsonFromFields();
-          editing.jsonMode = !editing.jsonMode;
-        }}>
+      <button class="sm ghost" style="margin-left:auto" onclick={toggleJsonMode}>
         {editing.jsonMode ? `← ${t(lang, 'formMode')}` : `${t(lang, 'jsonMode')} →`}
       </button>
     </div>

@@ -1,7 +1,7 @@
 <script>
   import { onDestroy } from 'svelte';
   import { api, noteColor, noteIcon } from '../lib/api.js';
-  import { t } from '../lib/i18n.js';
+  import { t, tf } from '../lib/i18n.js';
   import { relTime, absTime, parseTs } from '../lib/time.js';
   import { toast } from '../lib/toast.js';
   import { live, liveChipState } from '../lib/live.js';
@@ -39,6 +39,7 @@ import FederationCard from '../components/FederationCard.svelte';
   let subsList = $state([]);       // subscriptions for the person picker
   let unreadOnly = $state(false);
   let search = $state('');
+  let aiSource = $state('');       // exact source filter applied by AI query (#120)
   // AI natural-language query (ai-roadmap nl-query): the LLM translates
   // the question into a structured filter which we apply to the existing
   // controls — results and the parsed filter stay fully transparent.
@@ -63,7 +64,8 @@ import FederationCard from '../components/FederationCard.svelte';
     const f = aiResult?.filter ?? {};
     sevFilter = f.severity || '';
     unreadOnly = !!f.unread;
-    search = [f.keyword, f.source].filter(Boolean).join(' ');
+    search = f.keyword || '';
+    aiSource = f.source || ''; // exact match, never merged into substring search
     sinceMs = f.since_hours ? Date.now() - f.since_hours * 3600_000 : 0;
     aiAsk = false;
   }
@@ -71,6 +73,23 @@ import FederationCard from '../components/FederationCard.svelte';
   // Root-cause correlation (ai-roadmap correlate): recent notifications
   // clustered by time proximity + source relations; LLM adds a one-line
   // probable cause per cluster when a tier-2 provider is configured.
+  // End-to-end trace drill-down (#125): one notification from ingress
+  // through gates/rule to deliveries, recipients and escalations.
+  let traceOpen = $state(null);
+  let traceData = $state(null);
+  let traceBusy = $state(false);
+  async function openTrace(n) {
+    const id = pascal(n, 'ID');
+    traceOpen = n; traceData = null; traceBusy = true;
+    try { traceData = await api.notificationTrace(id); }
+    catch (e) { toast.bad(e.message); }
+    finally { traceBusy = false; }
+  }
+  async function openTraceById(id) {
+    await openTrace({ ID: id });
+    const target = notifications.find((n) => pascal(n, 'ID') === id);
+    if (target) traceOpen = target;
+  }
   let corrOpen = $state(false);
   let corrBusy = $state(false);
   let corrClusters = $state(null);
@@ -141,10 +160,15 @@ import FederationCard from '../components/FederationCard.svelte';
   const SEVS = ['info', 'warning', 'error', 'critical'];
   const SILENCE_KEYS = { '30m': 'silence30m', '1h': 'silence1h', '6h': 'silence6h', '24h': 'silence24h' };
 
+  // Single load entry point (#120): person filter + limit live in one
+  // query, and no $effect re-runs it — changing limit/person calls load()
+  // explicitly so the page never fires duplicate fetches.
   async function load() {
     api.listSubscriptions().then((r) => { subsList = r.subscriptions ?? []; }).catch(() => {});
     try {
-      const [n, s] = await Promise.all([api.notifications(`?limit=${limit}`), api.listSilences()]);
+      const q = new URLSearchParams({ limit: String(limit) });
+      if (personFilter) q.set('subscription_id', String(personFilter));
+      const [n, s] = await Promise.all([api.notifications(`?${q.toString()}`), api.listSilences()]);
       notifications = n.notifications ?? [];
       // all silences feed the manager; the chips row derives live ones
       allSilences = s.silences ?? [];
@@ -164,14 +188,7 @@ import FederationCard from '../components/FederationCard.svelte';
   // NL-query time window (sinceMs, set by the AI ask box)
   // (pure logic lives in lib/notifFilter.js and is unit-tested)
   let sinceMs = $state(0);
-  $effect(() => {
-    if (personFilter) {
-      api.notifications(`?subscription_id=${personFilter}&limit=${limit}`).then((n) => { notifications = n.notifications ?? []; }).catch(() => {});
-    } else {
-      load();
-    }
-  });
-  let filtered = $derived(filterNotifications(notifications, { sev: sevFilter, unreadOnly, search })
+  let filtered = $derived(filterNotifications(notifications, { sev: sevFilter, unreadOnly, search, source: aiSource })
     .filter((n) => !sinceMs || parseTs(pascal(n, 'CreatedAt')) >= sinceMs));
 
   // header cards: today / today-critical / unread — one pass in
@@ -298,6 +315,10 @@ import FederationCard from '../components/FederationCard.svelte';
     } catch (e) { toast.bad(e.message); }
   }
 
+  function copyTrace(id) {
+    try { navigator.clipboard?.writeText(id); toast.ok(t(lang, 'copied')); } catch { /* insecure context */ }
+  }
+
   function prettyBody(n) {
     const raw = pascal(n, 'Body') ?? '';
     if (!raw) return '';
@@ -385,7 +406,7 @@ import FederationCard from '../components/FederationCard.svelte';
   <div class="stat {silences.length ? 'ok' : ''}"><span class="v">{silences.length}</span><span class="k">{t(lang, 'activeSilences')}</span></div>
 </div>
 
-<FlowGraph {lang} notifications={notifications} />
+<FlowGraph {lang} notifications={notifications} onopennotif={openTraceById} />
 
 <FederationCard {lang} onfiltersource={(src) => (search = src)} />
 
@@ -413,7 +434,7 @@ import FederationCard from '../components/FederationCard.svelte';
   </div>
   {#if subsList.length}
     <select style="width:auto" value={personFilter}
-      onchange={(e) => (personFilter = Number(e.currentTarget.value))}
+      onchange={(e) => { personFilter = Number(e.currentTarget.value); load(); }}
       aria-label={t(lang, 'personView')} title={t(lang, 'personViewHint')}>
       <option value={0}>{t(lang, 'personViewAll')}</option>
       {#each subsList as sb (sb.ID)}
@@ -432,6 +453,11 @@ import FederationCard from '../components/FederationCard.svelte';
   {#if sinceMs}
     <button class="chip" onclick={() => (sinceMs = 0)} title={t(lang, 'clear')}>
       <Icon name="clock" size={11} /> ≤{Math.round((Date.now() - sinceMs) / 3600_000)}h ×
+    </button>
+  {/if}
+  {#if aiSource}
+    <button class="chip" onclick={() => (aiSource = '')} title={t(lang, 'exactSourceChip')}>
+      source: {aiSource} ×
     </button>
   {/if}
   <button class="ghost sm" onclick={() => { aiAsk = true; }} title={t(lang, 'aiQueryTitle')}>
@@ -550,6 +576,7 @@ import FederationCard from '../components/FederationCard.svelte';
                 {#if !pascal(n, 'ReadAt')}
                   <button class="sm ghost" onclick={() => markRead(n)}>{t(lang, 'markRead')}</button>
                 {/if}
+                <button class="sm" onclick={() => openTrace(n)}><Icon name="activity" size={13} /> {t(lang, 'traceOpen')}</button>
                 <!-- silence v2: mute this source+type, not everything -->
                 <span class="row" style="gap:4px;margin-left:4px">
                   {#each SILENCE_SCOPED_DURATIONS as d}
@@ -655,7 +682,7 @@ import FederationCard from '../components/FederationCard.svelte';
           <div class="item-card" style="padding:10px 12px">
             <div style="font-size:12.5px">{c.cause}</div>
             <div class="row" style="gap:6px;margin-top:6px;flex-wrap:wrap">
-              <span class="chip">{c.signals} 条</span>
+              <span class="chip">{tf(lang, 'aiCorrelateSignals', { n: c.signals })}</span>
               <span class="chip">{c.severity}</span>
               {#each c.sources as s}<span class="chip">{s}</span>{/each}
               <span class="muted" style="font-size:11px">{new Date(c.first_seen).toTimeString().slice(0, 5)}–{new Date(c.last_seen).toTimeString().slice(0, 5)}</span>
@@ -667,6 +694,117 @@ import FederationCard from '../components/FederationCard.svelte';
             {/if}
           </div>
         {/each}
+      </div>
+    {/if}
+  </Modal>
+{/if}
+
+{#if traceOpen}
+  <Modal title={t(lang, 'traceTitle')} onclose={() => (traceOpen = null)} {lang}>
+    {#if traceBusy}
+      <p class="hint">{t(lang, 'traceLoading')}</p>
+    {:else if !traceData}
+      <p class="hint">{t(lang, 'traceEmpty')}</p>
+    {:else}
+      {@const d = traceData}
+      {@const out = d.outcome}
+      <div class="trace-flow" style="display:flex;flex-direction:column;gap:10px">
+        <section>
+          <div class="lbl">{t(lang, 'traceEntry')}</div>
+          {#if d.event}
+            <div class="row" style="gap:6px;flex-wrap:wrap">
+              <span class="chip">{d.event.Source}</span>
+              <span class="chip">{d.event.Type}</span>
+              <span class="chip">{d.event.Severity}</span>
+              {#if d.event.SourceRef}<span class="mono" style="font-size:11px">{d.event.SourceRef}</span>{/if}
+              <span class="muted mono" style="font-size:11px">{d.event.ID}</span>
+            </div>
+          {:else}
+            <p class="muted" style="font-size:12px">{t(lang, 'traceEmpty')}</p>
+          {/if}
+        </section>
+        <section>
+          <div class="lbl">{t(lang, 'traceGates')}</div>
+          {#if out}
+            <div class="row" style="gap:6px;flex-wrap:wrap">
+              <span class="chip {out.outcome === 'dropped' ? '' : 'accent'}" style={out.outcome === 'dropped' ? 'border-color:var(--warn)' : ''}>
+                {out.outcome === 'dropped' ? t(lang, 'traceSuppressed') : out.outcome} · {out.gate || '-'}
+              </span>
+              {#if out.reason}<span class="muted" style="font-size:12px">{out.reason}</span>{/if}
+            </div>
+          {:else}
+            <p class="muted" style="font-size:12px">—</p>
+          {/if}
+        </section>
+        <section>
+          <div class="lbl">{t(lang, 'traceRule')}</div>
+          {#if d.rule}
+            <div class="row" style="gap:6px;flex-wrap:wrap">
+              <span class="chip accent">#{d.rule.ID} · {d.rule.Name}</span>
+              {#each d.rule.Channels ?? [] as ch}<span class="chip">{ch}</span>{/each}
+              {#each d.rule.EscalateTo ?? [] as ch}<span class="chip" style="border-style:dashed">{ch} ↑</span>{/each}
+            </div>
+          {:else}
+            <p class="muted" style="font-size:12px">—</p>
+          {/if}
+        </section>
+        <section>
+          <div class="lbl">{t(lang, 'traceNotify')}</div>
+          <div class="row" style="gap:6px;flex-wrap:wrap">
+            <span class="chip">{pascal(d.notification, 'Severity')}</span>
+            <span>{pascal(d.notification, 'Title')}</span>
+            {#if pascal(d.notification, 'Escalated')}<span class="chip accent">{t(lang, 'traceEscalation')}</span>{/if}
+            {#if pascal(d.notification, 'AIStatus')}<span class="chip">{pascal(d.notification, 'AIStatus')}</span>{/if}
+          </div>
+        </section>
+        <section>
+          <div class="lbl">{t(lang, 'traceDeliveries')}</div>
+          {#if (d.deliveries ?? []).length}
+            {#each d.deliveries as dl (dl.ID)}
+              <div class="row" style="gap:6px;font-size:12px">
+                <span class="dot {delivClass(dl.Status)}"></span>
+                <span class="mono">{dl.ChannelName}</span>
+                <span class="chip">{dl.Status}</span>
+                <span class="muted">×{dl.Attempt}</span>
+                {#if dl.Error}<span class="muted" style="font-size:11px">{dl.Error}</span>{/if}
+              </div>
+            {/each}
+          {:else}
+            <p class="muted" style="font-size:12px">—</p>
+          {/if}
+        </section>
+        {#if (d.recipients ?? []).length}
+          <section>
+            <div class="lbl">{t(lang, 'traceRecipients')}</div>
+            {#each d.recipients as r (r.ID)}
+              <div class="row" style="gap:6px;font-size:12px">
+                <span class="chip">{r.SubscriptionName || ('#' + r.SubscriptionID)}</span>
+                <span class="chip">{r.Outcome}</span>
+              </div>
+            {/each}
+          </section>
+        {/if}
+        {#if (d.escalations ?? []).length}
+          <section>
+            <div class="lbl">{t(lang, 'traceEscalation')}</div>
+            {#each d.escalations as es (es.ID)}
+              <div class="row" style="gap:6px;font-size:12px">
+                <span class="chip">{es.DedupKey}</span>
+                <span class="chip">{es.Fired ? t(lang, 'traceEscalation') : es.Cancelled ? t(lang, 'disabled') : 'pending'}</span>
+                <span class="muted">due {absTime(es.DueAt)}</span>
+              </div>
+            {/each}
+          </section>
+        {/if}
+        {#if d.trace_id}
+          <section>
+            <div class="lbl">{t(lang, 'traceIdLabel')}</div>
+            <div class="row" style="gap:8px">
+              <code class="mono" style="font-size:12px;word-break:break-all">{d.trace_id}</code>
+              <button class="sm" onclick={() => copyTrace(d.trace_id)}><Icon name="copy" size={12} /></button>
+            </div>
+          </section>
+        {/if}
       </div>
     {/if}
   </Modal>

@@ -125,3 +125,17 @@ func TestBeatRecoveryFullBusRestoresAlerted(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, store.HeartbeatAlerted, w.State, "refused resolved event keeps alerted state for retry")
 }
+
+// #125: WithHook surfaces beat state transitions (ok / recovered) to SSE.
+func TestBeatHookStates(t *testing.T) {
+	h, db, _ := setup(t)
+	var states []string
+	h.WithHook(func(source, state string) { states = append(states, source+":"+state) })
+	rr := post(h, "/api/ingest/heartbeat/tok-beat-000001")
+	require.Equal(t, http.StatusOK, rr.Code)
+	require.Equal(t, []string{"mibee-nvr:ok"}, states)
+	require.NoError(t, db.SetHeartbeatState(context.Background(), 1, store.HeartbeatAlerted))
+	rr = post(h, "/api/ingest/heartbeat/tok-beat-000001")
+	require.Equal(t, http.StatusOK, rr.Code)
+	require.Equal(t, []string{"mibee-nvr:ok", "mibee-nvr:recovered"}, states)
+}

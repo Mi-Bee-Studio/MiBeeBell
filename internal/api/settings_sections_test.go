@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -284,4 +285,78 @@ func TestDigestTestEndpointReportsOutcome(t *testing.T) {
 	require.Equal(t, http.StatusOK, w.Code)
 	assert.Equal(t, "skipped", got["status"])
 	assert.Equal(t, "no_channel", got["reason"])
+}
+
+// #116: enrich.disabled round-trips both directions (was dropped by the DTO,
+// resurrecting disabled external enrichers on the next restart) and masked
+// credentials survive provider/enricher renames via stable id / endpoint match.
+func TestSettingsAIEnrichDisabledAndRenameKeepSecrets(t *testing.T) {
+	mux, token, cfgPath := newSettingsAPI(t)
+	put := `{"ai":{"daily_budget":50,"providers":[
+	  {"id":"p1","name":"ds","base_url":"https://api.deepseek.com/v1","api_key":"real-key-p1","model":"m1"}]},
+	  "enrich":[
+	  {"id":"e1","name":"tagger","url":"http://127.0.0.1:9/e","headers":{"Authorization":"Bearer real-h1"},"timeout_seconds":5,"stage":"pre_dispatch","disabled":true}]}`
+	w, _ := sectionReq(t, mux, token, http.MethodPut, "/api/v1/settings/ai", put)
+	require.Equal(t, http.StatusOK, w.Code)
+
+	_, got := sectionReq(t, mux, token, http.MethodGet, "/api/v1/settings/ai", "")
+	assert.Equal(t, true, got["enrich"].([]any)[0].(map[string]any)["disabled"], "disabled visible in GET")
+	ai := got["ai"].(map[string]any)
+	prov := ai["providers"].([]any)[0].(map[string]any)
+	assert.Equal(t, "p1", prov["id"])
+	assert.Equal(t, "***", prov["api_key"])
+
+	// rename provider (id kept) + enricher (id kept) echoing masked secrets
+	put2 := `{"ai":{"daily_budget":50,"providers":[
+	  {"id":"p1","name":"ds-renamed","base_url":"https://api.deepseek.com/v1","api_key":"***","model":"m1"}]},
+	  "enrich":[
+	  {"id":"e1","name":"tagger-renamed","url":"http://127.0.0.1:9/e","headers":{"Authorization":"***"},"timeout_seconds":5,"stage":"pre_dispatch","disabled":true}]}`
+	w, _ = sectionReq(t, mux, token, http.MethodPut, "/api/v1/settings/ai", put2)
+	require.Equal(t, http.StatusOK, w.Code)
+	raw, err := os.ReadFile(cfgPath)
+	require.NoError(t, err)
+	assert.Contains(t, string(raw), "real-key-p1", "provider secret survives rename via stable id")
+	assert.Contains(t, string(raw), "real-h1", "enrich header secret survives rename via stable id")
+	assert.Contains(t, string(raw), "disabled: true", "disabled enricher stays disabled after save")
+	assert.Contains(t, string(raw), "ds-renamed")
+
+	// rename WITHOUT an id: fallback matches old provider by base_url+model
+	put3 := `{"ai":{"daily_budget":50,"providers":[
+	  {"name":"ds-third","base_url":"https://api.deepseek.com/v1","api_key":"***","model":"m1"}]},"enrich":[]}`
+	w, _ = sectionReq(t, mux, token, http.MethodPut, "/api/v1/settings/ai", put3)
+	require.Equal(t, http.StatusOK, w.Code)
+	raw, err = os.ReadFile(cfgPath)
+	require.NoError(t, err)
+	assert.Contains(t, string(raw), "real-key-p1", "hidden provider rename without id still preserves the secret")
+}
+
+// #116: concurrent settings PUTs and digest/render reads stay race-free
+// (run under -race in CI) and never lose an update.
+func TestConcurrentSettingsWrites(t *testing.T) {
+	mux, token, cfgPath := newSettingsAPI(t)
+	var wg sync.WaitGroup
+	bodies := []struct{ path, body string }{
+		{"/api/v1/settings/render", `{"default_lang":"en-US","timezone":"UTC"}`},
+		{"/api/v1/settings/digest", `{"enabled":false,"hour":7,"channels":[],"min_count":1}`},
+		{"/api/v1/settings/retention", `{"events":"14d","notifications":"60d","deliveries":"14d","stale_sources":"14d"}`},
+		{"/api/v1/settings/health-check", `{"enabled":false,"interval_seconds":600,"timeout_seconds":10}`},
+	}
+	for round := 0; round < 3; round++ {
+		for _, b := range bodies {
+			wg.Add(1)
+			go func(path, body string) {
+				defer wg.Done()
+				w, _ := sectionReq(t, mux, token, http.MethodPut, path, body)
+				assert.Equal(t, http.StatusOK, w.Code)
+			}(b.path, b.body)
+		}
+	}
+	wg.Wait()
+	raw, err := os.ReadFile(cfgPath)
+	require.NoError(t, err)
+	assert.Contains(t, string(raw), "en-US")
+	assert.Contains(t, string(raw), "14d")
+	st, err := os.Stat(cfgPath)
+	require.NoError(t, err)
+	assert.Equal(t, os.FileMode(0o600), st.Mode().Perm())
 }

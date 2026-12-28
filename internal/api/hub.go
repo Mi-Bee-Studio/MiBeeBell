@@ -54,6 +54,14 @@ func (h *Hub) Publish(kind string, payload any) {
 	h.mu.Unlock()
 }
 
+// Seq returns the latest published sequence id (used by clients that
+// want to start live-only without replaying the ring, #120).
+func (h *Hub) Seq() uint64 {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.seq
+}
+
 // Replay returns ring events with id > after.
 func (h *Hub) Replay(after uint64) []hubEvent {
 	h.mu.Lock()

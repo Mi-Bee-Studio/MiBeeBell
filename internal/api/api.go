@@ -57,6 +57,7 @@ type Handler struct {
 	federationSitesFn  func() ([]config.FederationSite, []federation.SiteStatus)
 	onSilenceFederated func(op string, s store.Silence)
 	outcomesFn         func() []pipeline.Outcome // recent pipeline verdicts (setup self-test diagnosis, #108)
+	cfgMu              *sync.RWMutex             // guards baseCfg against settings PUTs vs background readers (#116)
 }
 
 // Config assembles the handler.
@@ -80,16 +81,21 @@ type Config struct {
 	FederationSites    func() ([]config.FederationSite, []federation.SiteStatus) // site registry + push statuses (aggregator; nil = sites endpoint reports none)
 	OnSilenceFederated func(op string, s store.Silence)                          // outbound push hook for federated silences
 	Outcomes           func() []pipeline.Outcome                                 // recent pipeline outcomes (#108)
+	CfgMu              *sync.RWMutex                                             // optional shared lock for BaseCfg hot reads (#116)
 }
 
 // New builds the handler.
 func New(cfg Config) *Handler {
+	mu := cfg.CfgMu
+	if mu == nil {
+		mu = &sync.RWMutex{}
+	}
 	return &Handler{db: cfg.DB, auth: cfg.Auth, hub: cfg.Hub, password: cfg.Password,
 		onReload: cfg.OnReload, onSilenceChange: cfg.OnSilenceChange, meshStatusFn: cfg.MeshStatus,
 		aiStatusFn: cfg.AIStatus, aiQueryFn: cfg.AIQuery, querySessions: cfg.QuerySessions, aiCorrelateFn: cfg.AICorrelate, ingestTokensReg: cfg.IngestTokens,
 		baseCfg: cfg.BaseCfg, cfgPath: cfg.CfgPath, loginLimiter: newLoginLimiter(), digestTick: cfg.DigestTick,
 		identity: cfg.Identity, federationSitesFn: cfg.FederationSites, onSilenceFederated: cfg.OnSilenceFederated,
-		outcomesFn: cfg.Outcomes}
+		outcomesFn: cfg.Outcomes, cfgMu: mu}
 }
 
 // Register mounts everything under mux.
@@ -350,7 +356,9 @@ func (h *Handler) setupPassword(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	h.password = hash
+	h.cfgMu.Lock()
 	h.baseCfg.Auth.PasswordHash = hash
+	h.cfgMu.Unlock()
 	if h.auth != nil {
 		h.auth.Reset(hash) // arm the signing key before issuing tokens
 	}
@@ -543,6 +551,7 @@ func (h *Handler) rules(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		h.reload()
+		h.configChanged("rules", "created", rl.ID, rl.Name)
 		writeJSON(w, http.StatusCreated, rl)
 	default:
 		writeErr(w, http.StatusMethodNotAllowed, "method", "GET/POST only")
@@ -580,6 +589,7 @@ func (h *Handler) rulesByID(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		h.reload()
+		h.configChanged("rules", "updated", rl.ID, rl.Name)
 		writeJSON(w, http.StatusOK, rl)
 	case http.MethodDelete:
 		if err := h.db.DeleteRule(r.Context(), id); err != nil {
@@ -587,6 +597,7 @@ func (h *Handler) rulesByID(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		h.reload()
+		h.configChanged("rules", "deleted", id, "")
 		writeJSON(w, http.StatusOK, map[string]string{"status": "deleted"})
 	default:
 		if rest == "" && r.Method == http.MethodGet {
@@ -758,6 +769,7 @@ func (h *Handler) channels(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		h.reload()
+		h.configChanged("channels", "created", c.ID, c.Name)
 		c.ConfigJSON = maskConfig(c.ConfigJSON)
 		writeJSON(w, http.StatusCreated, c)
 	default:
@@ -806,6 +818,7 @@ func (h *Handler) channelsByID(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		h.reload()
+		h.configChanged("channels", "updated", c.ID, c.Name)
 		c.ConfigJSON = maskConfig(c.ConfigJSON)
 		writeJSON(w, http.StatusOK, c)
 	case http.MethodDelete:
@@ -814,6 +827,7 @@ func (h *Handler) channelsByID(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		h.reload()
+		h.configChanged("channels", "deleted", id, "")
 		writeJSON(w, http.StatusOK, map[string]string{"status": "deleted"})
 	default:
 		writeErr(w, http.StatusMethodNotAllowed, "method", "PUT/DELETE only")
@@ -981,6 +995,8 @@ func (h *Handler) silences(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, http.StatusInternalServerError, "db", err.Error())
 			return
 		}
+		h.configChanged("silences", "upsert", s.ID, "")
+		h.publish("silence", map[string]any{"action": "upsert", "silence": s})
 		if h.onSilenceChange != nil {
 			h.onSilenceChange("upsert", *s)
 		}
@@ -1009,6 +1025,8 @@ func (h *Handler) silencesByID(w http.ResponseWriter, r *http.Request) {
 		statusAndWrite(w, err)
 		return
 	}
+	h.configChanged("silences", "delete", id, "")
+	h.publish("silence", map[string]any{"action": "delete", "id": id})
 	if h.onSilenceChange != nil && deleted != nil {
 		h.onSilenceChange("delete", *deleted)
 	}
@@ -1082,8 +1100,17 @@ func (h *Handler) stream(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-cache")
 	w.Header().Set("Connection", "keep-alive")
 
+	// Cursor: standard Last-Event-ID header, or the query fallback the
+	// frontend uses because rebuilding an EventSource never sends the header.
+	// "latest" = live-only: skip the replay ring on first connect (#120).
 	after := uint64(0)
-	if v, err := strconv.ParseUint(r.Header.Get("Last-Event-ID"), 10, 64); err == nil {
+	rawLast := r.Header.Get("Last-Event-ID")
+	if rawLast == "" {
+		rawLast = r.URL.Query().Get("last_event_id")
+	}
+	if rawLast == "latest" {
+		after = h.hub.Seq()
+	} else if v, err := strconv.ParseUint(rawLast, 10, 64); err == nil {
 		after = v
 	}
 	// a comment first puts body bytes on the wire at once: a buffering
@@ -1126,6 +1153,21 @@ func (h *Handler) reload() {
 	}
 }
 
+// publish emits a hub event when the SSE hub is wired (tests may omit it).
+func (h *Handler) publish(kind string, payload any) {
+	if h.hub != nil {
+		h.hub.Publish(kind, payload)
+	}
+}
+
+// configChanged broadcasts a configuration mutation so the live topology
+// graph refreshes immediately instead of waiting for its 120s poll (#125).
+func (h *Handler) configChanged(section, action string, id int64, name string) {
+	h.publish("config", map[string]any{
+		"section": section, "action": action, "id": id, "name": name, "at": time.Now().UnixMilli(),
+	})
+}
+
 func statusAndWrite(w http.ResponseWriter, err error) {
 	if errors.Is(err, sql.ErrNoRows) {
 		writeErr(w, http.StatusNotFound, "not_found", "no such row")
@@ -1165,6 +1207,10 @@ func (h *Handler) notificationsByID(w http.ResponseWriter, r *http.Request) {
 	id, action, _ := strings.Cut(rest, "/")
 	if id == "" {
 		writeErr(w, http.StatusBadRequest, "bad_id", "notification id required")
+		return
+	}
+	if action == "trace" {
+		h.notificationTrace(w, r, id)
 		return
 	}
 	if action != "read" || r.Method != http.MethodPost {
