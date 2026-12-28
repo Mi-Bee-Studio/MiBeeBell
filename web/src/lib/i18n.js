@@ -489,10 +489,10 @@ const dict = {
     aiOff: '未配置任何 AI——通知走纯规则管道。',
     // flow graph (notification center + scoped embeds)
     flowTitle: '数据流',
-    flowSub: '入口 → 路由 → 渠道，实时',
-    flowSubRules: '每条路由关联的入口与渠道，实时',
-    flowSubChannels: '各渠道关联的路由与入口，实时',
-    flowSources: '入口',
+    flowSub: '来源 → 路由 → 渠道，实时',
+    flowSubRules: '每条路由关联的来源与渠道，实时',
+    flowSubChannels: '各渠道关联的路由与来源，实时',
+    flowSources: '来源',
     flowRules: '路由',
     flowChannels: '渠道',
     flowCollapseTier: '折叠这一层',
@@ -511,7 +511,7 @@ const dict = {
     flowAI: 'AI 分诊',
     flowAIDegraded: '降级',
     flowAIBudget: 'tier-2 预算',
-    flowAria3D: '三维数据流图——入口、路由与渠道的实时流动',
+    flowAria3D: '三维数据流图——来源、路由与渠道的实时流动',
     ariaLift: '解除静默',
     // settings: cluster section (moved from its own page)
     clusterSection: '集群（高可用）',
