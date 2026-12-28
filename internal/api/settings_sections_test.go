@@ -79,15 +79,13 @@ func TestSettingsIngestPreservesLists(t *testing.T) {
 	seed := string(raw) + "\ningest:\n  webhook_tokens:\n    - token: keep-me-123\n      default_source: mibee-steward\n  alertmanager: true\n"
 	require.NoError(t, os.WriteFile(cfgPath, []byte(seed), 0o600))
 
-	w, got := sectionReq(t, mux, token, http.MethodPut, "/api/v1/settings/ingest",
-		`{"alertmanager":true,"pagerduty":true,"simple":false,"grafana":false,"bark_compat":true}`)
+	w, got := sectionReq(t, mux, token, http.MethodPut, "/api/v1/settings/ingest", `{}`)
 	require.Equal(t, http.StatusOK, w.Code)
 	assert.Equal(t, true, got["restart_required"])
 
 	after, err := os.ReadFile(cfgPath)
 	require.NoError(t, err)
 	assert.Contains(t, string(after), "keep-me-123", "webhook 令牌列表不被清掉")
-	assert.Contains(t, string(after), "pagerduty: true")
 }
 
 // render + retention: validation rejects garbage; good values persist.

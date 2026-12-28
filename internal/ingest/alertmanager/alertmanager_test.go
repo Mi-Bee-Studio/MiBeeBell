@@ -1,10 +1,6 @@
 package alertmanager
 
 import (
-	"bytes"
-	"net/http"
-	"net/http/httptest"
-	"sync"
 	"testing"
 	"time"
 
@@ -13,21 +9,11 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-type recorder struct {
-	mu     sync.Mutex
-	events []*bellapi.Event
-}
-
-func (r *recorder) Publish(ev *bellapi.Event) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	r.events = append(r.events, ev)
-}
-
-func (r *recorder) all() []*bellapi.Event {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	return append([]*bellapi.Event(nil), r.events...)
+func parse(t *testing.T, payload string) []*bellapi.Event {
+	t.Helper()
+	events, err := Parse([]byte(payload), "bell-a", time.Unix(0, 0).UTC())
+	require.NoError(t, err)
+	return events
 }
 
 const firingPayload = `{
@@ -68,14 +54,7 @@ const resolvedPayload = `{
 }`
 
 func TestFiringGroupProducesOneEventPerAlert(t *testing.T) {
-	rec := &recorder{}
-	h := New(rec, "bell-a")
-	req := httptest.NewRequest(http.MethodPost, "/api/ingest/alertmanager", bytes.NewBufferString(firingPayload))
-	w := httptest.NewRecorder()
-	h.ServeHTTP(w, req)
-
-	require.Equal(t, http.StatusAccepted, w.Code)
-	events := rec.all()
+	events := parse(t, firingPayload)
 	require.Len(t, events, 2)
 
 	first := events[0]
@@ -96,15 +75,9 @@ func TestFiringGroupProducesOneEventPerAlert(t *testing.T) {
 }
 
 func TestResolvedPairsByDedupKey(t *testing.T) {
-	rec := &recorder{}
-	h := New(rec, "bell-a")
+	events := parse(t, firingPayload)
+	events = append(events, parse(t, resolvedPayload)...)
 
-	firing := httptest.NewRequest(http.MethodPost, "/api/ingest/alertmanager", bytes.NewBufferString(firingPayload))
-	h.ServeHTTP(httptest.NewRecorder(), firing)
-	resolved := httptest.NewRequest(http.MethodPost, "/api/ingest/alertmanager", bytes.NewBufferString(resolvedPayload))
-	h.ServeHTTP(httptest.NewRecorder(), resolved)
-
-	events := rec.all()
 	require.Len(t, events, 3)
 	last := events[2]
 	assert.True(t, last.IsResolved())
@@ -120,20 +93,12 @@ func TestSeverityMapping(t *testing.T) {
 }
 
 func TestErrors(t *testing.T) {
-	rec := &recorder{}
-	h := New(rec, "bell-a")
+	_, err := Parse([]byte(`nope`), "bell-a", time.Now())
+	require.Error(t, err)
 
-	req := httptest.NewRequest(http.MethodGet, "/api/ingest/alertmanager", nil)
-	w := httptest.NewRecorder()
-	h.ServeHTTP(w, req)
-	assert.Equal(t, http.StatusMethodNotAllowed, w.Code)
-
-	req = httptest.NewRequest(http.MethodPost, "/api/ingest/alertmanager", bytes.NewBufferString(`nope`))
-	w = httptest.NewRecorder()
-	h.ServeHTTP(w, req)
-	assert.Equal(t, http.StatusBadRequest, w.Code)
-
-	assert.Empty(t, rec.all())
+	events, err := Parse([]byte(`{"alerts":[]}`), "bell-a", time.Now())
+	require.NoError(t, err, "an empty alerts array is valid")
+	assert.Empty(t, events)
 }
 
 func TestBuildEventEndsAtFallback(t *testing.T) {

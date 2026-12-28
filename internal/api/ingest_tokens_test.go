@@ -149,3 +149,41 @@ func TestIngestTokensLifecycle(t *testing.T) {
 type dropPublisher struct{}
 
 func (dropPublisher) Publish(*bellapi.Event) {}
+
+// per-token protocol sets: create defaults to webhook-only (the MiBee
+// internal envelope), unknown protocol keys are dropped, the registry
+// re-keys hot on PUT, and the JWT-gated reveal endpoint returns the full
+// value for rows whose create-time one-shot display is long gone.
+func TestIngestTokenProtocolsAndReveal(t *testing.T) {
+	mux, reg := tokensMux(t)
+
+	w, created := tokensRequest(t, mux, http.MethodPost, "/api/v1/ingest-tokens",
+		`{"name":"mibee-x","token":"tok-proto-a-0001","default_source":"mibee"}`)
+	require.Equal(t, http.StatusCreated, w.Code)
+	assert.Equal(t, []any{"webhook"}, created["protocols"], "缺省只启用内部信封协议")
+
+	w2, created2 := tokensRequest(t, mux, http.MethodPost, "/api/v1/ingest-tokens",
+		`{"name":"ops","token":"tok-proto-b-0002","protocols":["grafana","bogus","dingtalk","grafana"]}`)
+	require.Equal(t, http.StatusCreated, w2.Code)
+	assert.Equal(t, []any{"grafana", "dingtalk"}, created2["protocols"], "未知键丢弃、去重保序")
+
+	entry, ok := reg.FullEntry("tok-proto-b-0002")
+	require.True(t, ok)
+	assert.Equal(t, []string{"grafana", "dingtalk"}, entry.Protocols, "注册表热生效")
+
+	// update the protocol set (hot), then PUT without protocols keeps it
+	w3, _ := tokensRequest(t, mux, http.MethodPut, "/api/v1/ingest-tokens/2",
+		`{"name":"ops","protocols":["webhook","grafana"]}`)
+	require.Equal(t, http.StatusOK, w3.Code)
+	entry, _ = reg.FullEntry("tok-proto-b-0002")
+	assert.Equal(t, []string{"webhook", "grafana"}, entry.Protocols)
+	w4, _ := tokensRequest(t, mux, http.MethodPut, "/api/v1/ingest-tokens/2", `{"name":"ops"}`)
+	require.Equal(t, http.StatusOK, w4.Code)
+	entry, _ = reg.FullEntry("tok-proto-b-0002")
+	assert.Equal(t, []string{"webhook", "grafana"}, entry.Protocols, "缺省 protocols = 保持原集合")
+
+	// reveal: full token, only through the authed management surface
+	w5, rev := tokensRequest(t, mux, http.MethodPost, "/api/v1/ingest-tokens/1/reveal", "")
+	require.Equal(t, http.StatusOK, w5.Code)
+	assert.Equal(t, "tok-proto-a-0001", rev["token"])
+}

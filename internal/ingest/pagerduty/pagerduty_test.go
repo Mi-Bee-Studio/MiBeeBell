@@ -1,28 +1,20 @@
 package pagerduty
 
 import (
-	"context"
-	"encoding/json"
-	"net/http"
-	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/Mi-Bee-Studio/MiBeeBell/pkg/bellapi"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
-type captureBus struct{ events []*bellapi.Event }
-
-func (b *captureBus) Publish(ev *bellapi.Event) { b.events = append(b.events, ev) }
-
-func serve(t *testing.T, payload string) (*captureBus, *httptest.ResponseRecorder) {
+func parse(t *testing.T, payload string) (*bellapi.Event, string) {
 	t.Helper()
-	bus := &captureBus{}
-	rec := httptest.NewRecorder()
-	req := httptest.NewRequest(http.MethodPost, "/api/ingest/pagerduty", strings.NewReader(payload))
-	New(bus, "node1").ServeHTTP(rec, req)
-	return bus, rec
+	ev, dedupKey, err := Parse([]byte(payload), "node1", time.Unix(0, 0).UTC())
+	require.NoError(t, err)
+	return ev, dedupKey
 }
 
 var triggerPayload = `{
@@ -42,21 +34,10 @@ var triggerPayload = `{
 }`
 
 func TestTriggerMapping(t *testing.T) {
-	bus, rec := serve(t, triggerPayload)
-	if rec.Code != http.StatusAccepted {
-		t.Fatalf("status = %d", rec.Code)
+	ev, dedupKey := parse(t, triggerPayload)
+	if dedupKey != "db-disk-90" {
+		t.Errorf("returned dedup_key = %s", dedupKey)
 	}
-	var resp map[string]any
-	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
-		t.Fatal(err)
-	}
-	if resp["status"] != "success" || resp["dedup_key"] != "db-disk-90" {
-		t.Errorf("pd-compatible response shape wrong: %v", resp)
-	}
-	if len(bus.events) != 1 {
-		t.Fatalf("events = %d", len(bus.events))
-	}
-	ev := bus.events[0]
 	if ev.Source != "pagerduty" || ev.Type != "pd.trigger" {
 		t.Errorf("source/type = %s/%s", ev.Source, ev.Type)
 	}
@@ -90,12 +71,8 @@ func TestTriggerMapping(t *testing.T) {
 }
 
 func TestResolvePairsWithTrigger(t *testing.T) {
-	bus, rec := serve(t, `{"routing_key":"rk123","dedup_key":"db-disk-90",
+	ev, _ := parse(t, `{"routing_key":"rk123","dedup_key":"db-disk-90",
 		"event_action":"resolve","payload":{"summary":"Disk usage back to normal","source":"db-server-1","severity":"critical"}}`)
-	if rec.Code != http.StatusAccepted {
-		t.Fatalf("status = %d", rec.Code)
-	}
-	ev := bus.events[0]
 	if ev.ResolvedAt == nil {
 		t.Error("resolve must set ResolvedAt")
 	}
@@ -108,9 +85,8 @@ func TestResolvePairsWithTrigger(t *testing.T) {
 }
 
 func TestAcknowledgeIsInfoTagged(t *testing.T) {
-	bus, _ := serve(t, `{"routing_key":"rk","dedup_key":"x","event_action":"acknowledge",
+	ev, _ := parse(t, `{"routing_key":"rk","dedup_key":"x","event_action":"acknowledge",
 		"payload":{"summary":"someone is on it","severity":"critical"}}`)
-	ev := bus.events[0]
 	if ev.Severity != "info" {
 		t.Errorf("ack severity = %s, want info (visible but not noisy)", ev.Severity)
 	}
@@ -121,28 +97,18 @@ func TestAcknowledgeIsInfoTagged(t *testing.T) {
 
 func TestValidation(t *testing.T) {
 	cases := []struct {
-		name, payload, code string
+		name, payload, wantErr string
 	}{
-		{"missing action", `{"payload":{"summary":"x"}}`, "missing_action"},
-		{"bad action", `{"event_action":"explode","payload":{"summary":"x"}}`, "bad_action"},
-		{"missing summary on trigger", `{"event_action":"trigger","payload":{"source":"s"}}`, "missing_summary"},
-		{"not json", `nonsense`, "bad_json"},
+		{"missing action", `{"payload":{"summary":"x"}}`, "event_action is required"},
+		{"bad action", `{"event_action":"explode","payload":{"summary":"x"}}`, "unknown event_action"},
+		{"missing summary on trigger", `{"event_action":"trigger","payload":{"source":"s"}}`, "payload.summary is required"},
+		{"not json", `nonsense`, "invalid character"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			_, rec := serve(t, tc.payload)
-			if rec.Code != http.StatusBadRequest {
-				t.Fatalf("status = %d, want 400", rec.Code)
-			}
-			var e struct {
-				Error struct {
-					Code string `json:"code"`
-				} `json:"error"`
-			}
-			_ = json.Unmarshal(rec.Body.Bytes(), &e)
-			if e.Error.Code != tc.code {
-				t.Errorf("code = %s, want %s", e.Error.Code, tc.code)
-			}
+			_, _, err := Parse([]byte(tc.payload), "node1", time.Now())
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), tc.wantErr)
 		})
 	}
 }
@@ -165,5 +131,4 @@ func TestBuildEventSyntheticDedupAndSeverityDefault(t *testing.T) {
 	if ev.DedupKey != "pagerduty//weird severity" {
 		t.Errorf("synthetic dedup key = %q", ev.DedupKey)
 	}
-	_ = context.Background()
 }

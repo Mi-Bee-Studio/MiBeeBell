@@ -18,6 +18,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"strconv"
@@ -100,35 +101,23 @@ type envelope struct {
 	Msg  string `json:"msg"`
 }
 
-func writeEnvelope(w http.ResponseWriter, code int, msg string) {
+// WriteEnvelope answers in the Feishu response envelope ({"code","msg"},
+// always HTTP 200) — exported for the universal /hook entry so its feishu
+// protocol replies exactly like the platform.
+func WriteEnvelope(w http.ResponseWriter, code int, msg string) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK) // Feishu answers HTTP 200 with a code
 	_ = json.NewEncoder(w).Encode(envelope{Code: code, Msg: msg})
 }
 
-// ServeHTTP answers POST /api/ingest/feishu-bot/{token}.
-func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	token, ok := h.mount.Gate(w, r, "feishu-bot")
-	if !ok {
-		return
-	}
-	_, botSecret, _ := h.mount.Entries.Entry(token)
-	raw, err := io.ReadAll(io.LimitReader(r.Body, botcompat.MaxBodyBytes))
-	if err != nil {
-		writeEnvelope(w, codeInvalidJSON, "read body: "+err.Error())
-		return
-	}
-	if botSecret != "" && !h.verifySignHeaders(botSecret, r, raw) {
-		metrics.IngestRejected.WithLabelValues("feishu_bad_sign").Inc()
-		writeEnvelope(w, codeBadSign, "invalid sign")
-		return
-	}
+// Decode extracts title/body/tags from a Feishu robot payload (exported for
+// the universal /hook entry). Payload-level problems return a
+// *botcompat.PayloadError carrying the platform envelope code.
+func Decode(raw []byte) (string, string, map[string]string, error) {
 	var p payload
 	if err := json.Unmarshal(raw, &p); err != nil {
-		writeEnvelope(w, codeInvalidJSON, "body must be a Feishu robot JSON object: "+err.Error())
-		return
+		return "", "", nil, &botcompat.PayloadError{Code: codeInvalidJSON, Message: "body must be a Feishu robot JSON object: " + err.Error()}
 	}
-
 	var text string
 	var title string
 	tags := map[string]string{"feishu.msg_type": p.MsgType}
@@ -181,24 +170,61 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		text = strings.Join(parts, "\n")
 	default:
 		metrics.IngestRejected.WithLabelValues("feishu_bad_msgtype").Inc()
-		writeEnvelope(w, codeBadMsgType, "unsupported msg_type: "+p.MsgType)
-		return
+		return "", "", nil, &botcompat.PayloadError{Code: codeBadMsgType, Message: "unsupported msg_type: " + p.MsgType}
 	}
 	if strings.TrimSpace(text) == "" {
 		metrics.IngestRejected.WithLabelValues("feishu_empty_content").Inc()
-		writeEnvelope(w, codeBadMsgType, "empty content")
+		return "", "", nil, &botcompat.PayloadError{Code: codeBadMsgType, Message: "empty content"}
+	}
+	title, text = botcompat.SplitTitleBody(text)
+	return title, text, tags, nil
+}
+
+// DecodeJSONErr reports whether err is a decode failure caused by an
+// unparseable body (as opposed to a bad msg_type), so callers can pick the
+// envelope code without knowing the platform's numbering.
+func DecodeJSONErr(err error) bool {
+	var pe *botcompat.PayloadError
+	return errors.As(err, &pe) && pe.Code == codeInvalidJSON
+}
+
+// ServeHTTP answers POST /api/ingest/feishu-bot/{token}.
+func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	token, ok := h.mount.Gate(w, r, "feishu-bot")
+	if !ok {
 		return
 	}
-
-	title, text = botcompat.SplitTitleBody(text)
+	_, botSecret, _ := h.mount.Entries.Entry(token)
+	raw, err := io.ReadAll(io.LimitReader(r.Body, botcompat.MaxBodyBytes))
+	if err != nil {
+		WriteEnvelope(w, codeInvalidJSON, "read body: "+err.Error())
+		return
+	}
+	if botSecret != "" && !VerifySignHeaders(botSecret, r, raw, h.mount.Now()) {
+		metrics.IngestRejected.WithLabelValues("feishu_bad_sign").Inc()
+		WriteEnvelope(w, codeBadSign, "invalid sign")
+		return
+	}
+	title, text, tags, err := Decode(raw)
+	if err != nil {
+		var pe *botcompat.PayloadError
+		if errors.As(err, &pe) {
+			WriteEnvelope(w, pe.Code, pe.Message)
+			return
+		}
+		WriteEnvelope(w, codeInvalidJSON, err.Error())
+		return
+	}
 	source := h.sourceFor(token)
 	ev := h.mount.NewEvent(source, "compat.message", title, text, tags, string(raw))
 	h.mount.Bus.Publish(ev)
-	writeEnvelope(w, codeOK, "success")
+	WriteEnvelope(w, codeOK, "success")
 }
 
-// verifySignHeaders extracts the Lark signature headers and verifies.
-func (h *Handler) verifySignHeaders(secret string, r *http.Request, body []byte) bool {
+// VerifySignHeaders verifies the Lark signature trio (X-Lark-Request-
+// Timestamp / -Nonce / -Signature = base64(HMAC-SHA256(ts+"\n"+nonce+"\n"+
+// body, secret))) against secret; exported for the universal /hook entry.
+func VerifySignHeaders(secret string, r *http.Request, body []byte, now time.Time) bool {
 	ts := r.Header.Get("X-Lark-Request-Timestamp")
 	nonce := r.Header.Get("X-Lark-Request-Nonce")
 	sig := r.Header.Get("X-Lark-Signature")
@@ -215,7 +241,7 @@ func (h *Handler) verifySignHeaders(secret string, r *http.Request, body []byte)
 	if ms < 1e12 { // seconds-since-epoch, not milliseconds
 		stamp = ms * 1000
 	}
-	if d := h.mount.Now().Sub(time.UnixMilli(stamp)); d > 300*time.Second || d < -300*time.Second {
+	if d := now.Sub(time.UnixMilli(stamp)); d > 300*time.Second || d < -300*time.Second {
 		return false
 	}
 	mac := hmac.New(sha256.New, []byte(secret))

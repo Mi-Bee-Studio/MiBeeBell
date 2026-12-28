@@ -37,6 +37,17 @@ type Limiter interface {
 // body is either abuse or a misrouted binary upload.
 const MaxBodyBytes = 1 << 20
 
+// PayloadError is a payload-level rejection that must be answered in the
+// platform's own envelope: Code carries the platform's error code (feishu
+// 9xxxx / wecom-dingtalk errcode) and the caller mirrors the platform's
+// response shape so existing senders' error handling keeps working.
+type PayloadError struct {
+	Code    int
+	Message string
+}
+
+func (e *PayloadError) Error() string { return e.Message }
+
 // Mount holds what every compat handler needs; platform packages embed it.
 type Mount struct {
 	Entries EntrySource

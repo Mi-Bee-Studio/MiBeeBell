@@ -1,5 +1,5 @@
 <script>
-  import { api, endSession } from '../lib/api.js';
+  import { api, endSession, appBase } from '../lib/api.js';
   import { t, tf } from '../lib/i18n.js';
   import { toast } from '../lib/toast.js';
   import { parseHeaders, formatHeaders } from '../lib/headers.js';
@@ -16,10 +16,9 @@
   let ai = $state({ daily_budget: 100, cache_ttl_seconds: 600, decision: {}, providers: [] });
   let aiStatus = $state(null); // /api/v1/ai/status snapshot (ADR-032)
   let tokens = $state([]);
-  let editToken = $state(null);    // create-modal state
-  let createdToken = $state(null); // full token, shown once
+  let editToken = $state(null);   // create/edit-modal state
+  let revealed = $state(null);    // full token + URLs (create-time once / row reveal)
   let otel = $state(null);
-  let ingestSw = $state(null);
   let render = $state(null);
   let retention = $state(null);
   let healthchk = $state(null);   // channel probe cadence (P0-2)
@@ -38,9 +37,9 @@
 
   async function load() {
     try {
-      const [s, st, toks, t, i, r, rt, hc, dg, chs] = await Promise.all([
+      const [s, st, toks, t, r, rt, hc, dg, chs] = await Promise.all([
         api.getAISettings(), api.getAIStatus().catch(() => null), api.listIngestTokens().catch(() => null),
-        api.getTelemetrySettings().catch(() => null), api.getIngestSettings().catch(() => null),
+        api.getTelemetrySettings().catch(() => null),
         api.getRenderSettings().catch(() => null), api.getRetentionSettings().catch(() => null),
         api.getHealthCheckSettings().catch(() => null),
         api.getDigestSettings().catch(() => null), api.listChannels().catch(() => null),
@@ -49,7 +48,6 @@
       tokens = toks?.tokens ?? [];
       otel = t ?? { enabled: false, endpoint: '', protocol: 'grpc', insecure: true, headers: {}, sample_ratio: 1 };
       otel._headersText = formatHeaders(otel.headers ?? {});
-      ingestSw = i ?? { alertmanager: false, pagerduty: false, simple: false, grafana: false, bark_compat: false };
       render = r ?? { default_lang: 'zh-CN', timezone: 'Asia/Shanghai' };
       retention = rt ?? { events: '30d', notifications: '90d', deliveries: '30d' };
       healthchk = hc ?? { enabled: false, interval_seconds: 21600, timeout_seconds: 10 };
@@ -192,8 +190,7 @@
         r = await api.putTelemetrySettings({ ...otel, headers, });
         otel._headersText = '';
         await load();
-      } else if (kind === 'ingest') { r = await api.putIngestSettings(ingestSw); }
-      else if (kind === 'healthchk') { r = await api.putHealthCheckSettings(healthchk); }
+      } else if (kind === 'healthchk') { r = await api.putHealthCheckSettings(healthchk); }
       else if (kind === 'digest') { r = await api.putDigestSettings(digest); }
       else if (kind === 'render') { r = await api.putRenderSettings(render); }
       else if (kind === 'retention') { r = await api.putRetentionSettings(retention); }
@@ -204,31 +201,60 @@
 
   // open-time snapshots for the two simple modals (password / token)
   function openPwd() { editPwd = { current: '', next: '', confirm: '' }; modalSnap = sortedStringify(editPwd); }
+  // The nine payload shapes /hook/{token} can decode (internal/ingest/protocol).
+  const PROTOCOLS = ['webhook', 'alertmanager', 'grafana', 'pagerduty', 'simple', 'bark', 'feishu', 'wecom', 'dingtalk'];
   function openToken() {
-    editToken = { name: '', default_source: '', token: '', heartbeat_timeout_s: 0, bot_secret: '', has_bot_secret: false, clear_bot_secret: false };
+    editToken = { name: '', default_source: '', token: '', protocols: ['webhook'], heartbeat_timeout_s: 0, bot_secret: '', has_bot_secret: false, clear_bot_secret: false };
     modalSnap = sortedStringify(editToken);
   }
-  // edit an existing token's metadata (name / source / bot secret / heartbeat
-  // timeout); the token value itself is immutable by design — rotate via
-  // recreate. bot_secret stays out of the editable snapshot: an untouched
-  // field must not silently clear a configured secret, so saveToken omits it
-  // from the PUT body unless the user typed a replacement or ticked clear.
+  // edit an existing token's metadata (name / source / protocols / bot
+  // secret / heartbeat timeout); the token value itself is immutable by
+  // design — rotate via recreate. bot_secret stays out of the editable
+  // snapshot: an untouched field must not silently clear a configured
+  // secret, so saveToken omits it from the PUT body unless the user typed
+  // a replacement or ticked clear. An empty stored protocol set is the
+  // legacy "every protocol" — display the full list for editing.
   function editTokenRow(tk) {
     editToken = {
       id: tk.id, name: tk.name, default_source: tk.default_source || '',
-      token: '', heartbeat_timeout_s: tk.heartbeat?.timeout_s ?? 0,
+      token: '', protocols: tokenProtocols(tk),
+      heartbeat_timeout_s: tk.heartbeat?.timeout_s ?? 0,
       bot_secret: '', has_bot_secret: !!tk.has_bot_secret, clear_bot_secret: false,
     };
     modalSnap = sortedStringify(editToken);
   }
-  // compat robot entry URL (#86) — the address pasted into the sending
-  // system's "robot webhook" configuration box.
-  function compatUrl(kind, token) {
-    return `${location.origin}/api/ingest/${kind}-bot/${token}`;
+  // legacy rows (pre-migration-014) store no protocol set = everything on
+  function tokenProtocols(tk) {
+    return tk.protocols?.length ? tk.protocols : PROTOCOLS;
   }
-  function copyCompat(kind, token) {
-    navigator.clipboard?.writeText(compatUrl(kind, token));
+  function toggleProtocol(p) {
+    editToken.protocols = editToken.protocols.includes(p)
+      ? editToken.protocols.filter((x) => x !== p)
+      : [...editToken.protocols, p];
+  }
+  // ── ingest URLs: the addresses pasted into senders ─────────
+  // One universal hook URL decodes every enabled protocol; the fixed
+  // paths stay as pin-the-protocol fallbacks.
+  function hookUrlOf(token) { return `${appBase()}hook/${encodeURIComponent(token)}`; }
+  function internalUrlOf(token) { return `${appBase()}api/ingest/webhook/${encodeURIComponent(token)}`; }
+  function botUrlOf(kind, token) { return `${appBase()}api/ingest/${kind}-bot/${encodeURIComponent(token)}`; }
+  function heartbeatUrlOf(token) { return `${appBase()}api/ingest/heartbeat/${encodeURIComponent(token)}`; }
+  function copyText(text) {
+    navigator.clipboard?.writeText(text);
     toast.ok(t(lang, 'copied'));
+  }
+  // Create-time one-shot reveal: the fresh token + its URLs, shown once.
+  // Row-level "show URLs" resolves the full value through the JWT-gated
+  // reveal endpoint (in practice the seeded default mibee token, which
+  // has no create moment left).
+  function revealCreated(tk, protocols) {
+    revealed = { token: tk.token, protocols: protocols?.length ? protocols : PROTOCOLS, heartbeat: false, once: true };
+  }
+  async function showUrls(tk) {
+    try {
+      const r = await api.revealIngestToken(tk.id);
+      revealed = { token: r.token, protocols: tokenProtocols(tk), heartbeat: (tk.heartbeat?.timeout_s ?? 0) > 0, once: false };
+    } catch (e) { toast.bad(e.message); }
   }
   function toggleDigestChannel(name) {
     digest.channels = digest.channels.includes(name)
@@ -270,6 +296,7 @@
     try {
       const body = {
         name: editToken.name, default_source: editToken.default_source,
+        protocols: editToken.protocols,
         heartbeat_timeout_s: Number(editToken.heartbeat_timeout_s) || 0,
       };
       if (editToken.id) {
@@ -280,7 +307,7 @@
         await api.updateIngestToken(editToken.id, body);
       } else {
         const tk = await api.createIngestToken({ ...body, token: editToken.token || '', bot_secret: editToken.bot_secret || '' });
-        createdToken = tk.token;
+        revealCreated(tk, body.protocols);
       }
       editToken = null;
       toast.ok(t(lang, 'saved'));
@@ -641,28 +668,16 @@
   </div>
 {/if}
 
-<!-- ingest switches (ADR-035) -->
-{#if ingestSw}
-  <div class="card" style="margin-bottom:14px">
-    <div class="row" style="justify-content:space-between">
-      <div>
-        <strong><Icon name="inbox" size={15} /> {t(lang, 'ingestSwitches')}</strong>
-        <p class="hint" style="margin:4px 0 0">{t(lang, 'ingestSwitchesDesc')}</p>
-      </div>
-      <button onclick={() => saveSection('ingest')}>{t(lang, 'saveSection')}</button>
-    </div>
-    <div class="field-grid" style="margin-top:10px">
-      {#each [['alertmanager','swAlertmanager'],['pagerduty','swPagerduty'],['simple','swSimple'],['grafana','swGrafana'],['bark_compat','swBark']] as [key, lk] (key)}
-        <div style="display:flex;align-items:center;gap:8px;padding:7px 0">
-          <input type="checkbox" id="sw-{key}" checked={ingestSw[key]} onchange={(e) => (ingestSw[key] = e.currentTarget.checked)} />
-          <label for="sw-{key}" class="lbl" style="margin:0">{t(lang, lk)}</label>
-        </div>
-      {/each}
-    </div>
+{#snippet urlRow(label, value)}
+  <div class="row" style="align-items:center;gap:6px;margin:6px 0 0">
+    <span class="chip mono" style="flex:none">{label}</span>
+    <code class="mono" style="flex:1;word-break:break-all;font-size:11px">{value}</code>
+    <button class="sm" onclick={() => copyText(value)} aria-label="copy" title={t(lang, 'copied')}><Icon name="copy" size={12} /></button>
   </div>
-{/if}
+{/snippet}
 
-<!-- ingest tokens (ADR-034) -->
+<!-- ingest tokens (ADR-034): one universal hook URL per token,
+     protocol set gated, fixed paths as pinned fallbacks -->
 <div class="card" style="margin-bottom:14px">
   <div class="row" style="justify-content:space-between">
     <div>
@@ -694,27 +709,15 @@
               </span>
             {/if}
             <div class="right">
+              <button class="sm" onclick={() => showUrls(tk)}><Icon name="link" size={12} /> {t(lang, 'showUrls')}</button>
               <button class="sm" onclick={() => editTokenRow(tk)}><Icon name="edit" size={12} /> {t(lang, 'edit')}</button>
               <button class="sm danger" onclick={() => delToken(tk.id)}><Icon name="trash" size={12} /> {t(lang, 'delete')}</button>
             </div>
           </div>
-          <!-- compat robot entries (#86): the URLs pasted into external
-               systems' "send to robot" webhook box -->
-          <div style="margin-top:10px;padding-top:10px;border-top:1px dashed var(--line)">
-            <div class="hint" style="display:flex;align-items:center;gap:6px;margin:0 0 6px">
-              <Icon name="inbox" size={12} /> {t(lang, 'compatEntryTitle')}
-              <span class="chip" class:hbc-ok={tk.has_bot_secret} title={t(lang, tk.has_bot_secret ? 'botSecretOn' : 'botSecretOff')}>
-                {t(lang, tk.has_bot_secret ? 'botSecretOn' : 'botSecretOff')}
-              </span>
-            </div>
-            {#each [['feishu', 'feishuBot'], ['wecom', 'wecomBot'], ['dingtalk', 'dingtalkBot']] as [kind, label] (kind)}
-              <div class="row" style="align-items:center;gap:6px;margin:4px 0">
-                <span class="chip mono" style="flex:none">{t(lang, label)}</span>
-                <code class="mono" style="flex:1;word-break:break-all;font-size:11px">{compatUrl(kind, tk.token)}</code>
-                <button class="sm" onclick={() => copyCompat(kind, tk.token)} aria-label="copy" title={t(lang, 'copied')}><Icon name="copy" size={12} /></button>
-              </div>
+          <div style="margin-top:10px;padding-top:10px;border-top:1px dashed var(--line);display:flex;flex-wrap:wrap;gap:4px">
+            {#each tokenProtocols(tk) as p (p)}
+              <span class="chip mono">{p}</span>
             {/each}
-            <p class="hint" style="margin:4px 0 0">{t(lang, 'compatEntryHint')}</p>
           </div>
         </div>
       {/each}
@@ -722,13 +725,37 @@
   {/if}
 </div>
 
-{#if createdToken}
+{#if revealed}
+  {@const r = revealed}
   <div class="card" style="border-color:var(--warn);margin-bottom:14px">
-    <strong style="display:inline-flex;align-items:center;gap:6px;color:var(--warn)"><Icon name="alert" size={15} /> {t(lang, 'tokenOnceHint')}</strong>
-    <div class="row" style="margin-top:8px;gap:8px;align-items:center">
-      <code class="mono" style="word-break:break-all">{createdToken}</code>
-      <button class="sm" onclick={() => { navigator.clipboard?.writeText(createdToken); toast.ok(t(lang, 'copied')); }} aria-label="copy"><Icon name="copy" size={13} /></button>
-      <button class="sm" onclick={() => (createdToken = null)}>{t(lang, 'close')}</button>
+    <strong style="display:inline-flex;align-items:center;gap:6px;color:var(--warn)">
+      <Icon name="alert" size={15} /> {t(lang, 'revealTitle')}
+    </strong>
+    <p class="hint" style="margin:4px 0 0">
+      <Icon name="inbox" size={12} /> {t(lang, 'hookUrl')}
+      — <span style="word-break:break-all">{t(lang, 'hookUrlHint')}</span>
+    </p>
+    {@render urlRow(t(lang, 'hookUrl'), hookUrlOf(r.token))}
+    {#if r.protocols.includes('webhook')}
+      <p class="hint" style="margin:8px 0 0"><Icon name="key" size={12} /> {t(lang, 'internalUrl')} — <span>{t(lang, 'internalUrlHint')}</span></p>
+      {@render urlRow(t(lang, 'internalUrl'), internalUrlOf(r.token))}
+    {/if}
+    {#each [['feishu', 'feishuBot'], ['wecom', 'wecomBot'], ['dingtalk', 'dingtalkBot']] as [kind, label] (kind)}
+      {#if r.protocols.includes(kind)}
+        {@render urlRow(t(lang, label), botUrlOf(kind, r.token))}
+      {/if}
+    {/each}
+    {#if r.heartbeat}
+      {@render urlRow('heartbeat', heartbeatUrlOf(r.token))}
+    {/if}
+    {#if r.once}
+      <p class="hint" style="margin:8px 0 0;color:var(--warn)"><Icon name="alert" size={12} /> {t(lang, 'tokenOnceHint')}</p>
+      {@render urlRow('token', r.token)}
+    {:else}
+      {@render urlRow('token', r.token)}
+    {/if}
+    <div class="row" style="margin-top:10px">
+      <button class="sm" onclick={() => (revealed = null)}>{t(lang, 'close')}</button>
     </div>
   </div>
 {/if}
@@ -914,6 +941,16 @@
     <input id="lf33" bind:value={editToken.name} placeholder="steward / nvr / zabbix…" />
     <label class="lbl" for="lf34">{t(lang, 'defaultSource')}</label>
     <input id="lf34" bind:value={editToken.default_source} placeholder={t(lang, 'tokenSourcePh')} />
+    <label class="lbl" style="margin-top:8px">{t(lang, 'protocols')}</label>
+    <div class="pick" role="group" aria-label={t(lang, 'protocols')}>
+      {#each PROTOCOLS as p (p)}
+        <label class="pk" class:on={editToken.protocols.includes(p)}>
+          <input type="checkbox" checked={editToken.protocols.includes(p)} onchange={() => toggleProtocol(p)} />
+          {p}
+        </label>
+      {/each}
+    </div>
+    <p class="hint">{t(lang, 'protocolsHint')}</p>
     {#if !editToken.id}
       <label class="lbl" for="lf35">{t(lang, 'tokenValue')}</label>
       <input id="lf35" class="mono" bind:value={editToken.token} placeholder="bell-…" autocomplete="off" />

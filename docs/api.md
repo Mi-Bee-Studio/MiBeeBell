@@ -10,11 +10,7 @@
 | 方法 | 路径 | 说明 |
 |---|---|---|
 | POST | `/api/ingest/webhook/{token}` | 通用事件：`{"type","severity","title","body","source_ref","tags":{},"resolved":false,"dedup_key":"","snapshot_url":""}`；token 在 `ingest.webhook_tokens` 注册，`source` 取 token 绑定值。`dedup_key` 覆盖默认去重键（`source/type/source_ref`）——配对型告警（故障↔恢复）两侧必须同 key；`snapshot_url` 原样进通知（含 `?api_key=` 类查询串，所有渠道可直接拉取）。两者均为 v0.1 已实现字段（2026-10 核码补录） |
-| POST | `/api/ingest/alertmanager` | Alertmanager webhook JSON 原生格式（Prometheus/Grafana 免改造）；**无独立鉴权**（仅 `ingest.alertmanager` 开关，应部署于内网或反代之后）；`firing→error\|warning`（按 label severity 映射），`resolved` 配对 `groupKey` |
-| POST | `/api/ingest/pagerduty` | PagerDuty Events API v2 兼容（`ingest.pagerduty` 开关） |
-| POST | `/api/ingest/grafana` | Grafana 告警原生格式（`ingest.grafana` 开关） |
-| POST | `/api/ingest/simple` | 简单 JSON 形态（ntfy/Gotify 类客户端，`ingest.simple` 开关） |
-| POST | `/{key}/{title}/{body}`<br>POST `/{key}`（JSON body） | Bark 兼容路由：`key` **不做渠道解析**——进 `tags.bark_key`，按常规规则路由（未命中规则仅落库）；参数兼容 Bark（sound/group/copy/autoCopy 等原样透传进 tags，未知参数忽略不报错）——**白嫖存量 Bark 生态**（NAS/Docker 脚本零改造迁入）；`ingest.bark_compat` 开关 |
+| GET/POST/PUT | `/hook/{token}`<br>`/hook/{token}/{title}/{body}` | **通用智能摄取入口**：一个 URL 接收全部协议——按载荷特征自动识别并分发到对应解码器（级联：Bell 信封 → PagerDuty `routing_key` → 飞书 `msg_type` → 企微/钉钉 `msgtype` → `alerts[]`(Grafana 超集字段归 Grafana，否则 Alertmanager) → Bark `device_key`/路径式 → ntfy `topic`/Gotify `message`），**响应按识别出的协议回写对应信封**（飞书 `{code,msg}`、企微/钉钉 `{errcode,errmsg}`、PD `{"status":"success","dedup_key"}`、Bark `{code:200}`、其余 202 `{"event_id"}`）。**按令牌启用协议集门禁**（迁移 014，见 §2.3）：未启用的协议按该协议自己的信封报错（`protocol_disabled`）。企微/钉钉极简 text 同形载荷：按令牌启用集消歧（只启用其一归其一；双启用默认企微，事件打 `compat.ambiguous` 标签）；`at`/`link`/`actionCard`/`feedCard` 判钉钉，`news`/`template_card` 判企微。Bark 路径式（GET/POST `/hook/{token}/{标题}/{内容}`，query 参数 sound/group/level 等照旧）兼容存量 Bark 脚本——把原 `api.day.app` 换成 `http://<bell>/hook` 即可；ntfy 头模式（纯文本 body + `X-Title`/`X-Priority`/`X-Tags`/`X-Topic` 头）同样受理。旧五个免鉴权全局端点（`/api/ingest/{alertmanager,pagerduty,simple,grafana}`、根路径 Bark）**已删除**，改指向本入口（v0.3 breaking） |
 | POST | `/api/ingest/wecom-bot/{token}` | **企微群机器人兼容入口（#86）**：接受发往企微群机器人的原生载荷（`msgtype` = text / markdown / news / template_card），响应对手方信封 `{"errcode":0,"errmsg":"ok"}`（错误同为 HTTP 200 + 非零 errcode——发送方的既有错误判断照常工作）。文本首行→title 其余→body；`mentioned_list` / `news.url` 进 tags；severity 默认 warning（由规则分类）。令牌即凭证（企微机器人无签名机制） |
 | POST | `/api/ingest/dingtalk-bot/{token}` | **钉钉自定义机器人兼容入口（#86）**：接受钉钉机器人原生载荷（text / markdown / link / actionCard + `at`），信封同企微（errcode 0 / 非 0）。令牌配 `bot_secret` 后校验**加签模式**（URL `timestamp`+`sign`，HMAC-SHA256(ts+"\n"+secret)，60s 重放窗，错配 errcode 310000）；未配 secret = 宽松模式（不校验）。keyword 模式是发送方过滤，无服务端动作 |
 | POST | `/api/ingest/feishu-bot/{token}` | **飞书自定义机器人兼容入口（#86）**：接受飞书机器人原生载荷（`msg_type` = text / post 富文本 / interactive 卡片），信封 `{"code":0,"msg":"success"}`。令牌配 `bot_secret` 后校验 `X-Lark-Signature`（HMAC-SHA256 ts+"\n"+nonce+"\n"+body，秒/毫秒时间戳均收，300s 重放窗，错配 code 9498）；未配 = 宽松模式。三入口的 token 即摄取令牌（设置页同一入口管理，可配 `bot_secret`）；URL 从令牌卡片一键复制 |
@@ -135,16 +131,17 @@ ADR-036 管道 gate 开启时，响应另含 `gates` 节——每个介入点（
 
 - 每令牌**限速**：令牌桶突发 120、持续 5/s（≈300/分钟）——超限 `429 {"error":{"code":"rate_limited"}}` + `Retry-After: 1`；合法重扫风暴远低于此
 - 未知令牌 `404`；两者都计入指标 `bell_ingest_rejected_total{reason=unknown_token|rate_limited}`（泄露/滥用的发现信号）
-- trace 侧 `url.path` 恒脱敏为 `/api/ingest/webhook/***`（令牌不进任何 span）
+- trace 侧 `url.path` 恒脱敏为 `/api/ingest/webhook/***`、`/hook/***`、`/api/ingest/heartbeat/***`（令牌不进任何 span）
 - 泄露应急：设置页删除该令牌（**即时断权、免重启**）→ 新建令牌填回发送方
 
 ### 2.3 摄取令牌（`/api/v1/ingest-tokens`，ADR-034）
 
-外部系统推送用的 webhook 凭证，Web/DB 管理、**增删即时生效（免重启）**。`config.yaml ingest.webhook_tokens` 仅在表为空的首次启动时播种。
+外部系统推送用的凭证，Web/DB 管理、**增删即时生效（免重启）**。首次启动自动播种**内置默认令牌**（name/default_source 均为 `mibee`，只启用 `webhook` 协议——MiBee 内部信封专属）；`config.yaml ingest.webhook_tokens` 仅在表为空的首次启动时播种；内置令牌经 meta 旗标保证只播种一次，删除后不复活。
 
-- `GET /api/v1/ingest-tokens` → `{"tokens":[{"id":1,"name":"steward","token":"***c-9","default_source":"mibee-steward","heartbeat":{"timeout_s":300,"state":"ok","last_beat_ms":0,"alerted_at_ms":0}}]}`（令牌恒掩码，只见尾 4 位；`heartbeat.state`：`ok`/`alerted`，`last_beat_ms=0` = 尚未心跳）
-- `POST` `{"name":"...","default_source":"mibee-nvr","token":"","heartbeat_timeout_s":0}` → 201 回**完整令牌（仅此一次）**；token 留空 = 生成 `bell-` 前缀安全随机值；重复值 409；`heartbeat_timeout_s` 0..604800（0=不监护，上限 7 天）
-- `PUT /{id}` `{"name":"...","default_source":"...","heartbeat_timeout_s":...}` → 改元数据与心跳超时（令牌值不可改，轮换 = 删除重建）
+- `GET /api/v1/ingest-tokens` → `{"tokens":[{"id":1,"name":"mibee","token":"***x4f","default_source":"mibee","protocols":["webhook"],"heartbeat":{...}}]}`（令牌恒掩码，只见尾 4 位；`protocols` = 通用入口启用的协议集，空数组 = 迁移前的遗留令牌 = 全协议）
+- `POST` `{"name":"...","default_source":"mibee-nvr","protocols":["webhook","grafana"],"token":"","heartbeat_timeout_s":0}` → 201 回**完整令牌（仅此一次）**；`protocols` 留空 = `["webhook"]`；未知键丢弃、去重；token 留空 = 生成 `bell-` 前缀安全随机值；重复值 409；`heartbeat_timeout_s` 0..604800（0=不监护，上限 7 天）
+- `PUT /{id}` `{"name":"...","default_source":"...","protocols":[...],"heartbeat_timeout_s":...}` → 改元数据/协议集/心跳超时（令牌值不可改，轮换 = 删除重建；`protocols` 缺省 = 保持原集合）
+- `POST /{id}/reveal` → `{"token":"bell-..."}` 完整令牌（JWT 门禁；给内置默认令牌这类"没有创建时刻"的行取回完整值用，UI 显著提示）
 - `DELETE /{id}` → 删除并立即从摄取热路径摘除（该令牌请求即刻 404；心跳状态行随删）
 
 ### 2.4 可观测性（GET/PUT `/api/v1/settings/telemetry`）
@@ -156,9 +153,9 @@ ADR-036 管道 gate 开启时，响应另含 `gates` 节——每个介入点（
  "headers":{"authorization":"***"},"sample_ratio":1}
 ```
 
-### 2.5 摄取入口开关（GET/PUT `/api/v1/settings/ingest`）
+### 2.5 摄取配置（GET/PUT `/api/v1/settings/ingest`）
 
-五个兼容路由开关（`alertmanager`/`pagerduty`/`simple`/`grafana`/`bark_compat`）；GET 另含 `mqtt_brokers`/`webhook_tokens` 计数（列表本身由令牌页/yaml 各自管理，改写时从磁盘随行保真）。保存后**重启生效**。
+`{"mqtt_brokers":N,"webhook_tokens":N}` 计数（列表本身由令牌页/yaml 各自管理，改写时从磁盘随行保真）。v0.2.x 的五个兼容路由开关（`alertmanager`/`pagerduty`/`simple`/`grafana`/`bark_compat`）**已随免鉴权端点一并移除**（v0.3 breaking，yaml 里的旧键被忽略）；兼容入口的启用与否现在按令牌的 `protocols` 集合控制（§2.3）。保存后**重启生效**。
 
 ### 2.6 渲染 / 保留期（GET/PUT `/api/v1/settings/render`、`/api/v1/settings/retention`）
 

@@ -44,16 +44,12 @@ import (
 	"github.com/Mi-Bee-Studio/MiBeeBell/internal/eventbus"
 	"github.com/Mi-Bee-Studio/MiBeeBell/internal/federation"
 	"github.com/Mi-Bee-Studio/MiBeeBell/internal/heartbeat"
-	"github.com/Mi-Bee-Studio/MiBeeBell/internal/ingest/alertmanager"
-	"github.com/Mi-Bee-Studio/MiBeeBell/internal/ingest/bark"
 	"github.com/Mi-Bee-Studio/MiBeeBell/internal/ingest/dingtalkbot"
 	"github.com/Mi-Bee-Studio/MiBeeBell/internal/ingest/email"
 	"github.com/Mi-Bee-Studio/MiBeeBell/internal/ingest/feishubot"
-	"github.com/Mi-Bee-Studio/MiBeeBell/internal/ingest/grafana"
 	beat "github.com/Mi-Bee-Studio/MiBeeBell/internal/ingest/heartbeat"
+	"github.com/Mi-Bee-Studio/MiBeeBell/internal/ingest/hook"
 	"github.com/Mi-Bee-Studio/MiBeeBell/internal/ingest/mqtt"
-	"github.com/Mi-Bee-Studio/MiBeeBell/internal/ingest/pagerduty"
-	"github.com/Mi-Bee-Studio/MiBeeBell/internal/ingest/simple"
 	"github.com/Mi-Bee-Studio/MiBeeBell/internal/ingest/webhook"
 	"github.com/Mi-Bee-Studio/MiBeeBell/internal/ingest/wecombot"
 	"github.com/Mi-Bee-Studio/MiBeeBell/internal/mesh"
@@ -636,7 +632,7 @@ func runServe(args []string) int {
 	} else {
 		entries := make(map[string]webhook.Entry, len(rows))
 		for _, t := range rows {
-			entries[t.Token] = webhook.Entry{Source: t.DefaultSource, BotSecret: t.BotSecret}
+			entries[t.Token] = webhook.Entry{Source: t.DefaultSource, BotSecret: t.BotSecret, Protocols: t.Protocols}
 		}
 		tokReg.ReplaceEntries(entries)
 		logger.Info("ingest tokens loaded", "count", len(entries))
@@ -649,6 +645,11 @@ func runServe(args []string) int {
 	mux.Handle("/api/ingest/feishu-bot/", feishubot.New(tokReg, bus, node))
 	mux.Handle("/api/ingest/wecom-bot/", wecombot.New(tokReg, bus, node))
 	mux.Handle("/api/ingest/dingtalk-bot/", dingtalkbot.New(tokReg, bus, node))
+	// Universal hook entry: /hook/{token} feature-detects the payload
+	// shape (Bell envelope, Alertmanager, Grafana, PagerDuty, ntfy/Gotify,
+	// Bark, feishu/wecom/dingtalk robots) and answers in that protocol's
+	// envelope; acceptance is gated by the entry's per-token protocol set.
+	mux.Handle("/hook/", hook.New(tokReg, bus, node))
 	// Dead man's switch (migration 005): beat endpoint + watchdog. The
 	// runner always starts — zero monitored tokens means one cheap scan
 	// query per 30s tick; opting in is per-token (heartbeat_timeout_s).
@@ -674,19 +675,6 @@ func runServe(args []string) int {
 		}
 	})
 	go digestRun.Run(ctx)
-	if cfg.Ingest.Alertmanager {
-		mux.Handle("/api/ingest/alertmanager", alertmanager.New(bus, node))
-	}
-	if cfg.Ingest.PagerDuty {
-		mux.Handle("/api/ingest/pagerduty", pagerduty.New(bus, node))
-	}
-	if cfg.Ingest.Simple {
-		mux.Handle("/api/ingest/simple", simple.New(bus, node))
-	}
-	if cfg.Ingest.Grafana {
-		mux.Handle("/api/ingest/grafana", grafana.New(bus, node))
-	}
-
 	var subscribers []*mqtt.Subscriber
 	for _, b := range cfg.Ingest.MQTT {
 		pw, err := mqtt.ResolvePassword(dbCrypto, b.Password)
@@ -720,17 +708,13 @@ func runServe(args []string) int {
 		}
 	}
 
-	// root: embedded SPA first; Bark-compat swallows /{key}/... paths
+	// root: embedded SPA (the former Bark-compat root catch-all moved to
+	// the token-authed /hook entry's path form)
 	uiHandler := web.Handler()
-	barkHandler := bark.New(bus, node)
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		p := r.URL.Path
-		if strings.HasPrefix(p, "/api/") || p == "/healthz" || p == "/metrics" {
+		if strings.HasPrefix(p, "/api/") || strings.HasPrefix(p, "/hook/") || p == "/healthz" || p == "/metrics" {
 			http.NotFound(w, r)
-			return
-		}
-		if cfg.Ingest.BarkCompat && !web.OwnsPath(p) {
-			barkHandler.ServeHTTP(w, r)
 			return
 		}
 		uiHandler.ServeHTTP(w, r)
@@ -867,8 +851,7 @@ func runServe(args []string) int {
 	}
 	logger.Info("mibee-bell listening",
 		"addr", cfg.Server.Listen, "version", version, "storage", cfg.Storage.Driver,
-		"mqtt_brokers", len(subscribers), "bark_compat", cfg.Ingest.BarkCompat,
-		"api", cfg.Auth.PasswordHash != "")
+		"mqtt_brokers", len(subscribers), "api", cfg.Auth.PasswordHash != "")
 
 	// Desktop tray (#62): Windows interactive sessions and Linux desktop
 	// sessions (DISPLAY/WAYLAND/DBus detected) get a tray icon — open the

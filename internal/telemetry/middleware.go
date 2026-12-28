@@ -45,6 +45,14 @@ func redactPath(p string) string {
 	if strings.HasPrefix(p, "/api/ingest/webhook/") {
 		return "/api/ingest/webhook/***"
 	}
+	// the universal hook entry carries the token in the first path segment
+	// and Bark path-form content after it — mask the whole thing
+	if strings.HasPrefix(p, "/hook/") {
+		return "/hook/***"
+	}
+	if strings.HasPrefix(p, "/api/ingest/heartbeat/") {
+		return "/api/ingest/heartbeat/***"
+	}
 	return p
 }
 

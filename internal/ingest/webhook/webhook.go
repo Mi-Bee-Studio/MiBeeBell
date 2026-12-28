@@ -5,6 +5,7 @@ package webhook
 
 import (
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"strings"
@@ -43,10 +44,28 @@ type Registry struct {
 }
 
 // Entry is the full per-token data set: the webhook path only needs Source,
-// the compat robot routes (#86) additionally verify signatures with Secret.
+// the compat robot routes (#86) additionally verify signatures with Secret,
+// and the universal /hook entry gates per-protocol acceptance with
+// Protocols (nil = legacy token created before protocol sets existed —
+// every protocol accepted).
 type Entry struct {
 	Source    string
 	BotSecret string
+	Protocols []string
+}
+
+// Accepts reports whether the entry's protocol set admits proto (nil set =
+// legacy token: everything accepted).
+func (e Entry) Accepts(proto string) bool {
+	if len(e.Protocols) == 0 {
+		return true
+	}
+	for _, p := range e.Protocols {
+		if p == proto {
+			return true
+		}
+	}
+	return false
 }
 
 // NewRegistry builds an empty Registry; seed it via Replace / ReplaceEntries.
@@ -61,9 +80,14 @@ func (r *Registry) Add(token, source string) {
 
 // AddEntry registers (or re-keys) one token with its bot secret.
 func (r *Registry) AddEntry(token, source, botSecret string) {
+	r.AddFullEntry(token, Entry{Source: source, BotSecret: botSecret})
+}
+
+// AddFullEntry registers (or re-keys) one token with its complete data set.
+func (r *Registry) AddFullEntry(token string, entry Entry) {
 	r.mu.Lock()
-	r.m[token] = source
-	r.entries[token] = Entry{Source: source, BotSecret: botSecret}
+	r.m[token] = entry.Source
+	r.entries[token] = entry
 	r.mu.Unlock()
 }
 
@@ -105,9 +129,19 @@ func (r *Registry) Source(token string) (string, bool) {
 	return src, ok
 }
 
-// Entry resolves the full per-token data set (compat robot routes, #86);
-// the signature matches botcompat.EntrySource so *Registry plugs in
-// directly without an adapter.
+// FullEntry resolves the full per-token data set (compat robot routes,
+// universal hook entry); the signature matches botcompat.EntrySource so
+// *Registry plugs in directly without an adapter.
+func (r *Registry) FullEntry(token string) (Entry, bool) {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	e, found := r.entries[token]
+	return e, found
+}
+
+// Entry resolves the flat (source, secret) view of a token; the signature
+// matches botcompat.EntrySource so *Registry plugs in directly without an
+// adapter.
 func (r *Registry) Entry(token string) (source, botSecret string, ok bool) {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
@@ -225,14 +259,43 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		httpx.Error(w, http.StatusBadRequest, "read_body", err.Error())
 		return
 	}
-	var p payload
-	if err := json.Unmarshal(body, &p); err != nil {
-		httpx.Error(w, http.StatusBadRequest, "bad_json", "body must be a JSON object: "+err.Error())
+	ev, err := DecodeEnvelope(body, source, h.node, h.now())
+	if err != nil {
+		var se *StatusError
+		if errors.As(err, &se) {
+			httpx.Error(w, se.Status, se.Code, se.Message)
+			return
+		}
+		httpx.Error(w, http.StatusBadRequest, "bad_json", err.Error())
 		return
 	}
+
+	h.bus.Publish(ev)
+	httpx.JSON(w, http.StatusAccepted, map[string]string{"event_id": ev.ID})
+}
+
+// StatusError carries an HTTP status and Bell error code for envelope
+// decode failures; both the webhook handler and the universal /hook entry
+// answer it verbatim.
+type StatusError struct {
+	Status  int
+	Code    string
+	Message string
+}
+
+func (e *StatusError) Error() string { return e.Message }
+
+// DecodeEnvelope converts a Bell envelope JSON body (docs/api.md §1) into a
+// normalized event, shared verbatim by POST /api/ingest/webhook/{token} and
+// the universal /hook entry's webhook protocol. source is the token's bound
+// default source (already defaulted by the caller).
+func DecodeEnvelope(body []byte, source, node string, now time.Time) (*bellapi.Event, error) {
+	var p payload
+	if err := json.Unmarshal(body, &p); err != nil {
+		return nil, &StatusError{http.StatusBadRequest, "bad_json", "body must be a JSON object: " + err.Error()}
+	}
 	if p.Title == "" && p.Type == "" {
-		httpx.Error(w, http.StatusBadRequest, "missing_fields", "at least one of title/type is required")
-		return
+		return nil, &StatusError{http.StatusBadRequest, "missing_fields", "at least one of title/type is required"}
 	}
 	severity := p.Severity
 	if severity == "" {
@@ -240,18 +303,15 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	} else {
 		// Synonym tolerance (issue #5): known industry words map onto the
 		// Bell vocabulary; genuinely unknown words still 400.
-		severity = normalizeSeverity(severity)
+		severity = NormalizeSeverity(severity)
 		if severity == "" {
-			httpx.Error(w, http.StatusBadRequest, "bad_severity", "severity must be info|warning|error|critical")
-			return
+			return nil, &StatusError{http.StatusBadRequest, "bad_severity", "severity must be info|warning|error|critical"}
 		}
 	}
 	if bellapi.SeverityRank(severity) == 0 {
-		httpx.Error(w, http.StatusBadRequest, "bad_severity", "severity must be info|warning|error|critical")
-		return
+		return nil, &StatusError{http.StatusBadRequest, "bad_severity", "severity must be info|warning|error|critical"}
 	}
 
-	now := h.now()
 	ev := &bellapi.Event{
 		ID:          bellapi.NewEventID(),
 		Source:      source,
@@ -262,7 +322,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		Body:        p.Body,
 		Tags:        p.Tags,
 		SnapshotURL: p.SnapshotURL,
-		Node:        h.node,
+		Node:        node,
 		Lang:        p.Lang,
 		FiredAt:     now,
 		CreatedAt:   now,
@@ -283,9 +343,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	} else {
 		ev.DedupKey = bellapi.AutoDedupKey(ev.Source, ev.Type, ev.SourceRef)
 	}
-
-	h.bus.Publish(ev)
-	httpx.JSON(w, http.StatusAccepted, map[string]string{"event_id": ev.ID})
+	return ev, nil
 }
 
 // severitySynonyms widens tolerance for scripted senders that speak other
@@ -309,8 +367,9 @@ var severitySynonyms = map[string]string{
 	"up": "info", "verbose": "info", "debug": "info",
 }
 
-// normalizeSeverity canonicalizes a severity word to the Bell vocabulary.
-func normalizeSeverity(s string) string {
+// NormalizeSeverity canonicalizes a severity word to the Bell vocabulary;
+// exported for the universal /hook entry which decodes Bell envelopes too.
+func NormalizeSeverity(s string) string {
 	if s == "" {
 		return ""
 	}

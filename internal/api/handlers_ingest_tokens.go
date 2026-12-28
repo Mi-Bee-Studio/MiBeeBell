@@ -3,10 +3,13 @@ package api
 import (
 	"crypto/rand"
 	"encoding/hex"
+	"log/slog"
 	"net/http"
 	"strconv"
 	"strings"
 
+	"github.com/Mi-Bee-Studio/MiBeeBell/internal/ingest/protocol"
+	"github.com/Mi-Bee-Studio/MiBeeBell/internal/ingest/webhook"
 	"github.com/Mi-Bee-Studio/MiBeeBell/internal/store"
 )
 
@@ -14,19 +17,24 @@ import (
 // credentials are DB-backed and hot-reloadable — create/delete takes effect
 // on the running ingest endpoint immediately, no restart.
 //
-//	GET    /api/v1/ingest-tokens        list (token masked: ***last4)
-//	POST   /api/v1/ingest-tokens        create; full token returned ONCE
-//	PUT    /api/v1/ingest-tokens/{id}   edit name / default_source
-//	DELETE /api/v1/ingest-tokens/{id}   drop (hot)
+//	GET    /api/v1/ingest-tokens          list (token masked: ***last4)
+//	POST   /api/v1/ingest-tokens          create; full token returned ONCE
+//	PUT    /api/v1/ingest-tokens/{id}     edit name / source / protocols
+//	POST   /api/v1/ingest-tokens/{id}/reveal  full token (JWT-gated; the
+//	                                      seeded default token has no create
+//	                                      moment to show it once)
+//	DELETE /api/v1/ingest-tokens/{id}     drop (hot)
 func (h *Handler) ingestTokens(w http.ResponseWriter, r *http.Request) {
 	rest := strings.Trim(strings.TrimPrefix(r.URL.Path, "/api/v1/ingest-tokens"), "/")
-	idStr, _, _ := strings.Cut(rest, "/")
+	idStr, action, _ := strings.Cut(rest, "/")
 
 	switch {
 	case r.Method == http.MethodGet && idStr == "":
 		h.ingestTokensList(w, r)
 	case r.Method == http.MethodPost && idStr == "":
 		h.ingestTokensCreate(w, r)
+	case r.Method == http.MethodPost && idStr != "" && action == "reveal":
+		h.ingestTokenReveal(w, r, idStr)
 	case r.Method == http.MethodPut && idStr != "":
 		h.ingestTokensUpdate(w, r, idStr)
 	case r.Method == http.MethodDelete && idStr != "":
@@ -41,6 +49,9 @@ type ingestTokenDTO struct {
 	Name          string `json:"name"`
 	Token         string `json:"token"`
 	DefaultSource string `json:"default_source"`
+	// Protocols lists the shapes the universal /hook entry accepts for this
+	// credential (migration 014); empty/null = legacy token = every protocol.
+	Protocols []string `json:"protocols"`
 	// BotSecret is write-only (#86): requests may set/clear it, responses
 	// only carry the boolean so the credential never leaves the server.
 	BotSecret    string `json:"bot_secret,omitempty"`
@@ -88,7 +99,7 @@ func (h *Handler) ingestTokensList(w http.ResponseWriter, r *http.Request) {
 	} // join failure is non-fatal: the list still renders without state
 	out := make([]ingestTokenDTO, 0, len(rows))
 	for _, t := range rows {
-		dto := ingestTokenDTO{ID: t.ID, Name: t.Name, Token: maskToken(t.Token), DefaultSource: t.DefaultSource, HasBotSecret: t.BotSecret != ""}
+		dto := ingestTokenDTO{ID: t.ID, Name: t.Name, Token: maskToken(t.Token), DefaultSource: t.DefaultSource, Protocols: t.Protocols, HasBotSecret: t.BotSecret != ""}
 		dto.Heartbeat.TimeoutS = t.HeartbeatTimeoutS
 		if w, ok := byID[t.ID]; ok {
 			dto.Heartbeat.State = string(w.State)
@@ -116,10 +127,11 @@ func (h *Handler) ingestTokensCreate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req struct {
-		Name              string `json:"name"`
-		Token             string `json:"token"` // empty = generate a secure random one
-		DefaultSource     string `json:"default_source"`
-		HeartbeatTimeoutS int    `json:"heartbeat_timeout_s"`
+		Name              string   `json:"name"`
+		Token             string   `json:"token"` // empty = generate a secure random one
+		DefaultSource     string   `json:"default_source"`
+		Protocols         []string `json:"protocols"` // empty = webhook only (MiBee internal envelope)
+		HeartbeatTimeoutS int      `json:"heartbeat_timeout_s"`
 		// BotSecret (#86): optional platform-signature secret for the compat
 		// robot routes; write-only, responses expose has_bot_secret only.
 		BotSecret string `json:"bot_secret"`
@@ -129,6 +141,10 @@ func (h *Handler) ingestTokensCreate(w http.ResponseWriter, r *http.Request) {
 	}
 	req.Name = strings.TrimSpace(req.Name)
 	req.DefaultSource = strings.TrimSpace(req.DefaultSource)
+	protocols := protocol.Dedup(req.Protocols)
+	if len(protocols) == 0 {
+		protocols = []string{protocol.Webhook}
+	}
 	timeout, ok := clampHeartbeatTimeout(req.HeartbeatTimeoutS)
 	if !ok {
 		writeErr(w, http.StatusBadRequest, "bad_timeout",
@@ -152,16 +168,40 @@ func (h *Handler) ingestTokensCreate(w http.ResponseWriter, r *http.Request) {
 			req.Name = "custom"
 		}
 	}
-	t := &store.IngestToken{Name: req.Name, Token: req.Token, DefaultSource: req.DefaultSource, BotSecret: strings.TrimSpace(req.BotSecret), HeartbeatTimeoutS: timeout}
+	t := &store.IngestToken{Name: req.Name, Token: req.Token, DefaultSource: req.DefaultSource, Protocols: protocols, BotSecret: strings.TrimSpace(req.BotSecret), HeartbeatTimeoutS: timeout}
 	if err := h.db.InsertIngestToken(r.Context(), t); err != nil {
 		writeErr(w, http.StatusConflict, "duplicate", err.Error())
 		return
 	}
-	h.ingestTokensReg.AddEntry(t.Token, t.DefaultSource, t.BotSecret) // hot: live immediately
+	h.ingestTokensReg.AddFullEntry(t.Token, entryOf(t)) // hot: live immediately
 	// full token shown exactly once (create response only)
-	dto := ingestTokenDTO{ID: t.ID, Name: t.Name, Token: t.Token, DefaultSource: t.DefaultSource, BotSecret: t.BotSecret, HasBotSecret: t.BotSecret != ""}
+	dto := ingestTokenDTO{ID: t.ID, Name: t.Name, Token: t.Token, DefaultSource: t.DefaultSource, Protocols: t.Protocols, BotSecret: t.BotSecret, HasBotSecret: t.BotSecret != ""}
 	dto.Heartbeat.TimeoutS = t.HeartbeatTimeoutS
 	writeJSON(w, http.StatusCreated, dto)
+}
+
+// entryOf maps a stored token row to its live-registry entry.
+func entryOf(t *store.IngestToken) webhook.Entry {
+	return webhook.Entry{Source: t.DefaultSource, BotSecret: t.BotSecret, Protocols: t.Protocols}
+}
+
+// ingestTokenReveal serves POST /api/v1/ingest-tokens/{id}/reveal: the full
+// token value for a row whose create-time one-shot display is long gone —
+// in practice the seeded default mibee token, which exists before any
+// browser ever saw it. JWT-gated like every management route; logged.
+func (h *Handler) ingestTokenReveal(w http.ResponseWriter, r *http.Request, idStr string) {
+	id, err := strconv.ParseInt(idStr, 10, 64)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, "bad_id", "id must be numeric")
+		return
+	}
+	row, err := h.db.GetIngestToken(r.Context(), id)
+	if err != nil {
+		writeErr(w, http.StatusNotFound, "not_found", err.Error())
+		return
+	}
+	slog.InfoContext(r.Context(), "ingest token revealed", "token_id", id, "name", row.Name)
+	writeJSON(w, http.StatusOK, map[string]string{"token": row.Token})
 }
 
 func (h *Handler) ingestTokensUpdate(w http.ResponseWriter, r *http.Request, idStr string) {
@@ -174,9 +214,10 @@ func (h *Handler) ingestTokensUpdate(w http.ResponseWriter, r *http.Request, idS
 		return
 	}
 	var req struct {
-		Name              string `json:"name"`
-		DefaultSource     string `json:"default_source"`
-		HeartbeatTimeoutS int    `json:"heartbeat_timeout_s"`
+		Name              string   `json:"name"`
+		DefaultSource     string   `json:"default_source"`
+		Protocols         []string `json:"protocols"`
+		HeartbeatTimeoutS int      `json:"heartbeat_timeout_s"`
 		// BotSecret (#86): absent string clears it (full-object PUT semantics).
 		BotSecret string `json:"bot_secret"`
 	}
@@ -194,13 +235,23 @@ func (h *Handler) ingestTokensUpdate(w http.ResponseWriter, r *http.Request, idS
 		writeErr(w, http.StatusNotFound, "not_found", err.Error())
 		return
 	}
+	protocols := protocol.Dedup(req.Protocols)
+	if len(protocols) == 0 {
+		// absent protocols in a PUT would otherwise lock the token out of
+		// /hook entirely — treat as "unchanged" only when the key was
+		// omitted is indistinguishable from empty, so keep the stored set
+		// when nothing valid was supplied.
+		protocols = row.Protocols
+	}
 	if err := h.db.UpdateIngestToken(r.Context(), id,
-		strings.TrimSpace(req.Name), strings.TrimSpace(req.DefaultSource), strings.TrimSpace(req.BotSecret), timeout); err != nil {
+		strings.TrimSpace(req.Name), strings.TrimSpace(req.DefaultSource), strings.TrimSpace(req.BotSecret), protocols, timeout); err != nil {
 		writeErr(w, http.StatusInternalServerError, "db", err.Error())
 		return
 	}
-	// re-key the live registry entry (source or secret may have changed)
-	h.ingestTokensReg.AddEntry(row.Token, strings.TrimSpace(req.DefaultSource), strings.TrimSpace(req.BotSecret))
+	// re-key the live registry entry (source, secret or protocols may have changed)
+	updated := *row
+	updated.DefaultSource, updated.BotSecret, updated.Protocols = strings.TrimSpace(req.DefaultSource), strings.TrimSpace(req.BotSecret), protocols
+	h.ingestTokensReg.AddFullEntry(row.Token, entryOf(&updated))
 	writeJSON(w, http.StatusOK, map[string]string{"status": "saved"})
 }
 

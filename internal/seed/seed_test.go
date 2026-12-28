@@ -166,15 +166,38 @@ func TestSeedIngestTokens(t *testing.T) {
 
 	rows, err := db.ListIngestTokens(context.Background())
 	require.NoError(t, err)
-	require.Len(t, rows, 2)
+	require.Len(t, rows, 3, "两个 yaml 令牌 + 内置 mibee 默认令牌")
 	assert.Equal(t, "mibee-steward", rows[0].DefaultSource)
 	assert.Equal(t, "mibee-steward", rows[0].Name, "name 缺省取 source")
+	default_ := rows[2]
+	assert.Equal(t, "mibee", default_.Name)
+	assert.Equal(t, "mibee", default_.DefaultSource)
+	assert.Equal(t, []string{"webhook"}, default_.Protocols, "默认令牌只讲 MiBee 内部信封协议")
+	assert.Less(t, 12, len(default_.Token), "随机 bell_ 前缀令牌")
 
-	// second boot with the same yaml: no duplicates (DB is truth now)
+	// second boot with the same yaml: no duplicates (DB is truth now, and
+	// the default-token meta flag fires exactly once)
 	cfg2 := config.Default()
 	cfg2.Ingest.WebhookTokens = []config.WebhookToken{{Token: "seed-tok-1", DefaultSource: "mibee-steward"}}
 	require.NoError(t, Run(context.Background(), db, cfg2, nil))
 	rows2, err := db.ListIngestTokens(context.Background())
 	require.NoError(t, err)
-	assert.Len(t, rows2, 2, "已有令牌时不再种子")
+	assert.Len(t, rows2, 3, "已有令牌时不再种子 yaml 令牌，默认令牌也不复活")
+}
+
+// The built-in mibee token seeds exactly once: deleting it afterwards is
+// honored — a later boot must not resurrect it.
+func TestDefaultTokenNeverResurrects(t *testing.T) {
+	db := newDB(t)
+	ctx := context.Background()
+	require.NoError(t, Run(ctx, db, config.Default(), nil))
+	rows, err := db.ListIngestTokens(ctx)
+	require.NoError(t, err)
+	require.Len(t, rows, 1, "默认令牌已播种")
+
+	require.NoError(t, db.DeleteIngestToken(ctx, rows[0].ID))
+	require.NoError(t, Run(ctx, db, config.Default(), nil))
+	rows2, err := db.ListIngestTokens(ctx)
+	require.NoError(t, err)
+	assert.Empty(t, rows2, "meta 旗标已置位：删除后不复活")
 }

@@ -10,6 +10,7 @@ package wecombot
 
 import (
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"strings"
@@ -67,29 +68,23 @@ type envelope struct {
 	Errmsg  string `json:"errmsg"`
 }
 
-func writeEnvelope(w http.ResponseWriter, code int, msg string) {
+// WriteEnvelope answers in the WeCom response envelope ({"errcode","errmsg"},
+// always HTTP 200) — exported for the universal /hook entry so its wecom
+// protocol replies exactly like the platform.
+func WriteEnvelope(w http.ResponseWriter, code int, msg string) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK) // WeCom always answers HTTP 200 with an errcode
 	_ = json.NewEncoder(w).Encode(envelope{Errcode: code, Errmsg: msg})
 }
 
-// ServeHTTP answers POST /api/ingest/wecom-bot/{token}.
-func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	token, ok := h.mount.Gate(w, r, "wecom-bot")
-	if !ok {
-		return
-	}
-	raw, err := io.ReadAll(io.LimitReader(r.Body, botcompat.MaxBodyBytes))
-	if err != nil {
-		writeEnvelope(w, errInvalidJSON, "read body: "+err.Error())
-		return
-	}
+// Decode extracts title/body/tags from a WeCom group-robot payload
+// (exported for the universal /hook entry). Payload-level problems return a
+// *botcompat.PayloadError carrying the platform errcode.
+func Decode(raw []byte) (string, string, map[string]string, error) {
 	var p payload
 	if err := json.Unmarshal(raw, &p); err != nil {
-		writeEnvelope(w, errInvalidJSON, "body must be a WeCom robot JSON object: "+err.Error())
-		return
+		return "", "", nil, &botcompat.PayloadError{Code: errInvalidJSON, Message: "body must be a WeCom robot JSON object: " + err.Error()}
 	}
-
 	var text string
 	tags := map[string]string{"wecom.msgtype": p.MsgType}
 	switch p.MsgType {
@@ -121,20 +116,41 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	default:
 		metrics.IngestRejected.WithLabelValues("wecom_bad_msgtype").Inc()
-		writeEnvelope(w, errBadMsgType, "unsupported msgtype: "+p.MsgType)
-		return
+		return "", "", nil, &botcompat.PayloadError{Code: errBadMsgType, Message: "unsupported msgtype: " + p.MsgType}
 	}
 	if text == "" {
 		metrics.IngestRejected.WithLabelValues("wecom_empty_content").Inc()
-		writeEnvelope(w, errBadMsgType, "empty content")
+		return "", "", nil, &botcompat.PayloadError{Code: errBadMsgType, Message: "empty content"}
+	}
+	title, body := botcompat.SplitTitleBody(text)
+	return title, body, tags, nil
+}
+
+// ServeHTTP answers POST /api/ingest/wecom-bot/{token}.
+func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	token, ok := h.mount.Gate(w, r, "wecom-bot")
+	if !ok {
 		return
 	}
-
-	title, body := botcompat.SplitTitleBody(text)
+	raw, err := io.ReadAll(io.LimitReader(r.Body, botcompat.MaxBodyBytes))
+	if err != nil {
+		WriteEnvelope(w, errInvalidJSON, "read body: "+err.Error())
+		return
+	}
+	title, body, tags, err := Decode(raw)
+	if err != nil {
+		var pe *botcompat.PayloadError
+		if errors.As(err, &pe) {
+			WriteEnvelope(w, pe.Code, pe.Message)
+			return
+		}
+		WriteEnvelope(w, errInvalidJSON, err.Error())
+		return
+	}
 	source := h.sourceFor(token)
 	ev := h.mount.NewEvent(source, "compat.message", title, body, tags, string(raw))
 	h.mount.Bus.Publish(ev)
-	writeEnvelope(w, errOK, "ok")
+	WriteEnvelope(w, errOK, "ok")
 }
 
 func (h *Handler) sourceFor(token string) string {
