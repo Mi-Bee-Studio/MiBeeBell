@@ -99,38 +99,92 @@ function rulesCenter(layout) {
 }
 
 // buildFlow aggregates the three tiers and the two edge sets.
-//   sources  — distinct notification Source values (+ sources named by a
-//              rule selector but not yet seen, count 0)
+//   sources  — configured ingest entry sources (from tokens; empty source
+//              normalizes to "custom"), plus distinct notification Source
+//              values and sources named by a rule selector but not yet seen.
+//              Each node carries configured/tokenCount/sel so the UI can
+//              tell real configuration from historical/selector-only traffic.
 //   rules    — every rule, count = notifications it produced; a RuleID
 //              referenced by a notification but absent from the list
 //              becomes a "ghost" (deleted rule) so its edges still land
 //   channels — every channel; a rule target that no longer exists is a
 //              ghost too
-//   s2r      — source → rule, weight = notifications
+//   s2r      — source → rule, weight = notifications (DB stats when given)
 //   r2c      — rule → channel from rule.Channels (weight = rule count)
 //              and rule.EscalateTo (esc: true, drawn dashed)
 //   index    — notification id → {source, ruleID}: lets a later delivery
 //              SSE event (which only names the notification) find its edge
-export function buildFlow({ rules = [], channels = [], notifications = [] } = {}) {
+export function buildFlow({ rules = [], channels = [], notifications = [], tokens = [], stats = null } = {}) {
+  // Configured ingress entries come from the same /ingest-tokens table the
+  // Settings page renders — this is the single source of truth for "入口".
+  const configuredMap = new Map();
+  for (const tk of tokens ?? []) {
+    const name = String(pick(tk, 'DefaultSource') || 'custom');
+    const entry = configuredMap.get(name) ?? { tokenCount: 0 };
+    entry.tokenCount += 1;
+    configuredMap.set(name, entry);
+  }
+  const mkSource = (name) => {
+    const cfg = configuredMap.get(name);
+    return {
+      id: srcId(name), label: name, kind: 'source', count: 0,
+      configured: !!cfg, tokenCount: cfg?.tokenCount ?? 0, sel: false,
+    };
+  };
   const srcMap = new Map();
+  for (const name of configuredMap.keys()) srcMap.set(name, mkSource(name));
+
   const ruleCount = new Map();
   const s2rMap = new Map();
   const index = new Map();
 
-  for (const n of notifications) {
-    const source = pick(n, 'Source') || '?';
-    const rid = Number(pick(n, 'RuleID') ?? 0);
-    const id = pick(n, 'ID');
-    if (id !== undefined) index.set(String(id), { source, ruleID: rid });
-    const s = srcMap.get(source) ?? { id: srcId(source), label: source, kind: 'source', count: 0 };
-    s.count += 1;
-    srcMap.set(source, s);
-    if (rid) {
-      ruleCount.set(rid, (ruleCount.get(rid) ?? 0) + 1);
+  // DB-backed stats cover every retained notification, not just the
+  // truncated window passed to the browser. When absent, fall back to the
+  // provided notifications list (unit tests / degraded mode).
+  if (stats) {
+    for (const [source, count] of Object.entries(stats.sources ?? {})) {
+      const s = srcMap.get(source) ?? mkSource(source);
+      s.count = Number(count) || 0;
+      srcMap.set(source, s);
+    }
+    for (const [rid, count] of Object.entries(stats.rules ?? {})) {
+      ruleCount.set(Number(rid), Number(count) || 0);
+    }
+    for (const e of stats.edges ?? []) {
+      const source = String(pick(e, 'Source') || '?');
+      const rid = Number(pick(e, 'RuleID') ?? 0);
+      if (!rid) continue;
+      const s = srcMap.get(source) ?? mkSource(source);
+      srcMap.set(source, s);
       const k = `${s.id}→${ruleId(rid)}`;
-      const e = s2rMap.get(k) ?? { from: s.id, to: ruleId(rid), count: 0 };
-      e.count += 1;
-      s2rMap.set(k, e);
+      s2rMap.set(k, { from: s.id, to: ruleId(rid), count: Number(pick(e, 'Count') ?? 0) || 0 });
+    }
+  } else {
+    for (const n of notifications) {
+      const source = String(pick(n, 'Source') || '?');
+      const rid = Number(pick(n, 'RuleID') ?? 0);
+      const id = pick(n, 'ID');
+      if (id !== undefined) index.set(String(id), { source, ruleID: rid });
+      const s = srcMap.get(source) ?? mkSource(source);
+      s.count += 1;
+      srcMap.set(source, s);
+      if (rid) {
+        ruleCount.set(rid, (ruleCount.get(rid) ?? 0) + 1);
+        const k = `${s.id}→${ruleId(rid)}`;
+        const e = s2rMap.get(k) ?? { from: s.id, to: ruleId(rid), count: 0 };
+        e.count += 1;
+        s2rMap.set(k, e);
+      }
+    }
+  }
+  // The notification window is still indexed for live delivery attribution
+  // even when authoritative counts come from stats.
+  if (stats) {
+    for (const n of notifications) {
+      const id = pick(n, 'ID');
+      if (id !== undefined) index.set(String(id), {
+        source: String(pick(n, 'Source') || '?'), ruleID: Number(pick(n, 'RuleID') ?? 0),
+      });
     }
   }
 
@@ -140,7 +194,11 @@ export function buildFlow({ rules = [], channels = [], notifications = [] } = {}
     const id = Number(pick(r, 'ID'));
     seenRules.add(id);
     const src = pick(pick(r, 'Match'), 'source') || '';
-    if (src && !srcMap.has(src)) srcMap.set(src, { id: srcId(src), label: src, kind: 'source', count: 0, sel: true });
+    if (src) {
+      const s = srcMap.get(src) ?? mkSource(src);
+      s.sel = true;
+      srcMap.set(src, s);
+    }
     ruleNodes.push({
       id: ruleId(id), label: pick(r, 'Name') || `#${id}`, kind: 'rule',
       count: ruleCount.get(id) ?? 0,
@@ -183,7 +241,10 @@ export function buildFlow({ rules = [], channels = [], notifications = [] } = {}
     for (const name of r.escalateTo) addR2C(r, name, true);
   }
 
-  const sources = [...srcMap.values()].sort((a, b) => b.count - a.count || a.label.localeCompare(b.label));
+  // Configured entries first (stable, matches Settings order), then by
+  // retained-notification volume, then by name.
+  const sources = [...srcMap.values()].sort((a, b) =>
+    Number(b.configured) - Number(a.configured) || b.count - a.count || a.label.localeCompare(b.label));
   return {
     sources, rules: ruleNodes, channels: [...chMap.values()],
     s2r: [...s2rMap.values()], r2c: [...r2cMap.values()], index,
@@ -191,21 +252,20 @@ export function buildFlow({ rules = [], channels = [], notifications = [] } = {}
 }
 
 // scopeFlow narrows a flow to the part one page owns. The notification
-// center draws the full graph; the rules page keeps every rule plus the
-// sources associated with them (observed traffic or a rule selector) and
-// the channels they target; the channels page keeps every channel plus
-// the rules wired into it and the sources that actually flowed. Counts
-// and the notification index pass through untouched — pruning only
-// hides nodes/edges.
+// center draws the full graph; the rules page keeps every rule and the
+// channels they target; the channels page keeps every channel and the rules
+// wired into it. The SOURCE tier is deliberately kept whole on every page:
+// it represents configured ingress entries (plus any observed/selector-only
+// sources), so the entry count shown on Rules, Channels and History always
+// matches the real ingest configuration in Settings — pruning it per page
+// was what made those numbers disagree. Only rules/channels/edges are scoped.
 export function scopeFlow(flow, scope = 'full') {
   if (scope !== 'rules' && scope !== 'channels') return flow;
   if (scope === 'rules') {
     const ruleIds = new Set(flow.rules.map((r) => r.id));
     const chIds = new Set(flow.r2c.map((e) => e.to));
-    const srcIds = new Set(flow.s2r.map((e) => e.from));
     return {
       ...flow,
-      sources: flow.sources.filter((s) => srcIds.has(s.id) || s.sel),
       channels: flow.channels.filter((c) => chIds.has(c.id)),
       s2r: flow.s2r.filter((e) => ruleIds.has(e.to)),
       r2c: flow.r2c,
@@ -213,16 +273,13 @@ export function scopeFlow(flow, scope = 'full') {
   }
   const ruleIds = new Set(flow.r2c.map((e) => e.from));
   const s2r = flow.s2r.filter((e) => ruleIds.has(e.to));
-  const srcIds = new Set(s2r.map((e) => e.from));
   return {
     ...flow,
-    sources: flow.sources.filter((s) => srcIds.has(s.id)),
     rules: flow.rules.filter((r) => ruleIds.has(r.id)),
     s2r,
     r2c: flow.r2c,
   };
 }
-
 // indexNotification records a live notification so its deliveries can be
 // attributed. Returns the pulse descriptor for the source→rule hop (or
 // null when the payload lacks a rule).

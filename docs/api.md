@@ -27,7 +27,9 @@
 | GET | `/api/v1/events/{id}` | 单事件（含 type/tags——通知对象不带这两个字段，「以此建规则 / 静默此类」由它取真实事件类型） |
 | GET | `/api/v1/notifications` | `?since=&severity=&limit=`；含聚合送达状态摘要；`?subscription_id=N` 按人过滤（该订阅者台账提及的通知，送达/沉淀/丢弃都算，新→旧） |
 | GET | `/api/v1/deliveries?notification_id=` | 投递审计明细 |
-| GET | `/api/v1/deliveries/stats?hours=N` | 渠道维度投递计数 `{"stats":[{"Channel","Sent","Failed","Skipped"}]}`（默认 24h，上限 30d；数据流图健康塔数据源） |
+| GET | `/api/v1/deliveries/stats?hours=N` | 渠道维度投递计数 `{"stats":[{"Channel","Sent","Failed","Skipped"}]}`（默认 24h，上限 30d；投递审计汇总） |
+| GET | `/api/v1/overview?day_start_ms=N` | 全表权威计数（今日/未读/今日严重/活跃静默/入口令牌与来源/规则/渠道），`day_start_ms` 为客户端本地零点毫秒；首页卡片与导航未读角标的数据源 |
+| GET | `/api/v1/flow/stats` | 全量保留通知的来源/规则/边流量聚合 `{"sources":{},"rules":{},"edges":[{"source","rule_id","count"}]}`；数据流图节点计数数据源 |
 | GET/POST/PUT/DELETE | `/api/v1/rules[/{id}]` | 规则 CRUD（match 含可选 `expr` 条件表达式，语法见 [pipeline.md](pipeline.md) §1.1；保存时校验，非法 → 400） |
 | POST | `/api/v1/rules/preview` | 规则命中预览（干跑，见 §2.8） |
 | GET/POST/PUT/DELETE | `/api/v1/channels[/{id}]` | 渠道 CRUD；返回时凭证脱敏 `***` |
@@ -280,6 +282,7 @@ GET /api/stream?token=<stream_token>&since=<unix-ms>
 
 - `GET /api/v1/notifications?since=&unread=1` 分页拉取：`unread=1` 只返回未读；行内含 `SnapshotURL`/`Source`/`SourceRef`（稳定承诺字段）与 `ReadAt`（null=未读）。
 - `POST /api/v1/notifications/{id}/read` 标记已读（幂等；未知 id 404）。
+- `POST /api/v1/notifications/read-all` 一次性标记全部未读为已读，返回 `{"status":"read","count":N}`（保证「全部已读」按钮与全表未读计数一致）。
 - SSE `notification` 事件（§3）与上述行字段一致（同一结构序列化）。
 - 深链（点击跳事件源/回放）由客户端自行定义，Bell 只保证 `snapshot_url` 与事件源引用字段稳定。
 

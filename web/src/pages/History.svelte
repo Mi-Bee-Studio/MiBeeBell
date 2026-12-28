@@ -5,7 +5,7 @@
   import { relTime, absTime, parseTs } from '../lib/time.js';
   import { toast } from '../lib/toast.js';
   import { live, liveChipState } from '../lib/live.js';
-  import { pascal, filterNotifications, overviewStats } from '../lib/notifFilter.js';
+  import { pascal, filterNotifications, overviewStats, dayStart } from '../lib/notifFilter.js';
   import SeverityBadge from '../components/SeverityBadge.svelte';
   import EmptyState from '../components/EmptyState.svelte';
   import SetupChecklist from '../components/SetupChecklist.svelte';
@@ -22,8 +22,11 @@ import FederationCard from '../components/FederationCard.svelte';
     deeplink = '', ondeeplinkconsumed } = $props();
 
   let notifications = $state([]);
-  let silences = $state([]);
   let allSilences = $state([]);    // manager view: includes scheduled/expired
+  // active windows derive from the ticking clock so they expire on time
+  let silences = $derived(allSilences.filter((x) => parseTs(pascal(x, 'EndsAt') ?? pascal(x, 'ends_at')) > now));
+  let overview = $state(null);     // authoritative DB counters (never window-limited)
+  let overviewTimer = null;
   let silMgrOpen = $state(false);  // silence-manager modal
   // scoped "silence this" from a notification card: {match, label} pending confirm
   let scopedPending = $state(null);
@@ -143,10 +146,10 @@ import FederationCard from '../components/FederationCard.svelte';
     try {
       const [n, s] = await Promise.all([api.notifications(`?limit=${limit}`), api.listSilences()]);
       notifications = n.notifications ?? [];
-      // all silences feed the manager; the chips row only shows live ones
+      // all silences feed the manager; the chips row derives live ones
       allSilences = s.silences ?? [];
-      silences = allSilences.filter((x) => parseTs(pascal(x, 'EndsAt') ?? pascal(x, 'ends_at')) > Date.now());
       error = '';
+      loadOverview();
     } catch (e) {
       error = e.message;
     } finally {
@@ -173,7 +176,17 @@ import FederationCard from '../components/FederationCard.svelte';
 
   // header cards: today / today-critical / unread — one pass in
   // lib/notifFilter.js (day-boundary logic was hand-written twice here)
-  let stats = $derived(overviewStats(notifications, now));
+  // Authoritative DB counters for the four header cards. Until the first
+  // overview response arrives, fall back to the loaded list so the cards are
+  // never blank; once loaded they always reflect the full retained tables.
+  async function loadOverview() {
+    try { overview = await api.overview(dayStart(now)); } catch { /* keep last value */ }
+  }
+  function scheduleOverview() {
+    clearTimeout(overviewTimer);
+    overviewTimer = setTimeout(loadOverview, 250);
+  }
+  let stats = $derived(overview ?? overviewStats(notifications, now));
   let todayCount = $derived(stats.today);
   let todayCritical = $derived(stats.critical);
   let unreadCountStat = $derived(stats.unread);
@@ -193,17 +206,21 @@ import FederationCard from '../components/FederationCard.svelte';
       n.ReadAt = n.ReadAt ?? new Date().toISOString();
       live.emit({ kind: 'local-read', count: 1 });
       notifications = notifications;
+      loadOverview();
     } catch { /* optimistic anyway */ }
   }
 
   async function markAllRead() {
-    const targets = notifications.filter((n) => !pascal(n, 'ReadAt'));
-    if (!targets.length) return;
+    // Server-side mark-all: the authoritative unread counter can exceed the
+    // loaded page, so marking only visible rows would leave the badge and
+    // header card disagreeing with the button's promise.
     try {
-      await Promise.all(targets.map((n) => api.markRead(pascal(n, 'ID'))));
-      for (const n of targets) n.ReadAt = new Date().toISOString();
+      const r = await api.markAllRead();
+      const ts = new Date().toISOString();
+      for (const n of notifications) if (!pascal(n, 'ReadAt')) n.ReadAt = ts;
       notifications = notifications;
-      live.emit({ kind: 'local-read', count: targets.length });
+      live.emit({ kind: 'local-read', count: Number(r.count ?? 0) });
+      loadOverview();
       toast.ok(t(lang, 'saved'));
     } catch (e) { toast.bad(e.message); }
   }
@@ -287,8 +304,8 @@ import FederationCard from '../components/FederationCard.svelte';
 
   // SSE: live insert + delivery refresh for the open card.
   const unsubLive = live.subscribe((ev) => {
-    if (ev.kind === "status") { liveOn = ev.connected; liveSeen = true; }
-    if (ev.kind === 'reconnect') liveSeen = true;
+    if (ev.kind === "status") { liveOn = ev.connected; liveSeen = true; if (ev.connected) loadOverview(); }
+    if (ev.kind === 'reconnect') { liveSeen = true; loadOverview(); }
     if (ev.kind === 'notification' && ev.data) {
       const d = ev.data;
       if (!notifications.some((n) => pascal(n, 'ID') === (d.ID ?? d.id))) {
@@ -296,6 +313,7 @@ import FederationCard from '../components/FederationCard.svelte';
         freshIds = [...freshIds, d.ID ?? d.id];
         markAlertArrived();
         setTimeout(() => { freshIds = freshIds.filter((x) => x !== (d.ID ?? d.id)); }, 1200);
+        scheduleOverview();
         if (d.Resolved) {
           toast.ok(d.Title ?? t(lang, 'appTitle')); // a recovery is good news, never a red alarm
         } else if (d.Severity === 'critical' || d.Severity === 'error') {
@@ -325,9 +343,10 @@ import FederationCard from '../components/FederationCard.svelte';
   });
 
   load();
-  pollTimer = setInterval(() => { if (!live.connected) load(); }, 12000);
-  const tickTimer = setInterval(() => (now = Date.now()), 30000); // refresh relative times
-  onDestroy(() => { unsubLive(); clearInterval(pollTimer); clearInterval(tickTimer); });
+  loadOverview();
+  pollTimer = setInterval(() => { if (!live.connected) { load(); loadOverview(); } }, 12000);
+  const tickTimer = setInterval(() => { now = Date.now(); loadOverview(); }, 30000); // relative times + day rollover + silence expiry
+  onDestroy(() => { unsubLive(); clearInterval(overviewTimer); clearInterval(pollTimer); clearInterval(tickTimer); });
 </script>
 
 <div class="page-head">

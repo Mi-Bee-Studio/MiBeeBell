@@ -2,6 +2,7 @@
   import { onMount } from 'svelte';
   import { api, getToken, clearToken, probeSession, onAuthLost } from './lib/api.js';
   import { normalizeLang, t } from './lib/i18n.js';
+  import { dayStart } from './lib/notifFilter.js';
   import { toast } from './lib/toast.js';
   import { live, startLive, stopLive } from './lib/live.js';
   import { parseHash, deepLink } from './lib/hashRoute.js';
@@ -75,11 +76,19 @@
     }
   }
 
+  // Authoritative unread count from the DB — the old ?limit=200 window
+  // undercounted whenever more than 200 unread notifications accumulated,
+  // and drifted after mark-all-read on the History page.
   async function refreshUnread() {
     try {
-      const r = await api.notifications('?limit=200');
-      unread = (r.notifications ?? []).filter((n) => !(n.ReadAt ?? n.read_at)).length;
+      const r = await api.overview(dayStart(Date.now()));
+      unread = Number(r.notifications_unread ?? 0);
     } catch { /* keep last value */ }
+  }
+  let unreadTimer = null;
+  function scheduleUnread() {
+    clearTimeout(unreadTimer);
+    unreadTimer = setTimeout(refreshUnread, 250);
   }
 
   function onLogged(freshSetup) {
@@ -121,10 +130,10 @@
   onMount(() => {
     globalThis.addEventListener?.('hashchange', hashChange);
     const offLive = live.subscribe((ev) => {
-      if (ev.kind === 'status') liveConn = ev.connected ? 'up' : 'down';
-      if (ev.kind === 'reconnect') liveConn = 'down';
-      if (ev.kind === 'notification' && !ev.data?.ReadAt) unread += 1;
-      if (ev.kind === 'local-read') unread = Math.max(0, unread - ev.count);
+      if (ev.kind === 'status') { liveConn = ev.connected ? 'up' : 'down'; if (ev.connected) refreshUnread(); }
+      if (ev.kind === 'reconnect') { liveConn = 'down'; refreshUnread(); }
+      if (ev.kind === 'notification' && !ev.data?.ReadAt) { unread += 1; scheduleUnread(); }
+      if (ev.kind === 'local-read') { unread = Math.max(0, unread - ev.count); scheduleUnread(); }
       if (ev.kind === 'notification' && ev.data) {
         // the open notification center in a visible tab already surfaces it
         const pageSurfacesIt = document.visibilityState === 'visible' && route === '/history';

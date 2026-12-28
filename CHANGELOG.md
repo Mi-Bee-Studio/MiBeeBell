@@ -184,7 +184,23 @@ All notable changes to this project are documented here. The format follows
 - Per-source heartbeat (dead man's switch), scheduled daily digest, and
   scheduled channel health checks were completed in this cycle.
 
+### Added
+
+- Authoritative DB-backed summary endpoints: `GET /api/v1/overview`,
+  `GET /api/v1/flow/stats`, and `POST /api/v1/notifications/read-all`,
+  so the web UI's stat cards, unread badge, and data-flow graph count the
+  full retained tables instead of a truncated browser page.
+
 ### Fixed
+
+- Data-flow graph Sources tier now aligns with `Settings → Ingest & tokens`
+  on the History, Rules, and Channels pages: it is seeded from configured
+  ingest tokens, never pruned per page, and explicitly marks unconfigured
+  historical/selector-only sources. Node and edge counts come from full
+  retained-notification aggregates; folded aggregate nodes no longer drop
+  live SSE increments.
+- "Mark all read" now marks every unread row server-side, and active silence
+  counts expire on the clock tick instead of lingering until reload.
 
 - Cooldown no longer swallows "recovered, then failed again"; re-opened alerts
   are deferred to the end of the window and delivered.

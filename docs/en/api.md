@@ -27,7 +27,9 @@ Response semantics: a successful ingest means the event has entered the bus (`20
 | GET | `/api/v1/events/{id}` | Single event (includes type/tags — the notification object does not carry these two fields; "Create rule from this" / "Silence this kind" fetches the real event type from it) |
 | GET | `/api/v1/notifications` | `?since=&severity=&limit=`; includes an aggregated delivery-status summary; `?subscription_id=N` filters per person (the notifications that subscriber's ledger mentions — delivered, held and dropped alike, newest first) |
 | GET | `/api/v1/deliveries?notification_id=` | Delivery audit detail |
-| GET | `/api/v1/deliveries/stats?hours=N` | Per-channel delivery counts `{"stats":[{"Channel","Sent","Failed","Skipped"}]}` (default 24h, cap 30d; data source of the data-flow graph health towers) |
+| GET | `/api/v1/deliveries/stats?hours=N` | Per-channel delivery counts `{"stats":[{"Channel","Sent","Failed","Skipped"}]}` (default 24h, cap 30d; delivery-audit rollup) |
+| GET | `/api/v1/overview?day_start_ms=N` | Authoritative full-table counters (today / unread / today-critical / active silences / ingest tokens & configured sources / rules / channels); `day_start_ms` is the client's local midnight in ms. Powers the summary cards and unread badge |
+| GET | `/api/v1/flow/stats` | Full retained-notification aggregates by source / rule / source→rule edge `{"sources":{},"rules":{},"edges":[{"source","rule_id","count"}]}`; powers the data-flow graph node counts |
 | GET/POST/PUT/DELETE | `/api/v1/rules[/{id}]` | Rule CRUD (`match` includes the optional `expr` condition expression; syntax in [pipeline.md](pipeline.md) §1.1; validated on save, invalid → 400) |
 | POST | `/api/v1/rules/preview` | Rule match preview (dry run, see §2.8) |
 | GET/POST/PUT/DELETE | `/api/v1/channels[/{id}]` | Channel CRUD; credentials masked `***` in responses |
@@ -290,6 +292,7 @@ GET /api/stream?token=<stream_token>&since=<unix-ms>
 
 - `GET /api/v1/notifications?since=&unread=1` paginated pull: `unread=1` returns unread only; rows carry `SnapshotURL`/`Source`/`SourceRef` (stability-promised fields) and `ReadAt` (null = unread).
 - `POST /api/v1/notifications/{id}/read` marks read (idempotent; unknown id 404).
+- `POST /api/v1/notifications/read-all` marks every unread notification read and returns `{"status":"read","count":N}` (keeps the "mark all read" action consistent with the full-table unread counter).
 - The SSE `notification` event (§3) matches the row fields above (the same struct serialized).
 - Deep links (tap to jump into the event source / playback) are defined by the client; Bell only guarantees that `snapshot_url` and the event source reference fields stay stable.
 

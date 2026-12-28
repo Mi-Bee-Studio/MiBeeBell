@@ -429,7 +429,7 @@
         <strong><Icon name="activity" size={15} /> {t(lang, 'aiHealth')}</strong>
         <p class="hint" style="margin:4px 0 0">{t(lang, 'aiHealthDesc')}</p>
       </div>
-      <span class="chip">{t(lang, 'aiBudgetToday')}: {aiStatus.tier2_used_today ?? 0}/{aiStatus.daily_budget ?? 0}</span>
+      <span class="chip">{t(lang, 'aiBudgetToday')}: {aiStatus.daily_budget > 0 ? `${aiStatus.tier2_used_today ?? 0}/${aiStatus.daily_budget}` : t(lang, 'aiTier2Off')}</span>
     </div>
     <div class="grid2" style="margin-top:12px">
       {#each aiStatus.analyzers as a (a.name)}

@@ -435,6 +435,7 @@ pre.snippet { background: var(--bg-raised); border: 1px solid var(--border); pad
 .flow-cols .rules .sw { background: var(--accent); }
 .flow-cols .channels .sw { background: var(--ok); }
 .flow-cols .n { color: var(--muted); font-size: var(--fs-xs); }
+.flow-cols .chip.entry { color: var(--info); border-color: color-mix(in srgb, var(--info) 45%, transparent); padding: 1px 6px; font-size: var(--fs-xs); opacity: 1; }
 .flow-cols button { padding: 2px 5px; }
 
 .flow-svg-wrap {
@@ -500,6 +501,7 @@ pre.snippet { background: var(--bg-raised); border: 1px solid var(--border); pad
 .fnode.off { opacity: 0.5; }
 .fnode.off .lbl { fill: var(--muted); }
 .fnode.ghost .box { stroke-dasharray: 4 3; }
+.fnode.unconfigured .box { stroke-dasharray: 4 3; stroke: var(--warn); }
 .fnode.ghost .lbl { fill: var(--muted); font-style: italic; }
 .fnode.dim { opacity: 0.16; }
 .fnode.hit-ok .box { animation: fhit 0.75s ease-out; --fhit-c: var(--ok); --fhit-bg: var(--ok-soft); }
@@ -520,6 +522,7 @@ pre.snippet { background: var(--bg-raised); border: 1px solid var(--border); pad
 
 .flow-foot { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; font-size: var(--fs-xs); margin-top: 8px; }
 .flow-foot .lg { display: inline-flex; align-items: center; gap: 5px; }
+.flow-foot .lg.ingress { color: var(--text-2); padding-left: 10px; border-left: 1px solid var(--border); }
 .flow-foot i { display: inline-block; width: 8px; height: 8px; border-radius: 2px; }
 .flow-foot i.line { width: 16px; height: 0; border-radius: 0; border-top: 2px solid var(--border-strong); }
 .flow-foot i.line.dashed { border-top-style: dashed; border-color: var(--accent); }
