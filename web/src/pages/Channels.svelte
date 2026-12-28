@@ -91,7 +91,11 @@
   function missingRequired() {
     const sch = schemaFor(editing.Type);
     if (!sch) return [];
-    return sch.fields.filter((f) => f.required && !(editing.jsonMode ? safeJson()[f.key] : editing.fields[f.key])).map((f) => fieldLabel(f, lang));
+    // Invalid JSON has no parsed config; save() reports jsonParseErr rather
+    // than throwing a TypeError here.
+    const json = editing.jsonMode ? safeJson() : null;
+    if (editing.jsonMode && !json) return [];
+    return sch.fields.filter((f) => f.required && !(editing.jsonMode ? json[f.key] : editing.fields[f.key])).map((f) => fieldLabel(f, lang));
   }
 
   function safeJson() {

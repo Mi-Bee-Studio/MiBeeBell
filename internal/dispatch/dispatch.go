@@ -65,6 +65,8 @@ type Dispatcher struct {
 	clock     func() time.Time
 	queueSize int
 	wg        sync.WaitGroup
+	closeCtx  context.Context
+	closeStop context.CancelFunc
 }
 
 type job struct {
@@ -120,7 +122,9 @@ func New(cfg Config) *Dispatcher {
 	if qs <= 0 {
 		qs = defaultQueueSz
 	}
+	closeCtx, closeStop := context.WithCancel(context.Background())
 	return &Dispatcher{
+		closeCtx: closeCtx, closeStop: closeStop,
 		store: cfg.Store, logger: logger, renderer: cfg.Renderer, rewriter: cfg.Rewriter, OnEvent: cfg.OnEvent,
 		ClaimGate: cfg.ClaimGate, OnClaim: cfg.OnClaim,
 		channels: map[string]bellapi.Channel{}, rows: map[string]chanRow{}, derived: map[string]*derivedTarget{},
@@ -300,6 +304,7 @@ func (d *Dispatcher) SetClaimGate(gate func(dedupKey string) bool, claim func(de
 
 // Close stops all channel workers and waits for them to drain.
 func (d *Dispatcher) Close() {
+	d.closeStop()
 	d.mu.Lock()
 	for name, q := range d.queues {
 		close(q)
@@ -331,7 +336,7 @@ func (d *Dispatcher) deliver(key string, j job) {
 	name := j.channelName
 	// one span per delivery (ADR-033), child of the pipeline trace via the
 	// remote span context captured at enqueue time
-	dctx := context.Background()
+	dctx := d.closeCtx
 	if j.spanCtx.IsValid() {
 		dctx = trace.ContextWithRemoteSpanContext(dctx, j.spanCtx)
 	}
@@ -423,8 +428,8 @@ func (d *Dispatcher) deliver(key string, j job) {
 			d.nextAllow[name] = now.Add(minInterval)
 		}
 		d.mu.Unlock()
-		if sleep := waitUntil.Sub(now); sleep > 0 {
-			time.Sleep(sleep)
+		if sleep := waitUntil.Sub(now); sleep > 0 && !d.sleep(sleep) {
+			return
 		}
 
 		ctx, cancel := context.WithTimeout(dctx, 15*time.Second)
@@ -440,7 +445,9 @@ func (d *Dispatcher) deliver(key string, j job) {
 		lastErr = err
 		d.audit(&j, attempt, 0, "failed", err)
 		if attempt < maxAttempts && retryable(err) {
-			time.Sleep(d.retryBase * time.Duration(1<<(attempt-1)))
+			if !d.sleep(d.retryBase * time.Duration(1<<(attempt-1))) {
+				return
+			}
 			continue
 		}
 		break
@@ -452,6 +459,18 @@ func (d *Dispatcher) deliver(key string, j job) {
 	d.publishDelivery(j, "failed")
 	d.logger.ErrorContext(dctx, "delivery failed", "channel", name, "subscription_id", j.subscription,
 		"notification_id", j.notification.ID, "err", lastErr)
+}
+
+// sleep waits for dur unless the dispatcher is closing; false means abort.
+func (d *Dispatcher) sleep(dur time.Duration) bool {
+	t := time.NewTimer(dur)
+	defer t.Stop()
+	select {
+	case <-t.C:
+		return true
+	case <-d.closeCtx.Done():
+		return false
+	}
 }
 
 // publishDelivery tells the SSE hub (and the delivery metrics) the outcome.

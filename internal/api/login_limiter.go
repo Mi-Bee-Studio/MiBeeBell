@@ -3,7 +3,6 @@ package api
 import (
 	"net"
 	"net/http"
-	"strings"
 	"sync"
 	"time"
 )
@@ -29,15 +28,10 @@ func newLoginLimiter() *loginLimiter {
 	}
 }
 
-// clientKey groups attempts by peer. Behind the fnOS gateway the peer is
-// the unix socket (empty/"@" RemoteAddr) — those share the "local" bucket.
+// clientKey groups attempts by the TCP peer only. X-Forwarded-For is
+// client-controlled on a direct listener and must never weaken lockout; the
+// fnOS Unix-socket gateway appears as empty/"@" RemoteAddr ("local" bucket).
 func clientKey(r *http.Request) string {
-	if xf := strings.TrimSpace(r.Header.Get("X-Forwarded-For")); xf != "" {
-		if host, _, err := net.SplitHostPort(xf); err == nil && host != "" {
-			return host
-		}
-		return xf
-	}
 	host, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err != nil {
 		if r.RemoteAddr == "" || r.RemoteAddr == "@" {

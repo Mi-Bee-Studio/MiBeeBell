@@ -198,7 +198,11 @@ else
 			fetch "$base/$asset" "$tmp/$asset" 2>/dev/null || continue
 			fetch "$base/checksums.txt" "$tmp/checksums.txt" || die "download failed: $base/checksums.txt"
 			has sha256sum || die "need sha256sum to verify the download"
-			(cd "$tmp" && grep "[ *]$asset\$" checksums.txt | sha256sum -c - >/dev/null) ||
+			# sha256sum -c on empty stdin exits 0 ("no properly formatted
+			# checksum lines found"): assert the asset line exists first.
+			line=$(cd "$tmp" && grep "[ *]$asset\$" checksums.txt | head -n 1)
+			[ -n "$line" ] || die "checksum entry missing for $asset -- not installing"
+			(cd "$tmp" && printf "%s\n" "$line" | sha256sum -c - >/dev/null) ||
 				die "checksum mismatch for $asset -- not installing"
 			found=1
 			break

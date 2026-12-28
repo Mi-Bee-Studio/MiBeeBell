@@ -929,12 +929,16 @@ func runServe(args []string) int {
 	// graceful cascade. Extracted so the darwin path can run it on a
 	// background goroutine while main.main sits in the systray loop.
 	finish := func() int {
+		exit := 0
 		select {
 		case err := <-errCh:
 			if err != nil && !errors.Is(err, http.ErrServerClosed) {
 				logger.Error("http server", "err", err)
-				return 1
+				exit = 1
 			}
+			// A serve error does not cancel ctx by itself; without stop()
+			// the background workers below wait forever on ctx.Done().
+			stop()
 		case <-ctx.Done():
 		}
 
@@ -979,10 +983,17 @@ func runServe(args []string) int {
 			logger.Warn("event sink did not drain in time")
 		}
 		disp.Close()
-		<-escDone
-		<-deferDone
-		<-subsDone
-		<-retentionDone
+		waitDone := func(name string, ch <-chan struct{}) {
+			select {
+			case <-ch:
+			case <-time.After(3 * time.Second):
+				logger.Warn("shutdown timed out", "worker", name)
+			}
+		}
+		waitDone("escalation", escDone)
+		waitDone("cooldown_deferrals", deferDone)
+		waitDone("subscriptions", subsDone)
+		waitDone("retention", retentionDone)
 		// flush remaining spans before exit (ADR-033; noop when OTel is off)
 		if cfg.Otel.Enabled && otelShutdown != nil {
 			flushCtx, fcancel := context.WithTimeout(context.Background(), 3*time.Second)
@@ -992,7 +1003,7 @@ func runServe(args []string) int {
 			fcancel()
 		}
 		logger.Info("bye")
-		return 0
+		return exit
 	}
 
 	if trayStarted && darwinTray {

@@ -1,4 +1,4 @@
-import { afterEach, describe, it, expect } from 'vitest';
+import { afterEach, describe, it, expect, vi } from 'vitest';
 import { streamURL, backoffMs, liveChipState, startLive, stopLive, live } from './live.js';
 
 // Minimal EventSource double: records instances so a test can drive open /
@@ -61,6 +61,27 @@ describe('reconnect ownership', () => {
     first.error();
     expect(live.connected).toBe(true);
     expect(second.closed).toBe(false);
+  });
+});
+
+describe('session loss', () => {
+  it('401 → stopLive does not schedule a background reconnect loop', async () => {
+    vi.useFakeTimers();
+    let calls = 0;
+    const events = [];
+    const off = live.subscribe((e) => events.push(e));
+    const fail401 = async () => {
+      calls++;
+      stopLive(); // api.js signalAuthLost fires before the rejected promise
+      throw new Error('unauthorized');
+    };
+    await startLive({ fetchToken: fail401, createSource: FakeES });
+    vi.runAllTimers();
+    expect(calls).toBe(1);
+    expect(events.filter((e) => e.kind === 'reconnect')).toHaveLength(0);
+    expect(sources).toHaveLength(0);
+    off();
+    vi.useRealTimers();
   });
 });
 

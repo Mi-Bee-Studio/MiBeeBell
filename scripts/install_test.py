@@ -67,7 +67,7 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(data)
 
 
-def setup_fixtures(root, *, api_tag, atom_tag, assets, bad_checksum=False):
+def setup_fixtures(root, *, api_tag, atom_tag, assets, bad_checksum=False, missing_checksum=False):
     root.mkdir(parents=True, exist_ok=True)
     for tag, files in assets.items():
         d = root / tag
@@ -76,6 +76,8 @@ def setup_fixtures(root, *, api_tag, atom_tag, assets, bad_checksum=False):
             (d / name).write_bytes(data)
         lines = []
         for name, data in files.items():
+            if missing_checksum and name in (ASSET, LEGACY_ASSET):
+                continue
             digest = "0" * 64 if bad_checksum else sha(data)
             lines.append(f"{digest}  {name}")
         (d / "checksums.txt").write_text("\n".join(lines) + "\n", encoding="utf-8")
@@ -90,12 +92,13 @@ def setup_fixtures(root, *, api_tag, atom_tag, assets, bad_checksum=False):
         )
 
 
-def run_case(name, *, api_tag=None, atom_tag=None, assets, args=(), bad_checksum=False, expect_ok=True):
+def run_case(name, *, api_tag=None, atom_tag=None, assets, args=(), bad_checksum=False, missing_checksum=False, expect_ok=True):
     with tempfile.TemporaryDirectory() as td:
         td = pathlib.Path(td)
         fixtures = td / "www"
         setup_fixtures(
-            fixtures, api_tag=api_tag, atom_tag=atom_tag, assets=assets, bad_checksum=bad_checksum
+            fixtures, api_tag=api_tag, atom_tag=atom_tag, assets=assets,
+            bad_checksum=bad_checksum, missing_checksum=missing_checksum,
         )
         Handler.root = fixtures
         srv = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
@@ -146,6 +149,7 @@ def main():
         run_case("explicit --version with current naming", args=("--version", "0.2.1"), assets=current),
         run_case("explicit --version with legacy naming", args=("--version", "0.2.1"), assets=legacy),
         run_case("checksum mismatch rejected", api_tag="v0.2.1", assets=current, bad_checksum=True, expect_ok=False),
+        run_case("missing checksum line rejected", api_tag="v0.2.1", assets=current, missing_checksum=True, expect_ok=False),
     ]
     return 0 if all(cases) else 1
 

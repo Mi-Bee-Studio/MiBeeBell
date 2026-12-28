@@ -231,6 +231,8 @@ func (h *Handler) changePassword(w http.ResponseWriter, r *http.Request) {
 	if !decodeBody(w, r, &req) {
 		return
 	}
+	h.pwMu.Lock()
+	defer h.pwMu.Unlock()
 	if h.password == "" {
 		writeErr(w, http.StatusForbidden, "login_disabled", "no password hash configured")
 		return

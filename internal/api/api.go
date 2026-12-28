@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"golang.org/x/crypto/bcrypt"
@@ -26,6 +27,7 @@ import (
 	"github.com/Mi-Bee-Studio/MiBeeBell/internal/ingest/webhook"
 	"github.com/Mi-Bee-Studio/MiBeeBell/internal/pipeline"
 	"github.com/Mi-Bee-Studio/MiBeeBell/internal/rule"
+	"github.com/Mi-Bee-Studio/MiBeeBell/internal/secret"
 	"github.com/Mi-Bee-Studio/MiBeeBell/internal/store"
 	"github.com/Mi-Bee-Studio/MiBeeBell/pkg/bellapi"
 )
@@ -36,7 +38,8 @@ type Handler struct {
 	auth            *auth.Manager
 	hub             *Hub
 	loginLimiter    *loginLimiter
-	password        string                           // bcrypt hash
+	pwMu            sync.Mutex                       // guards password / baseCfg.Auth.PasswordHash
+	password        string                           // bcrypt hash (guarded by pwMu)
 	onReload        func()                           // dispatcher reload hook (may be nil)
 	onSilenceChange func(op string, s store.Silence) // mesh sync hook (may be nil)
 	meshStatusFn    func() any                       // /api/v1/mesh source (may be nil)
@@ -246,11 +249,12 @@ func (h *Handler) login(w http.ResponseWriter, r *http.Request) {
 	if !decodeBody(w, r, &req) {
 		return
 	}
-	if h.password == "" {
+	hash := h.passwordHash()
+	if hash == "" {
 		writeErr(w, http.StatusForbidden, "setup_required", "no admin password configured; set one via POST /api/v1/auth/setup")
 		return
 	}
-	if bcrypt.CompareHashAndPassword([]byte(h.password), []byte(req.Password)) != nil {
+	if bcrypt.CompareHashAndPassword([]byte(hash), []byte(req.Password)) != nil {
 		h.loginLimiter.recordFailure(key)
 		writeErr(w, http.StatusUnauthorized, "bad_credentials", "wrong password")
 		return
@@ -283,7 +287,14 @@ func (h *Handler) setupStatus(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusMethodNotAllowed, "method", "GET only")
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"needs_setup": h.password == ""})
+	writeJSON(w, http.StatusOK, map[string]any{"needs_setup": h.passwordHash() == ""})
+}
+
+// passwordHash atomically reads the current admin bcrypt hash.
+func (h *Handler) passwordHash() string {
+	h.pwMu.Lock()
+	defer h.pwMu.Unlock()
+	return h.password
 }
 
 // setupPassword serves POST /api/v1/auth/setup — first-run admin
@@ -297,12 +308,14 @@ func (h *Handler) setupPassword(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusMethodNotAllowed, "method", "POST only")
 		return
 	}
+	h.pwMu.Lock()
+	defer h.pwMu.Unlock()
 	if h.password != "" {
 		writeErr(w, http.StatusForbidden, "already_configured", "admin password already set; use login and POST /api/v1/auth/password to change it")
 		return
 	}
-	if h.baseCfg == nil || h.cfgPath == "" {
-		writeErr(w, http.StatusInternalServerError, "no_config", "config source not wired")
+	if h.baseCfg == nil || h.cfgPath == "" || h.auth == nil {
+		writeErr(w, http.StatusInternalServerError, "no_config", "config/auth source not wired")
 		return
 	}
 	key := clientKey(r)
@@ -573,20 +586,10 @@ func mergeMaskedConfig(stored, incoming string) string {
 	return string(b)
 }
 
-// maskConfig blanks credential-ish keys for API responses.
-func maskConfig(cfgJSON string) string {
-	var m map[string]string
-	if json.Unmarshal([]byte(cfgJSON), &m) != nil {
-		return cfgJSON
-	}
-	for _, k := range []string{"key", "token", "secret", "password", "webhook", "url"} {
-		if v, ok := m[k]; ok && v != "" {
-			m[k] = "***"
-		}
-	}
-	out, _ := json.Marshal(m)
-	return string(out)
-}
+// maskConfig blanks credential-ish keys for API responses, sharing the
+// encryption key list with internal/secret so nothing encrypted at rest can
+// leak back in plaintext (user/devices/accounts_json included).
+func maskConfig(cfgJSON string) string { return secret.MaskConfig(cfgJSON) }
 
 func (h *Handler) channels(w http.ResponseWriter, r *http.Request) {
 	switch r.Method {
@@ -615,6 +618,7 @@ func (h *Handler) channels(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		h.reload()
+		c.ConfigJSON = maskConfig(c.ConfigJSON)
 		writeJSON(w, http.StatusCreated, c)
 	default:
 		writeErr(w, http.StatusMethodNotAllowed, "method", "GET/POST only")
@@ -657,6 +661,7 @@ func (h *Handler) channelsByID(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		h.reload()
+		c.ConfigJSON = maskConfig(c.ConfigJSON)
 		writeJSON(w, http.StatusOK, c)
 	case http.MethodDelete:
 		if err := h.db.DeleteChannel(r.Context(), id); err != nil {
