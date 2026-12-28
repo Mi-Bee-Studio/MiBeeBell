@@ -333,7 +333,9 @@ func runServe(args []string) int {
 
 	// Retention: daily prune per ADR-020, windows configurable via
 	// storage.retention ("30d" style, "0" = keep forever; defaults
-	// events 30d / notifications 90d / deliveries 30d).
+	// events 30d / notifications 90d / deliveries 30d / stale_sources 30d —
+	// the last one purges entryless sources idle past the window, the
+	// owner-ruled dynamic cleanup complementing the graph's 7-day fold).
 	retentionOf := func(s, def string) time.Duration {
 		d, err := config.ParseRetention(s)
 		if err != nil {
@@ -345,6 +347,7 @@ func runServe(args []string) int {
 	evRet := retentionOf(cfg.Storage.Retention.Events, "30d")
 	noRet := retentionOf(cfg.Storage.Retention.Notifications, "90d")
 	dlRet := retentionOf(cfg.Storage.Retention.Deliveries, "30d")
+	staleRet := retentionOf(cfg.Storage.Retention.StaleSources, "30d")
 	retentionDone := make(chan struct{})
 	go func() {
 		defer close(retentionDone)
@@ -370,6 +373,27 @@ func runServe(args []string) int {
 				}
 				if _, err := db.DeleteNotificationsOlderThan(cctx, cutoff); err != nil {
 					logger.Warn("notifications retention failed", "err", err)
+				}
+			}
+			// Dynamic source cleanup (owner ruling 2026-12-28): entryless
+			// sources idle past storage.retention.stale_sources are dead
+			// test/legacy data — purge their notifications + events.
+			if staleRet > 0 {
+				toks, err := db.ListIngestTokens(cctx)
+				if err != nil {
+					logger.Warn("stale-source cleanup failed listing tokens", "err", err)
+				} else {
+					keep := make([]string, 0, len(toks))
+					for _, tk := range toks {
+						if tk.DefaultSource != "" {
+							keep = append(keep, tk.DefaultSource)
+						}
+					}
+					if n, err := db.PurgeStaleSources(cctx, keep, time.Now().Add(-staleRet).UnixMilli()); err != nil {
+						logger.Warn("stale-source cleanup failed", "err", err)
+					} else if n > 0 {
+						logger.Info("retention purged stale entryless sources", "sources", n)
+					}
 				}
 			}
 		}

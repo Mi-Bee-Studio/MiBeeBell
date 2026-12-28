@@ -180,7 +180,16 @@ import FederationCard from '../components/FederationCard.svelte';
   // overview response arrives, fall back to the loaded list so the cards are
   // never blank; once loaded they always reflect the full retained tables.
   async function loadOverview() {
-    try { overview = await api.overview(dayStart(now)); } catch { /* keep last value */ }
+    try {
+      const r = await api.overview(dayStart(now));
+      // the API speaks snake_case (notifications_today / …); the cards read
+      // the short {today, critical, unread} shape overviewStats() returns
+      overview = {
+        today: Number(r.notifications_today ?? 0),
+        critical: Number(r.notifications_critical_today ?? 0),
+        unread: Number(r.notifications_unread ?? 0),
+      };
+    } catch { /* keep last value */ }
   }
   function scheduleOverview() {
     clearTimeout(overviewTimer);

@@ -222,6 +222,7 @@ func TestApplyDefaultsOnZeroConfig(t *testing.T) {
 	assert.Equal(t, "30d", c.Storage.Retention.Events)
 	assert.Equal(t, "90d", c.Storage.Retention.Notifications)
 	assert.Equal(t, "30d", c.Storage.Retention.Deliveries)
+	assert.Equal(t, "30d", c.Storage.Retention.StaleSources)
 	assert.Equal(t, "zh-CN", c.Render.DefaultLang)
 	assert.Equal(t, "Asia/Shanghai", c.Render.Timezone)
 

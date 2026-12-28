@@ -173,6 +173,7 @@ type retentionDTO struct {
 	Events        string `json:"events"`
 	Notifications string `json:"notifications"`
 	Deliveries    string `json:"deliveries"`
+	StaleSources  string `json:"stale_sources"`
 }
 
 func (h *Handler) settingsRetention(w http.ResponseWriter, r *http.Request) {
@@ -186,14 +187,14 @@ func (h *Handler) settingsRetention(w http.ResponseWriter, r *http.Request) {
 	}
 	if r.Method == http.MethodGet {
 		rt := h.baseCfg.Storage.Retention
-		writeJSON(w, http.StatusOK, retentionDTO{rt.Events, rt.Notifications, rt.Deliveries})
+		writeJSON(w, http.StatusOK, retentionDTO{rt.Events, rt.Notifications, rt.Deliveries, rt.StaleSources})
 		return
 	}
 	var in retentionDTO
 	if !decodeBody(w, r, &in) {
 		return
 	}
-	next := config.Retention{Events: in.Events, Notifications: in.Notifications, Deliveries: in.Deliveries}
+	next := config.Retention{Events: in.Events, Notifications: in.Notifications, Deliveries: in.Deliveries, StaleSources: in.StaleSources}
 	if err := config.ValidateRetentionSection(next); err != nil {
 		writeErr(w, http.StatusBadRequest, "invalid", err.Error())
 		return

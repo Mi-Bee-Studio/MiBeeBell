@@ -77,47 +77,43 @@ type SourceRuleCount struct {
 
 // FlowStats is the DB-backed traffic model for the data-flow graph: counts
 // come from every retained notification, not from a truncated API page.
+// PrunedSources reports how many distinct sources were folded away by the
+// activity window (no traffic within the window): they stay in history and
+// under retention, they just stop cluttering the graph's source tier.
 type FlowStats struct {
-	Sources map[string]int64  `json:"sources"`
-	Rules   map[int64]int64   `json:"rules"`
-	Edges   []SourceRuleCount `json:"edges"`
+	Sources       map[string]int64  `json:"sources"`
+	Rules         map[int64]int64   `json:"rules"`
+	Edges         []SourceRuleCount `json:"edges"`
+	PrunedSources int64             `json:"pruned_sources"`
 }
 
 // FlowStats aggregates notification counts by source, by rule, and per
-// source→rule edge. ANSI SQL + Rebind (ADR-026).
-func (d *DB) FlowStats(ctx context.Context) (FlowStats, error) {
+// source→rule edge. windowDays > 0 folds sources whose newest retained
+// notification is older than the window (their edges drop out and the rule
+// counts re-aggregate from the kept edges, so the graph stays internally
+// consistent); 0 keeps everything. Configured ingress entries are a
+// frontend concern (token list) and are unaffected here. The fold reads
+// MAX(created_at) per source — no row is deleted. ANSI SQL + Rebind
+// (ADR-026).
+func (d *DB) FlowStats(ctx context.Context, windowDays, nowMS int64) (FlowStats, error) {
 	st := FlowStats{Sources: map[string]int64{}, Rules: map[int64]int64{}, Edges: []SourceRuleCount{}}
-	rows, err := d.QueryContext(ctx, `SELECT source, COUNT(1) FROM notifications GROUP BY source`)
+	type srcAgg struct {
+		n    int64
+		last int64
+	}
+	srcs := map[string]srcAgg{}
+	rows, err := d.QueryContext(ctx, `SELECT source, COUNT(1), MAX(created_at) FROM notifications GROUP BY source`)
 	if err != nil {
 		return st, fmt.Errorf("flow sources: %w", err)
 	}
 	defer func() { _ = rows.Close() }()
 	for rows.Next() {
 		var src string
-		var n int64
-		if err := rows.Scan(&src, &n); err != nil {
+		var a srcAgg
+		if err := rows.Scan(&src, &a.n, &a.last); err != nil {
 			return st, fmt.Errorf("scan flow source: %w", err)
 		}
-		st.Sources[src] = n
-	}
-	if err := rows.Err(); err != nil {
-		return st, err
-	}
-	if err := rows.Close(); err != nil {
-		return st, err
-	}
-
-	rows, err = d.QueryContext(ctx, `SELECT rule_id, COUNT(1) FROM notifications WHERE rule_id > 0 GROUP BY rule_id`)
-	if err != nil {
-		return st, fmt.Errorf("flow rules: %w", err)
-	}
-	defer func() { _ = rows.Close() }()
-	for rows.Next() {
-		var rid, n int64
-		if err := rows.Scan(&rid, &n); err != nil {
-			return st, fmt.Errorf("scan flow rule: %w", err)
-		}
-		st.Rules[rid] = n
+		srcs[src] = a
 	}
 	if err := rows.Err(); err != nil {
 		return st, err
@@ -132,12 +128,50 @@ func (d *DB) FlowStats(ctx context.Context) (FlowStats, error) {
 		return st, fmt.Errorf("flow edges: %w", err)
 	}
 	defer func() { _ = rows.Close() }()
+	type edgeKey struct {
+		src  string
+		rule int64
+	}
+	kept := map[edgeKey]int64{}
 	for rows.Next() {
-		var e SourceRuleCount
-		if err := rows.Scan(&e.Source, &e.RuleID, &e.Count); err != nil {
+		var src string
+		var rid, n int64
+		if err := rows.Scan(&src, &rid, &n); err != nil {
 			return st, fmt.Errorf("scan flow edge: %w", err)
 		}
-		st.Edges = append(st.Edges, e)
+		kept[edgeKey{src, rid}] = n
 	}
-	return st, rows.Err()
+	if err := rows.Err(); err != nil {
+		return st, err
+	}
+	if err := rows.Close(); err != nil {
+		return st, err
+	}
+
+	// rule totals fold from the (possibly window-filtered) edges — the same
+	// rows the edge counts sum over, so nodes and edges can never disagree
+	keepAll := windowDays <= 0
+	since := nowMS - windowDays*86_400_000
+	active := func(src string) bool {
+		if keepAll {
+			return true
+		}
+		a, ok := srcs[src]
+		return ok && a.last >= since
+	}
+	for src, a := range srcs {
+		if keepAll || a.last >= since {
+			st.Sources[src] = a.n
+		} else {
+			st.PrunedSources++
+		}
+	}
+	for k, n := range kept {
+		if !active(k.src) {
+			continue
+		}
+		st.Edges = append(st.Edges, SourceRuleCount{Source: k.src, RuleID: k.rule, Count: n})
+		st.Rules[k.rule] += n
+	}
+	return st, nil
 }

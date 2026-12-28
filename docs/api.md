@@ -29,7 +29,7 @@
 | GET | `/api/v1/deliveries?notification_id=` | 投递审计明细 |
 | GET | `/api/v1/deliveries/stats?hours=N` | 渠道维度投递计数 `{"stats":[{"Channel","Sent","Failed","Skipped"}]}`（默认 24h，上限 30d；投递审计汇总） |
 | GET | `/api/v1/overview?day_start_ms=N` | 全表权威计数（今日/未读/今日严重/活跃静默/入口令牌与来源/规则/渠道），`day_start_ms` 为客户端本地零点毫秒；首页卡片与导航未读角标的数据源 |
-| GET | `/api/v1/flow/stats` | 全量保留通知的来源/规则/边流量聚合 `{"sources":{},"rules":{},"edges":[{"source","rule_id","count"}]}`；数据流图节点计数数据源 |
+| GET | `/api/v1/flow/stats` | 全量保留通知的来源/规则/边流量聚合 `{"sources":{},"rules":{},"edges":[{"source","rule_id","count"}],"pruned_sources":N}`；数据流图节点计数数据源。默认按 **7 天活跃窗**折叠无流量来源（计入 `pruned_sources`，图不再展示）；`?window_days=0` 关闭折叠 |
 | GET/POST/PUT/DELETE | `/api/v1/rules[/{id}]` | 规则 CRUD（match 含可选 `expr` 条件表达式，语法见 [pipeline.md](pipeline.md) §1.1；保存时校验，非法 → 400） |
 | POST | `/api/v1/rules/preview` | 规则命中预览（干跑，见 §2.8） |
 | GET/POST/PUT/DELETE | `/api/v1/channels[/{id}]` | 渠道 CRUD；返回时凭证脱敏 `***` |

@@ -29,7 +29,7 @@ Response semantics: a successful ingest means the event has entered the bus (`20
 | GET | `/api/v1/deliveries?notification_id=` | Delivery audit detail |
 | GET | `/api/v1/deliveries/stats?hours=N` | Per-channel delivery counts `{"stats":[{"Channel","Sent","Failed","Skipped"}]}` (default 24h, cap 30d; delivery-audit rollup) |
 | GET | `/api/v1/overview?day_start_ms=N` | Authoritative full-table counters (today / unread / today-critical / active silences / ingest tokens & configured sources / rules / channels); `day_start_ms` is the client's local midnight in ms. Powers the summary cards and unread badge |
-| GET | `/api/v1/flow/stats` | Full retained-notification aggregates by source / rule / source→rule edge `{"sources":{},"rules":{},"edges":[{"source","rule_id","count"}]}`; powers the data-flow graph node counts |
+| GET | `/api/v1/flow/stats` | Full-retained notification traffic aggregates `{"sources":{},"rules":{},"edges":[{"source","rule_id","count"}],"pruned_sources":N}` feeding the data-flow graph. Sources with no traffic in the last **7 days** (default) are folded server-side into `pruned_sources`; `?window_days=0` disables the fold |
 | GET/POST/PUT/DELETE | `/api/v1/rules[/{id}]` | Rule CRUD (`match` includes the optional `expr` condition expression; syntax in [pipeline.md](pipeline.md) §1.1; validated on save, invalid → 400) |
 | POST | `/api/v1/rules/preview` | Rule match preview (dry run, see §2.8) |
 | GET/POST/PUT/DELETE | `/api/v1/channels[/{id}]` | Channel CRUD; credentials masked `***` in responses |

@@ -486,6 +486,9 @@
             tokens: tokens.length, sources: configuredSources,
             total: flow.sources.length, extra: unconfiguredSources,
           })}</span>
+          {#if stats?.pruned_sources}
+            <span class="lg" title={tf(lang, 'flowPrunedTitle', { days: 30 })}>{tf(lang, 'flowPruned', { n: stats.pruned_sources })}</span>
+          {/if}
           <span class="spacer"></span>
           {#if lastEvent}
             {#key lastEvent.at}
