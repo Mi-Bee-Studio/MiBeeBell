@@ -80,7 +80,15 @@ func setup(t *testing.T) (*store.DB, *Service, *clock) {
 	require.NoError(t, db.InsertChannel(context.Background(), &store.Channel{
 		Name: "push", Type: "test_subcap", ConfigJSON: `{"topic":"ops"}`, Enabled: true}))
 	clk := &clock{t: at("12:00")}
-	svc := New(Config{DB: db, Location: cst, Lang: "zh-CN", Clock: clk.now})
+	disp := dispatch.New(dispatch.Config{
+		Store: db, RetryBase: time.Millisecond,
+		OnDeliveryResult: func(nid string, sid int64, outcome string) {
+			_ = db.UpdateRecipientOutcome(context.Background(), nid, sid, outcome)
+		},
+	})
+	require.NoError(t, disp.Reload(context.Background()))
+	t.Cleanup(disp.Close)
+	svc := New(Config{DB: db, Location: cst, Lang: "zh-CN", Clock: clk.now, Dispatcher: disp})
 	resetCap()
 	return db, svc, clk
 }
@@ -139,8 +147,8 @@ func TestExpandFansOutAndRecordsLedger(t *testing.T) {
 
 	require.Len(t, targets, 1)
 	assert.Equal(t, dispatch.Target{Channel: "push", Overrides: map[string]string{"topic": "zhang"}, SubscriptionID: zhang.ID}, targets[0])
-	assert.Equal(t, map[int64]string{zhang.ID: store.RecipientDelivered, night.ID: store.RecipientHeld}, ledger(t, db, n.ID),
-		"the non-matching subscription leaves no trace")
+	assert.Equal(t, map[int64]string{zhang.ID: store.RecipientQueued, night.ID: store.RecipientHeld}, ledger(t, db, n.ID),
+		"immediate delivery starts queued (settled by dispatcher); the non-matching subscription leaves no trace")
 
 	assert.Nil(t, svc.Expand(context.Background(), nil, ev))
 	assert.Nil(t, svc.Expand(context.Background(), n, nil))
@@ -181,9 +189,13 @@ func TestFlushSendsSummaryWhenWindowEnds(t *testing.T) {
 	require.NoError(t, svc.Reload(context.Background()))
 
 	clk.set(at("02:00"))
+	var firstHeld *store.Notification
 	for i, sev := range []string{"error", "warning"} {
 		ev := &bellapi.Event{Source: "nvr", Severity: sev, Title: []string{"NVR 离线", "磁盘 85%"}[i], DedupKey: sev}
 		n := notify(t, db, ev, at("02:00"))
+		if firstHeld == nil {
+			firstHeld = n
+		}
 		assert.Empty(t, svc.Expand(context.Background(), n, ev), "held, not delivered")
 	}
 
@@ -199,6 +211,14 @@ func TestFlushSendsSummaryWhenWindowEnds(t *testing.T) {
 	assert.Equal(t, "🌙 免打扰汇总（23:00–07:00）：2 条", msgs[0].Title)
 	assert.Contains(t, msgs[0].Body, "NVR 离线")
 	assert.Equal(t, bellapi.SeverityError, msgs[0].Severity)
+
+	// The summary went through the dispatcher: an audited delivery row
+	// carries the subscription id and the subscriber destination.
+	rows, err := db.ListDeliveries(context.Background(), firstHeld.ID, 10)
+	require.NoError(t, err)
+	require.NotEmpty(t, rows, "summary delivery is audited by the dispatcher")
+	assert.Equal(t, "sent", rows[0].Status)
+	assert.Equal(t, night.ID, rows[0].SubscriptionID)
 
 	ids, err := db.SubscriptionsWithHeld(context.Background())
 	require.NoError(t, err)

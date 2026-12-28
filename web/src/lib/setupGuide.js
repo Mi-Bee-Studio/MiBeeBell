@@ -25,7 +25,7 @@ export function checklistDone(items) {
 // Without a location (tests) the result stays relative — same contract
 // as fetch('api/v1...').
 export function ingestUrl(token, loc = globalThis.location) {
-  return `${appBase(loc)}api/ingest/webhook/${encodeURIComponent(token)}`;
+  return `${appBase(loc)}hook/${encodeURIComponent(token)}`;
 }
 
 // One-line copyable curl for wiring an external sender.

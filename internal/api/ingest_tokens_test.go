@@ -11,6 +11,7 @@ import (
 
 	"github.com/Mi-Bee-Studio/MiBeeBell/internal/auth"
 	"github.com/Mi-Bee-Studio/MiBeeBell/internal/config"
+	"github.com/Mi-Bee-Studio/MiBeeBell/internal/ingest/hook"
 	"github.com/Mi-Bee-Studio/MiBeeBell/internal/ingest/webhook"
 	"github.com/Mi-Bee-Studio/MiBeeBell/internal/store"
 	"github.com/Mi-Bee-Studio/MiBeeBell/pkg/bellapi"
@@ -34,7 +35,7 @@ func tokensMux(t *testing.T) (http.Handler, *webhook.Registry) {
 	h.Register(mux)
 	// mount the real ingest endpoint against the same registry: hot-effect
 	// assertions hit it directly (bad-body requests never publish events)
-	mux.Handle("/api/ingest/webhook/", webhook.New(reg, dropPublisher{}, "test"))
+	mux.Handle("/hook/", hook.New(reg, dropPublisher{}, "test"))
 	req := httptest.NewRequest(http.MethodPost, "/api/v1/auth/login", strings.NewReader(`{"password":"pw123"}`))
 	w := httptest.NewRecorder()
 	mux.ServeHTTP(w, req)
@@ -71,7 +72,7 @@ func TestIngestTokensLifecycle(t *testing.T) {
 
 	// hot: the ingest endpoint accepts the token right now (bad body → 400
 	// proves the token resolved, without fabricating an event)
-	ing := httptest.NewRequest(http.MethodPost, "/api/ingest/webhook/tok-lifecycle-9", strings.NewReader("{bad"))
+	ing := httptest.NewRequest(http.MethodPost, "/hook/tok-lifecycle-9", strings.NewReader("{bad"))
 	iw := httptest.NewRecorder()
 	mux.ServeHTTP(iw, ing)
 	assert.Equal(t, http.StatusBadRequest, iw.Code, "新令牌立即可摄取（未重启）")
@@ -135,7 +136,7 @@ func TestIngestTokensLifecycle(t *testing.T) {
 	require.Equal(t, http.StatusOK, w6.Code)
 	_, ok = reg.Source("tok-lifecycle-9")
 	assert.False(t, ok, "删除即时生效")
-	ing2 := httptest.NewRequest(http.MethodPost, "/api/ingest/webhook/tok-lifecycle-9", strings.NewReader("{bad"))
+	ing2 := httptest.NewRequest(http.MethodPost, "/hook/tok-lifecycle-9", strings.NewReader("{bad"))
 	iw2 := httptest.NewRecorder()
 	mux.ServeHTTP(iw2, ing2)
 	assert.Equal(t, http.StatusNotFound, iw2.Code)
@@ -186,4 +187,49 @@ func TestIngestTokenProtocolsAndReveal(t *testing.T) {
 	w5, rev := tokensRequest(t, mux, http.MethodPost, "/api/v1/ingest-tokens/1/reveal", "")
 	require.Equal(t, http.StatusOK, w5.Code)
 	assert.Equal(t, "tok-proto-a-0001", rev["token"])
+}
+
+// #113: PUT distinguishes an omitted protocols key (keep stored) from an
+// explicit empty array (narrow to nothing); there is no "empty = all" legacy
+// default, so a cleared token is locked out of /hook until a protocol is
+// re-enabled.
+func TestIngestTokenProtocolsExplicitClear(t *testing.T) {
+	mux, reg := tokensMux(t)
+	_, created := tokensRequest(t, mux, http.MethodPost, "/api/v1/ingest-tokens",
+		`{"name":"lock","token":"tok-lock-0001","default_source":"mibee"}`)
+	require.Equal(t, []any{"webhook"}, created["protocols"], "create default is explicit webhook only")
+
+	w, _ := tokensRequest(t, mux, http.MethodPut, "/api/v1/ingest-tokens/1", `{"name":"lock","protocols":[]}`)
+	require.Equal(t, http.StatusOK, w.Code)
+	entry, ok := reg.FullEntry("tok-lock-0001")
+	require.True(t, ok)
+	assert.Empty(t, entry.Protocols, "explicit [] clears the set")
+
+	// locked out on /hook
+	ing := httptest.NewRequest(http.MethodPost, "/hook/tok-lock-0001", strings.NewReader(`{"title":"x"}`))
+	iw := httptest.NewRecorder()
+	mux.ServeHTTP(iw, ing)
+	require.Equal(t, http.StatusForbidden, iw.Code)
+	assert.Equal(t, "protocol_disabled", func() string {
+		m := map[string]any{}
+		_ = json.Unmarshal(iw.Body.Bytes(), &m)
+		if e, ok := m["error"].(map[string]any); ok {
+			s, _ := e["code"].(string)
+			return s
+		}
+		return ""
+	}())
+
+	// omitting protocols keeps the (now empty) stored set — never widens
+	w, _ = tokensRequest(t, mux, http.MethodPut, "/api/v1/ingest-tokens/1", `{"name":"lock2"}`)
+	require.Equal(t, http.StatusOK, w.Code)
+	entry, _ = reg.FullEntry("tok-lock-0001")
+	assert.Empty(t, entry.Protocols, "omitted protocols keep the stored set")
+
+	// re-enable explicitly
+	w, _ = tokensRequest(t, mux, http.MethodPut, "/api/v1/ingest-tokens/1",
+		`{"name":"lock3","protocols":["webhook"]}`)
+	require.Equal(t, http.StatusOK, w.Code)
+	entry, _ = reg.FullEntry("tok-lock-0001")
+	assert.Equal(t, []string{"webhook"}, entry.Protocols)
 }

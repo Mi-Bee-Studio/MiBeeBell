@@ -378,8 +378,6 @@ const dict = {
     // compat robot entries (#86)
     hookUrl: '通用接入 URL',
     hookUrlHint: '给任何能 POST 的系统：按本令牌启用的协议自动识别解码（Alertmanager / Grafana / PagerDuty / ntfy·Gotify / Bark / 飞书 / 企微 / 钉钉 / MiBee 信封）。Bark 路径式：/hook/<令牌>/<标题>/<内容>。',
-    internalUrl: 'MiBee 内部协议 URL',
-    internalUrlHint: '只讲 MiBee 信封 JSON——Steward / NVR 等内部设备的稳定契约。',
     protocols: '启用协议',
     protocolsHint: '点亮标签的协议可共存于同一个 /hook URL（特征识别互不冲突）；企微/钉钉极简 text 字节级同形、无法同 URL 共存，故二选一（可都不选）。webhook = MiBee 内部信封（默认）。',
     showUrls: '显示完整 URL',
@@ -901,8 +899,6 @@ const dict = {
     // compat robot entries (#86)
     hookUrl: 'Universal hook URL',
     hookUrlHint: 'Give this URL to anything that can POST: the payload protocol is auto-detected and decoded within this token\'s enabled set (Alertmanager / Grafana / PagerDuty / ntfy·Gotify / Bark / Feishu / WeCom / DingTalk / MiBee envelope). Bark path form: /hook/<token>/<title>/<body>.',
-    internalUrl: 'MiBee internal protocol URL',
-    internalUrlHint: 'Speaks only the MiBee envelope JSON — the stable contract for Steward / NVR and other internal devices.',
     protocols: 'Enabled protocols',
     protocolsHint: 'Lit-tag protocols can coexist on the same /hook URL (their feature detection never collides); WeCom/DingTalk minimal text is byte-identical and cannot share one URL, hence the radio pair (pick one, or neither). webhook = MiBee internal envelope (default).',
     showUrls: 'Show full URLs',

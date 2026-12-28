@@ -70,12 +70,22 @@ func (h *Handler) federationSilencePush(w http.ResponseWriter, r *http.Request) 
 			return
 		}
 		if s.CronExpr != "" {
+			if !acc.AllowRecurring {
+				writeErr(w, http.StatusBadRequest, "recurring_not_allowed",
+					"cron silences require federation.accept.allow_recurring: true")
+				return
+			}
 			if err := parseDailyWindowAPI(s.CronExpr); err != nil {
 				writeErr(w, http.StatusBadRequest, "bad_cron", err.Error())
 				return
 			}
 		}
-		s.StartsAt = time.UnixMilli(req.Silence.StartsAt)
+		// A missing starts_at (0) means "starting now", never 1970.
+		if req.Silence.StartsAt == 0 {
+			s.StartsAt = time.Now()
+		} else {
+			s.StartsAt = time.UnixMilli(req.Silence.StartsAt)
+		}
 		s.EndsAt = time.UnixMilli(req.Silence.EndsAt)
 		if s.CronExpr == "" {
 			if !s.EndsAt.After(s.StartsAt) {
@@ -110,6 +120,14 @@ func (h *Handler) federationSilencePush(w http.ResponseWriter, r *http.Request) 
 		if req.Silence.ID != 0 {
 			cur := h.findSilence(req.Silence.ID)
 			if cur != nil {
+				// Ownership is checked the same way for id and content
+				// deletes: an allowed origin may only retract rows its own
+				// origin pushed (#118).
+				if cur.CreatedBy != federationCreatedByPrefix+req.Origin {
+					writeErr(w, http.StatusForbidden, "not_federated",
+						"silence does not belong to this federated origin")
+					return
+				}
 				victims, found = []store.Silence{*cur}, true
 			}
 		} else {
@@ -134,9 +152,10 @@ func (h *Handler) federationSilencePush(w http.ResponseWriter, r *http.Request) 
 		}
 		deleted := []int64{}
 		for _, v := range victims {
-			// the center may only retract what it created here — never a local window
-			if !strings.HasPrefix(v.CreatedBy, federationCreatedByPrefix) {
-				writeErr(w, http.StatusForbidden, "not_federated", "silence was not created by a federated push")
+			// the origin may only retract what it created here — never a
+			// local window and never another origin's federated row
+			if v.CreatedBy != federationCreatedByPrefix+req.Origin {
+				writeErr(w, http.StatusForbidden, "not_federated", "silence was not created by this federated origin")
 				return
 			}
 			if err := h.db.DeleteSilence(r.Context(), v.ID); err != nil {

@@ -1,35 +1,18 @@
-// Package webhook implements the generic token-authenticated ingest endpoint
-// POST /api/ingest/webhook/{token} (docs/api.md §1). Handlers never block on
-// the pipeline: normalize, publish to the bus, reply 202.
+// Package webhook holds the live ingest-token registry and the MiBee
+// envelope decoder shared by the universal /hook/{token} ingest entry
+// (docs/api.md §1). The legacy POST /api/ingest/webhook/{token} route was
+// removed in v0.3 (#110); every sender uses /hook/{token} now.
 package webhook
 
 import (
 	"encoding/json"
-	"errors"
-	"io"
 	"net/http"
 	"strings"
 	"sync"
 	"time"
 
-	"github.com/Mi-Bee-Studio/MiBeeBell/internal/ingest/httpx"
-	"github.com/Mi-Bee-Studio/MiBeeBell/internal/metrics"
 	"github.com/Mi-Bee-Studio/MiBeeBell/pkg/bellapi"
 )
-
-// Publisher is satisfied by *eventbus.Bus.
-type Publisher interface {
-	Publish(*bellapi.Event)
-}
-
-const maxBodyBytes = 1 << 20 // 1 MiB
-
-// TokenSource resolves an ingest token to its default source. Registry
-// implements it; the indirection keeps the handler testable and lets the
-// management API mutate tokens hot (ADR-034) — no restart, no rebuild.
-type TokenSource interface {
-	Source(token string) (string, bool)
-}
 
 // Registry is the live token set (token → default source + compat bot
 // secret), safe for concurrent use: the ingest hot path reads, the
@@ -43,23 +26,18 @@ type Registry struct {
 	entries map[string]Entry
 }
 
-// Entry is the full per-token data set: the webhook path only needs Source,
-// the compat robot routes (#86) additionally verify signatures with Secret,
-// and the universal /hook entry gates per-protocol acceptance with
-// Protocols (nil = legacy token created before protocol sets existed —
-// every protocol accepted).
+// Entry is the full per-token data set: the hook entry needs Source for
+// default event source, BotSecret for signature verification on the robot
+// protocols, and Protocols to gate per-protocol acceptance.
 type Entry struct {
 	Source    string
 	BotSecret string
 	Protocols []string
 }
 
-// Accepts reports whether the entry's protocol set admits proto (nil set =
-// legacy token: everything accepted).
+// Accepts reports whether the entry's protocol set admits proto (empty set
+// = no protocol enabled; tokens must list their protocols explicitly).
 func (e Entry) Accepts(proto string) bool {
-	if len(e.Protocols) == 0 {
-		return true
-	}
 	for _, p := range e.Protocols {
 		if p == proto {
 			return true
@@ -121,7 +99,7 @@ func (r *Registry) ReplaceEntries(entries map[string]Entry) {
 	r.mu.Unlock()
 }
 
-// Source implements TokenSource (hot read path).
+// Source implements the flat token→source lookup (diagnostics, tests).
 func (r *Registry) Source(token string) (string, bool) {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
@@ -129,9 +107,8 @@ func (r *Registry) Source(token string) (string, bool) {
 	return src, ok
 }
 
-// FullEntry resolves the full per-token data set (compat robot routes,
-// universal hook entry); the signature matches botcompat.EntrySource so
-// *Registry plugs in directly without an adapter.
+// FullEntry resolves the full per-token data set (universal hook entry);
+// the signature matches hook.EntrySource.
 func (r *Registry) FullEntry(token string) (Entry, bool) {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
@@ -156,62 +133,6 @@ func (r *Registry) Len() int {
 	return len(r.m)
 }
 
-// Per-token rate limiting (ADR-034 hardening): a leaked token must not be
-// able to flood the pipeline with forged alerts. Token bucket per token —
-// burst covers a legitimate rescan storm, the refill rate caps sustained
-// abuse; over-limit requests get 429 and a rejected counter.
-const (
-	rateBurst  = 120
-	ratePerSec = 5 // sustained cap = 300 events/min per token
-)
-
-type tokenBucket struct {
-	tokens float64
-	last   time.Time
-}
-
-// limiter is a per-key token bucket set (keyed by the token value).
-type limiter struct {
-	mu sync.Mutex
-	m  map[string]*tokenBucket
-}
-
-func (l *limiter) allow(key string, now time.Time) bool {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	b, ok := l.m[key]
-	if !ok {
-		b = &tokenBucket{tokens: rateBurst, last: now}
-		l.m[key] = b
-	}
-	b.tokens += now.Sub(b.last).Seconds() * ratePerSec
-	if b.tokens > rateBurst {
-		b.tokens = rateBurst
-	}
-	b.last = now
-	if b.tokens < 1 {
-		return false
-	}
-	b.tokens--
-	return true
-}
-
-// Handler serves POST /api/ingest/webhook/{token}.
-type Handler struct {
-	tokens TokenSource
-	bus    Publisher
-	node   string
-	now    func() time.Time
-	lim    limiter
-}
-
-// New builds a Handler; tokens resolves ingest tokens to their default
-// source (empty source falls back to "custom").
-func New(tokens TokenSource, bus Publisher, node string) *Handler {
-	return &Handler{tokens: tokens, bus: bus, node: node, now: time.Now,
-		lim: limiter{m: map[string]*tokenBucket{}}}
-}
-
 type payload struct {
 	Type        string            `json:"type"`
 	Severity    string            `json:"severity"`
@@ -225,58 +146,8 @@ type payload struct {
 	Lang        string            `json:"lang"` // optional notification language, passed through verbatim
 }
 
-// Source returns the default source bound to a token.
-func (h *Handler) Source(token string) (string, bool) {
-	return h.tokens.Source(token)
-}
-
-func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost {
-		httpx.Error(w, http.StatusMethodNotAllowed, "method_not_allowed", "POST only")
-		return
-	}
-	token := strings.TrimPrefix(r.URL.Path, "/api/ingest/webhook/")
-	token = strings.Trim(token, "/")
-	source, ok := h.Source(token)
-	if !ok {
-		metrics.IngestRejected.WithLabelValues("unknown_token").Inc()
-		httpx.Error(w, http.StatusNotFound, "unknown_token", "ingest token not found")
-		return
-	}
-	if !h.lim.allow(token, h.now()) {
-		metrics.IngestRejected.WithLabelValues("rate_limited").Inc()
-		w.Header().Set("Retry-After", "1")
-		httpx.Error(w, http.StatusTooManyRequests, "rate_limited",
-			"ingest rate limit exceeded (burst 120, sustained 5/s per token)")
-		return
-	}
-	if source == "" {
-		source = "custom"
-	}
-
-	body, err := io.ReadAll(io.LimitReader(r.Body, maxBodyBytes))
-	if err != nil {
-		httpx.Error(w, http.StatusBadRequest, "read_body", err.Error())
-		return
-	}
-	ev, err := DecodeEnvelope(body, source, h.node, h.now())
-	if err != nil {
-		var se *StatusError
-		if errors.As(err, &se) {
-			httpx.Error(w, se.Status, se.Code, se.Message)
-			return
-		}
-		httpx.Error(w, http.StatusBadRequest, "bad_json", err.Error())
-		return
-	}
-
-	h.bus.Publish(ev)
-	httpx.JSON(w, http.StatusAccepted, map[string]string{"event_id": ev.ID})
-}
-
 // StatusError carries an HTTP status and Bell error code for envelope
-// decode failures; both the webhook handler and the universal /hook entry
-// answer it verbatim.
+// decode failures; the universal /hook entry answers it verbatim.
 type StatusError struct {
 	Status  int
 	Code    string
@@ -286,9 +157,9 @@ type StatusError struct {
 func (e *StatusError) Error() string { return e.Message }
 
 // DecodeEnvelope converts a Bell envelope JSON body (docs/api.md §1) into a
-// normalized event, shared verbatim by POST /api/ingest/webhook/{token} and
-// the universal /hook entry's webhook protocol. source is the token's bound
-// default source (already defaulted by the caller).
+// normalized event; the universal /hook entry's webhook protocol uses it.
+// source is the token's bound default source (already defaulted by the
+// caller).
 func DecodeEnvelope(body []byte, source, node string, now time.Time) (*bellapi.Event, error) {
 	var p payload
 	if err := json.Unmarshal(body, &p); err != nil {

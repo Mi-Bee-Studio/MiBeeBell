@@ -34,25 +34,25 @@ describe('ingestUrl', () => {
   it('builds the root-served endpoint from origin + path base', () => {
     // 192.0.2.x = RFC 5737 documentation range — never a real host
     const loc = { origin: 'http://192.0.2.10:9080', pathname: '/' };
-    expect(ingestUrl('bell-abc123', loc)).toBe('http://192.0.2.10:9080/api/ingest/webhook/bell-abc123');
+    expect(ingestUrl('bell-abc123', loc)).toBe('http://192.0.2.10:9080/hook/bell-abc123');
   });
   it('keeps the gateway prefix when the app is embedded (fnOS /app/...)', () => {
     const loc = { origin: 'https://nas.example.com', pathname: '/app/mibee-bell/history' };
     expect(ingestUrl('bell-abc123', loc)).toBe(
-      'https://nas.example.com/app/mibee-bell/api/ingest/webhook/bell-abc123',
+      'https://nas.example.com/app/mibee-bell/hook/bell-abc123',
     );
   });
   it('URL-encodes hostile token characters and degrades without location', () => {
-    expect(ingestUrl('a b/c?', { origin: 'http://x', pathname: '/' })).toBe('http://x/api/ingest/webhook/a%20b%2Fc%3F');
+    expect(ingestUrl('a b/c?', { origin: 'http://x', pathname: '/' })).toBe('http://x/hook/a%20b%2Fc%3F');
     // no location (node tests): path-only, same contract as fetch('api/v1…')
-    expect(ingestUrl('t', undefined)).toBe('/api/ingest/webhook/t');
+    expect(ingestUrl('t', undefined)).toBe('/hook/t');
   });
 });
 
 describe('curlFor', () => {
   it('renders a single-line POST with JSON payload', () => {
-    const s = curlFor('http://x/api/ingest/webhook/t', { type: 'setup.test' });
-    expect(s).toBe(`curl -X POST 'http://x/api/ingest/webhook/t' -H 'Content-Type: application/json' -d '{"type":"setup.test"}'`);
+    const s = curlFor('http://x/hook/t', { type: 'setup.test' });
+    expect(s).toBe(`curl -X POST 'http://x/hook/t' -H 'Content-Type: application/json' -d '{"type":"setup.test"}'`);
   });
 });
 

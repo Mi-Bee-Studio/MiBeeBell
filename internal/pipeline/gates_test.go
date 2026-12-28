@@ -104,7 +104,7 @@ func TestDedupGateMergesWithinWindow(t *testing.T) {
 	now := base
 	clock := func() time.Time { return now } // mutable: the window slides
 	db := newTestStore(t)
-	g := newDedupGate(db, time.Minute, clock)
+	g := newDedupGate(db, clock)
 	st := NewState(clock)
 	rl := &rule.Rule{ID: 1, DedupSeconds: 60}
 	st.SetRule(rl)
@@ -256,7 +256,7 @@ func TestDedupGateForgetsKeyOnResolve(t *testing.T) {
 	base := time.Now()
 	now := base
 	clock := func() time.Time { return now }
-	g := newDedupGate(newTestStore(t), time.Minute, clock)
+	g := newDedupGate(newTestStore(t), clock)
 	st := NewState(clock)
 	st.SetRule(&rule.Rule{ID: 1, DedupSeconds: 60})
 	ctx := context.Background()

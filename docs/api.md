@@ -43,7 +43,7 @@
 | GET | `/api/v1/auth/stream-token` | 刷新 SSE 短票 |
 | GET | `/api/v1/mesh` | Mesh 集群视图（未启用时 `{"enabled":false}`） |
 | GET | `/api/v1/federation/sites` | 联邦成员站总览：站点注册表 + 最近静默下发结果 + 按 `bell-<site>` source 的上报活性（联邦 M1） |
-| POST | `/api/ingest/federation/silence` | **成员站接受面**（令牌鉴权，`federation.accept` 未开启时 404）：聚合站下发的静默 upsert/delete。接受策略=开关+令牌+origin 白名单+时长上限（默认 24h），下发行以 `CreatedBy=federation/<origin>` 落库，delete 只作用于联邦下发行（联邦 M1） |
+| POST | `/api/ingest/federation/silence` | **成员站接受面**（令牌鉴权，`federation.accept` 未开启时 404）：聚合站下发的静默 upsert/delete。接受策略=开关+令牌+origin 白名单+时长上限（默认 24h；cron 周期窗口默认拒绝，需 `federation.accept.allow_recurring: true` 显式授权）、`starts_at: 0` 缺省按当前时间；下发行以 `CreatedBy=federation/<origin>` 落库，delete 按 ID 或内容都只允许撤回**本 origin** 下发的行（跨 origin 403）（联邦 M1） |
 | GET | `/metrics` | Prometheus（免 JWT，内网监听面） |
 
 ### 2.1 AI 设置（GET/PUT `/api/v1/settings/ai`）

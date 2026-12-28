@@ -8,6 +8,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"html"
 	"io"
 	"net/http"
 	"net/url"
@@ -60,11 +61,39 @@ func postJSON(ctx context.Context, c *http.Client, endpoint string, payload any)
 		Message    string `json:"errmsg"`
 	}
 	if json.Unmarshal(raw, &envelope) == nil {
-		if envelope.ErrCode != 0 || envelope.Code != 0 || envelope.StatusCode != 0 {
-			return fmt.Errorf("platform error code: %.200s", raw)
+		code := 0
+		switch {
+		case envelope.ErrCode != 0:
+			code = envelope.ErrCode
+		case envelope.Code != 0:
+			code = envelope.Code
+		case envelope.StatusCode != 0:
+			code = envelope.StatusCode
+		}
+		if code != 0 {
+			// Carry an HTTP-style class so dispatch.retryable classifies the
+			// platform rejection: known transient codes (rate limit / busy)
+			// map to 503 (retry), everything else to 400 (permanent — bad
+			// token, keyword miss, invalid parameter → one attempt only).
+			httpCode := 400
+			if retryablePlatformCode(code) {
+				httpCode = 503
+			}
+			return fmt.Errorf("http %d: platform error code %d: %.200s", httpCode, code, raw)
 		}
 	}
 	return nil
+}
+
+// retryablePlatformCode reports whether a platform error envelope is a
+// transient condition worth retrying (rate-limit / system busy). Platform
+// credentials and content rejections are permanent.
+func retryablePlatformCode(code int) bool {
+	switch code {
+	case -1, 429, 45009, 11232, 99991400, 130101, 500, 502, 503, 504:
+		return true
+	}
+	return false
 }
 
 // ── 企业微信机器人 ────────────────────────────────────────────────────
@@ -249,9 +278,11 @@ func (g *telegram) Send(ctx context.Context, msg bellapi.RenderedMessage) error 
 	if err := mustRecipient(g.chatID, "chat_id", "telegram"); err != nil {
 		return err
 	}
+	// parse_mode=HTML: user content must be escaped or Telegram rejects the
+	// message (or mis-parses < > & inside alert titles/bodies).
 	payload := map[string]string{
 		"chat_id":    g.chatID,
-		"text":       msg.Title + "\n" + msg.Body,
+		"text":       html.EscapeString(msg.Title) + "\n" + html.EscapeString(msg.Body),
 		"parse_mode": "HTML",
 	}
 	endpoint := g.apiBase + "/bot" + g.token + "/sendMessage"

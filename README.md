@@ -86,7 +86,7 @@ See the [AI capability matrix](docs/en/ai-roadmap.md) and the [ADRs](docs/en/dec
 ## Quick verification (v0.1 design goal)
 
 ```bash
-curl -X POST "http://192.0.2.10:9080/api/ingest/webhook/steward-xxxx" \
+curl -X POST "http://192.0.2.10:9080/hook/steward-xxxx" \
   -H "Content-Type: application/json" \
   -d '{"type":"device_lost","severity":"warning","title":"Living-room camera offline",
        "body":"NVR-01 has been unreachable for 10 minutes","source_ref":"cam-livingroom"}'

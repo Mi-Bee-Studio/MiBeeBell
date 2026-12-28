@@ -43,7 +43,7 @@ Response semantics: a successful ingest means the event has entered the bus (`20
 | GET | `/api/v1/auth/stream-token` | Refresh the SSE short-lived ticket |
 | GET | `/api/v1/mesh` | Mesh cluster view (`{"enabled":false}` when not enabled) |
 | GET | `/api/v1/federation/sites` | Federation member-site overview: registry + last silence-push outcome + per-`bell-<site>`-source forwarding liveness (federation M1) |
-| POST | `/api/ingest/federation/silence` | **Member accept surface** (token-authed; 404 while `federation.accept` is off): silences pushed by the aggregator. Accept policy = enabled+token+origin allow-list+duration cap (default 24h); pushed rows land as `CreatedBy=federation/<origin>`, delete only ever touches federated rows (federation M1) |
+| POST | `/api/ingest/federation/silence` | **Member accept surface** (token-authed; 404 while `federation.accept` is off): silences pushed by the aggregator. Accept policy = enabled+token+origin allow-list+duration cap (default 24h; cron recurring windows are rejected unless `federation.accept.allow_recurring: true`); `starts_at: 0` defaults to now; pushed rows land as `CreatedBy=federation/<origin>`, and deletes (by id or content) may only retract rows of the same origin (cross-origin 403) (federation M1) |
 | GET | `/metrics` | Prometheus (no JWT, intranet-facing listener) |
 
 ### 2.1 AI settings (GET/PUT `/api/v1/settings/ai`)

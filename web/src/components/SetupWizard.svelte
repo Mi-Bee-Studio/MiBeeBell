@@ -242,7 +242,6 @@
 
   // the universal hook URL for the wizard's reveal/copy rows
   function hookUrlOf(token) { return `${appBase()}hook/${encodeURIComponent(token)}`; }
-  function internalUrlOf(token) { return `${appBase()}api/ingest/webhook/${encodeURIComponent(token)}`; }
 </script>
 
 <Modal title={t(lang, 'setupWizardTitle')} onclose={onclose} {dirty} {lang} wide={true}>
@@ -386,13 +385,6 @@
           <code>{hookUrlOf(tokRevealed.token)}</code>
           <button class="sm" onclick={() => copy(hookUrlOf(tokRevealed.token))} aria-label={t(lang, 'wizCopy')}><Icon name="copy" size={13} /> {t(lang, 'wizCopy')}</button>
         </div>
-        {#if tokRevealed.protocols.includes('webhook')}
-          <p class="hint" style="margin-top:8px"><Icon name="key" size={12} /> {t(lang, 'internalUrl')}</p>
-          <div class="token-reveal">
-            <code>{internalUrlOf(tokRevealed.token)}</code>
-            <button class="sm" onclick={() => copy(internalUrlOf(tokRevealed.token))} aria-label={t(lang, 'wizCopy')}><Icon name="copy" size={13} /> {t(lang, 'wizCopy')}</button>
-          </div>
-        {/if}
       {/if}
     {/if}
     {#if !tokCreated}

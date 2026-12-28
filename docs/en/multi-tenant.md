@@ -162,6 +162,7 @@ federation:
     token: "<shared token>"  # presented by the aggregator
     allowed_origins: [center] # only these sites may push (by aggregator origin name)
     max_duration_hours: 24    # cap on pushed window length (blast-radius limiter)
+    allow_recurring: false    # daily cron windows have no end and would bypass the cap: rejected unless explicitly enabled
 ```
 
 **Aggregator (push side)** — `bell.yaml`:

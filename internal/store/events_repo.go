@@ -29,6 +29,9 @@ func (d *DB) InsertEvent(ctx context.Context, ev *bellapi.Event) error {
 	if ev.CreatedAt.IsZero() {
 		ev.CreatedAt = time.Now()
 	}
+	if ev.DedupCount <= 0 {
+		ev.DedupCount = 1
+	}
 	_, err = d.ExecContext(ctx, d.Rebind(`INSERT INTO events (`+eventColumns+`)
 		VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`),
 		ev.ID, ev.Source, ev.SourceRef, ev.Type, ev.Severity, ev.Title, ev.Body, string(tags),
@@ -38,6 +41,18 @@ func (d *DB) InsertEvent(ctx context.Context, ev *bellapi.Event) error {
 		return fmt.Errorf("insert event: %w", err)
 	}
 	return nil
+}
+
+// LatestEventDedupCount returns the highest merged-occurrence count across a
+// dedup key's stored events (the latest occurrence carries the running count;
+// MAX is robust against timestamp ties). 0 when no event is stored.
+func (d *DB) LatestEventDedupCount(ctx context.Context, dedupKey string) (int, error) {
+	var n int
+	if err := d.QueryRowContext(ctx, d.Rebind(
+		`SELECT COALESCE(MAX(dedup_count), 0) FROM events WHERE dedup_key = ?`), dedupKey).Scan(&n); err != nil {
+		return 0, fmt.Errorf("latest dedup count: %w", err)
+	}
+	return n, nil
 }
 
 // EventFilter narrows ListEvents; zero value lists newest first.

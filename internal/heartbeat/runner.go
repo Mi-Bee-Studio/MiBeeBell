@@ -68,16 +68,33 @@ func (r *Runner) ScanOnce(ctx context.Context) error {
 		if !ShouldAlert(w, nowMS) {
 			continue
 		}
+		// Confirm the event is enqueued BEFORE committing the alerted state:
+		// a bounded bus that refuses must leave the watch un-alerted so the
+		// next scan retries instead of losing the outage notification (#115).
+		if !reliablePublish(r.bus, TimeoutEvent(w, now, r.node)) {
+			r.log.Warn("heartbeat event bus full, alert deferred to next scan", "source", w.Source)
+			continue
+		}
 		if err := r.db.SetHeartbeatState(ctx, w.TokenID, store.HeartbeatAlerted); err != nil {
 			r.log.Warn("heartbeat mark alerted failed", "source", w.Source, "err", err)
 			continue
 		}
-		r.bus.Publish(TimeoutEvent(w, now, r.node))
 		metrics.HeartbeatTimeouts.WithLabelValues(w.Source).Inc()
 		r.log.Warn("heartbeat timeout", "source", w.Source, "timeout_s", w.TimeoutS,
 			"last_beat", time.UnixMilli(w.LastBeatMS).Format(time.RFC3339))
 	}
 	return nil
+}
+
+// reliablePublish reports whether the publisher accepted the event. The
+// bounded bus exposes TryPublish (never evicts on full); plain test
+// publishers fall back to Publish and are treated as accepted.
+func reliablePublish(p Publisher, ev *bellapi.Event) bool {
+	if tp, ok := p.(interface{ TryPublish(*bellapi.Event) bool }); ok {
+		return tp.TryPublish(ev)
+	}
+	p.Publish(ev)
+	return true
 }
 
 // beatAgeSeconds is 0 for never-beat rows (gauge parked at zero; the

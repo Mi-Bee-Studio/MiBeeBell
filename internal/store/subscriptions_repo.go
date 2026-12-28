@@ -166,8 +166,16 @@ func (d *DB) DeleteSubscription(ctx context.Context, id int64) error {
 // ── fan-out ledger ─────────────────────────────────────────────────────
 
 // Recipient outcomes recorded in the fan-out ledger.
+//
+// Immediate deliveries are queued first and settled by the dispatcher
+// callback (sent / failed) — a channel failure or full queue is never
+// recorded as delivered (#114). RecipientDelivered is kept as the decide()
+// verdict and for reading legacy ledger rows.
 const (
-	RecipientDelivered = "delivered"     // handed to the dispatcher now
+	RecipientQueued    = "queued"        // enqueued for the dispatcher
+	RecipientSent      = "sent"          // dispatcher confirmed delivery
+	RecipientFailed    = "failed"        // dispatcher reported failure / skip
+	RecipientDelivered = "delivered"     // legacy: handed off before status split; also Decide() verdict
 	RecipientHeld      = "held"          // quiet hours: goes out in the window-end summary
 	RecipientDropped   = "dropped:quiet" // quiet hours: low severity, digest off
 )
@@ -191,6 +199,23 @@ func (d *DB) InsertRecipient(ctx context.Context, r Recipient) error {
 		(notification_id, subscription_id, dedup_key, outcome, created_at) VALUES (?,?,?,?,?)`),
 		r.NotificationID, r.SubscriptionID, r.DedupKey, r.Outcome, r.CreatedAt.UnixMilli()); err != nil {
 		return fmt.Errorf("insert recipient: %w", err)
+	}
+	return nil
+}
+
+// UpdateRecipientOutcome settles a queued ledger row with the dispatcher's
+// delivery result ("sent" / "failed"). Legacy rows and non-queued outcomes
+// (held / dropped) are untouched; a missing row is a no-op.
+func (d *DB) UpdateRecipientOutcome(ctx context.Context, notificationID string, subscriptionID int64, outcome string) error {
+	if notificationID == "" || subscriptionID == 0 || outcome == "" {
+		return nil
+	}
+	_, err := d.ExecContext(ctx, d.Rebind(`
+		UPDATE notification_recipients SET outcome = ?
+		WHERE notification_id = ? AND subscription_id = ? AND outcome IN (?, ?)`),
+		outcome, notificationID, subscriptionID, RecipientQueued, RecipientDelivered)
+	if err != nil {
+		return fmt.Errorf("update recipient outcome: %w", err)
 	}
 	return nil
 }
@@ -298,7 +323,7 @@ func (d *DB) ListSubscriptionStats(ctx context.Context, sinceMS int64) (map[int6
 		}
 		st := out[id]
 		switch outcome {
-		case RecipientDelivered:
+		case RecipientSent, RecipientDelivered:
 			st.Delivered += n
 		case RecipientHeld:
 			st.Held += n

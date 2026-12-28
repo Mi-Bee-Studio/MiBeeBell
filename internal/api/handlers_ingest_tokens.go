@@ -50,7 +50,7 @@ type ingestTokenDTO struct {
 	Token         string `json:"token"`
 	DefaultSource string `json:"default_source"`
 	// Protocols lists the shapes the universal /hook entry accepts for this
-	// credential (migration 014); empty/null = legacy token = every protocol.
+	// credential (migration 014). Always explicit; empty = accepts nothing.
 	Protocols []string `json:"protocols"`
 	// BotSecret is write-only (#86): requests may set/clear it, responses
 	// only carry the boolean so the credential never leaves the server.
@@ -130,7 +130,7 @@ func (h *Handler) ingestTokensCreate(w http.ResponseWriter, r *http.Request) {
 		Name              string   `json:"name"`
 		Token             string   `json:"token"` // empty = generate a secure random one
 		DefaultSource     string   `json:"default_source"`
-		Protocols         []string `json:"protocols"` // empty = webhook only (MiBee internal envelope)
+		Protocols         []string `json:"protocols"` // empty = default webhook only (MiBee internal envelope)
 		HeartbeatTimeoutS int      `json:"heartbeat_timeout_s"`
 		// BotSecret (#86): optional platform-signature secret for the compat
 		// robot routes; write-only, responses expose has_bot_secret only.
@@ -214,10 +214,12 @@ func (h *Handler) ingestTokensUpdate(w http.ResponseWriter, r *http.Request, idS
 		return
 	}
 	var req struct {
-		Name              string   `json:"name"`
-		DefaultSource     string   `json:"default_source"`
-		Protocols         []string `json:"protocols"`
-		HeartbeatTimeoutS int      `json:"heartbeat_timeout_s"`
+		Name          string `json:"name"`
+		DefaultSource string `json:"default_source"`
+		// Pointer distinguishes an omitted protocols key (keep the stored
+		// set) from an explicit [] (narrow to nothing / lock the token out).
+		Protocols         *[]string `json:"protocols"`
+		HeartbeatTimeoutS int       `json:"heartbeat_timeout_s"`
 		// BotSecret (#86): absent string clears it (full-object PUT semantics).
 		BotSecret string `json:"bot_secret"`
 	}
@@ -235,13 +237,11 @@ func (h *Handler) ingestTokensUpdate(w http.ResponseWriter, r *http.Request, idS
 		writeErr(w, http.StatusNotFound, "not_found", err.Error())
 		return
 	}
-	protocols := protocol.Dedup(req.Protocols)
-	if len(protocols) == 0 {
-		// absent protocols in a PUT would otherwise lock the token out of
-		// /hook entirely — treat as "unchanged" only when the key was
-		// omitted is indistinguishable from empty, so keep the stored set
-		// when nothing valid was supplied.
-		protocols = row.Protocols
+	protocols := row.Protocols
+	if req.Protocols != nil {
+		// Explicit protocols in the body: even an empty (or all-unknown)
+		// list is honored as "narrow to nothing", never treated as all.
+		protocols = protocol.Dedup(*req.Protocols)
 	}
 	if err := h.db.UpdateIngestToken(r.Context(), id,
 		strings.TrimSpace(req.Name), strings.TrimSpace(req.DefaultSource), strings.TrimSpace(req.BotSecret), protocols, timeout); err != nil {

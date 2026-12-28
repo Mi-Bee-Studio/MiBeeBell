@@ -42,9 +42,6 @@ func (r *statusRecorder) Flush() {
 // span attributes (ADR-033 leak fix): ingest tokens ride the URL, so an
 // unredacted url.path would publish every token to the trace backend.
 func redactPath(p string) string {
-	if strings.HasPrefix(p, "/api/ingest/webhook/") {
-		return "/api/ingest/webhook/***"
-	}
 	// the universal hook entry carries the token in the first path segment
 	// and Bark path-form content after it — mask the whole thing
 	if strings.HasPrefix(p, "/hook/") {

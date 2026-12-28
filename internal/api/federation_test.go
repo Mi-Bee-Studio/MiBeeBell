@@ -170,3 +170,65 @@ func TestFederationSitesEndpoint(t *testing.T) {
 }
 
 func mustMatchSource(src string) rule.Match { return rule.Match{Source: src} }
+
+// #118: an allowed origin A cannot delete a silence pushed by origin B —
+// neither by member-side row id nor by content match.
+func TestFederationDeleteCrossOriginForbidden(t *testing.T) {
+	db, mux, _ := newFedAPI(t, config.FederationAccept{
+		Enabled: true, Token: "sekrit", AllowedOrigins: []string{"site-a", "site-b"},
+	}, nil, nil)
+	starts := time.Now().UnixMilli()
+	w := fedPush(mux, "sekrit", `{"origin":"site-b","op":"upsert","silence":{"match":{"source":"mibee-nvr"},"starts_at":`+itoa(starts)+`,"ends_at":`+itoa(starts+3600_000)+`}}`)
+	require.Equal(t, http.StatusCreated, w.Code)
+	var created struct {
+		ID int64 `json:"id"`
+	}
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &created))
+	require.NotZero(t, created.ID)
+
+	// A tries by ID → 403
+	byID := fedPush(mux, "sekrit", `{"origin":"site-a","op":"delete","silence":{"id":`+itoa(created.ID)+`}}`)
+	assert.Equal(t, http.StatusForbidden, byID.Code)
+	// A tries by content → not found (content filter scoped to its origin)
+	byContent := fedPush(mux, "sekrit", `{"origin":"site-a","op":"delete","silence":{"starts_at":`+itoa(starts)+`,"ends_at":`+itoa(starts+3600_000)+`}}`)
+	assert.Equal(t, http.StatusNotFound, byContent.Code)
+	rows, _ := db.ListSilences(context.Background())
+	require.Len(t, rows, 1, "B's silence survives both attempts")
+
+	// B itself can retract it by ID
+	ok := fedPush(mux, "sekrit", `{"origin":"site-b","op":"delete","silence":{"id":`+itoa(created.ID)+`}}`)
+	assert.Equal(t, http.StatusOK, ok.Code)
+	rows, _ = db.ListSilences(context.Background())
+	assert.Empty(t, rows)
+}
+
+// #118: cron pushes are rejected unless federation.accept.allow_recurring
+// is explicitly enabled, and starts_at=0 defaults to now (not 1970).
+func TestFederationCronPolicyAndStartsAtDefault(t *testing.T) {
+	actx, mux, _ := newFedAPI(t, config.FederationAccept{
+		Enabled: true, Token: "sekrit", AllowedOrigins: []string{"center"},
+	}, nil, nil)
+	cronBody := `{"origin":"center","op":"upsert","silence":{"match":{"source":"mibee-nvr"},"cron":"23:00-06:00"}}`
+	w := fedPush(mux, "sekrit", cronBody)
+	assert.Equal(t, http.StatusBadRequest, w.Code)
+	assert.Contains(t, w.Body.String(), "recurring_not_allowed")
+
+	// allowed when explicitly opted in
+	db2, mux2, _ := newFedAPI(t, config.FederationAccept{
+		Enabled: true, Token: "sekrit", AllowedOrigins: []string{"center"}, AllowRecurring: true,
+	}, nil, nil)
+	w = fedPush(mux2, "sekrit", cronBody)
+	require.Equal(t, http.StatusCreated, w.Code)
+	rows, _ := db2.ListSilences(context.Background())
+	require.Len(t, rows, 1)
+	assert.Equal(t, "23:00-06:00", rows[0].CronExpr)
+
+	// starts_at omitted (0) → defaults to now, bounded window works
+	ends := time.Now().Add(time.Hour).UnixMilli()
+	body := `{"origin":"center","op":"upsert","silence":{"match":{"source":"mibee-nvr"},"ends_at":` + itoa(ends) + `}}`
+	w = fedPush(mux, "sekrit", body)
+	require.Equal(t, http.StatusCreated, w.Code, w.Body.String())
+	rows2, _ := actx.ListSilences(context.Background())
+	require.Len(t, rows2, 1)
+	assert.WithinDuration(t, time.Now(), rows2[0].StartsAt, 10*time.Second, "starts_at=0 defaults to now, not 1970")
+}

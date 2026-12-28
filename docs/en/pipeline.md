@@ -11,7 +11,7 @@ Every ingest source produces a uniform `model.Event` (fields in [data-model.md](
 
 - `dedup_key` defaults to `source + "/" + type + "/" + source_ref`; Alertmanager events take their `groupKey`.
 - `severity ∈ {info, warning, error, critical}`; the mapping table is built into each ingest adapter (e.g. NVR `health.lost → error`).
-- `resolved` events: Alertmanager `status=resolved`, NVR `health.restored`, a custom payload carrying `"resolved": true`, or the same `dedup_key` with a type suffixed `.restored`.
+- `resolved` events: identified solely by the event's explicit recovery marker (payload `"resolved": true` → event `resolved_at` set), never by severity or a type suffix; Alertmanager `status=resolved`, Grafana `state=ok/resolved`, PagerDuty `event_action=resolve` and NVR `health.restored` decoders all set it. A recovery pairs with the newest firing notification by `dedup_key` (inheriting its rule and original severity) and, **before any rule lookup**, unconditionally clears the dedup window and cancels escalation timers and held cooldown re-openings; even an info-severity recovery that does not match a `severity_gte: error` rule still cleans up and delivers the all-clear through the paired rule.
 
 ### 1.1 Rule matcher (match + condition expression)
 

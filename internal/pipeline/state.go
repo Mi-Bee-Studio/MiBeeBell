@@ -64,6 +64,18 @@ func (s *State) Clock() time.Time { return s.clock() }
 // anchor straight from the store instead, so this returns zero.
 func (s *State) RuleState(int64) bellapi.RuleState { return bellapi.RuleState{} }
 
+// arrival reports when the pipeline received the event: window membership
+// follows CreatedAt, never the sender-supplied FiredAt (Alertmanager maps
+// startsAt into FiredAt, so a replayed old alarm would otherwise truncate
+// the window scan for later normal events — #114). Falls back to FiredAt
+// for synthetic events that predate CreatedAt.
+func arrival(ev *bellapi.Event) time.Time {
+	if !ev.CreatedAt.IsZero() {
+		return ev.CreatedAt
+	}
+	return ev.FiredAt
+}
+
 // RecentEvents returns events with the dedup key within the window
 // (newest first), including the current event.
 func (s *State) RecentEvents(dedupKey string, window time.Duration) []bellapi.EventRef {
@@ -73,8 +85,8 @@ func (s *State) RecentEvents(dedupKey string, window time.Duration) []bellapi.Ev
 	var out []bellapi.EventRef
 	for i := len(s.events) - 1; i >= 0; i-- {
 		ev := s.events[i]
-		if now.Sub(ev.FiredAt) > window {
-			break
+		if now.Sub(arrival(ev)) > window {
+			continue // full-ring scan: timestamps are not guaranteed monotonic
 		}
 		if ev.DedupKey == dedupKey {
 			out = append(out, bellapi.EventRef{ID: ev.ID, DedupKey: ev.DedupKey, Severity: ev.Severity, FiredAt: ev.FiredAt})
@@ -93,8 +105,8 @@ func (s *State) RecentBySourceRef(sourceRef string, window time.Duration, exclud
 	var out []*bellapi.Event
 	for i := len(s.events) - 1; i >= 0; i-- {
 		ev := s.events[i]
-		if now.Sub(ev.FiredAt) > window {
-			break
+		if now.Sub(arrival(ev)) > window {
+			continue
 		}
 		if ev.SourceRef == sourceRef && ev.ID != excludeID {
 			out = append(out, ev)

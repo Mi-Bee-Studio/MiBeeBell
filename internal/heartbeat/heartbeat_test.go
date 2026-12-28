@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/Mi-Bee-Studio/MiBeeBell/internal/config"
+	"github.com/Mi-Bee-Studio/MiBeeBell/internal/eventbus"
 	"github.com/Mi-Bee-Studio/MiBeeBell/internal/store"
 	"github.com/Mi-Bee-Studio/MiBeeBell/pkg/bellapi"
 	"github.com/stretchr/testify/assert"
@@ -121,4 +122,46 @@ func TestRunnerLifecycle(t *testing.T) {
 	clock = clock.Add(400 * time.Second)
 	require.NoError(t, runner.ScanOnce(ctx))
 	assert.Len(t, bus.events, 3, "恢复后的新一轮超时再次告警")
+}
+
+// #115: a full bounded bus refuses the timeout event — the watchdog must
+// leave the watch un-alerted so the next scan retries instead of losing it.
+func TestRunnerFullBusKeepsWatchOK(t *testing.T) {
+	db := openDB(t)
+	ctx := context.Background()
+	bus := eventbus.New(1)
+	require.True(t, bus.TryPublish(&bellapi.Event{ID: "filler"}))
+
+	mon := mkToken(t, db, "mibee-nvr", 300)
+	_, err := db.TouchHeartbeat(ctx, mon.ID)
+	require.NoError(t, err)
+	w0, err := db.GetHeartbeatWatch(ctx, mon.ID)
+	require.NoError(t, err)
+	clock := time.UnixMilli(w0.LastBeatMS + 301_000)
+	runner := NewRunner(db, bus, "node-1", slog.Default()).WithClock(func() time.Time { return clock })
+
+	require.NoError(t, runner.ScanOnce(ctx))
+	w, err := db.GetHeartbeatWatch(ctx, mon.ID)
+	require.NoError(t, err)
+	assert.Equal(t, store.HeartbeatOK, w.State, "refused publish must not flip state to alerted")
+
+	// free one slot, next scan publishes and commits the alerted state
+	got := make(chan *bellapi.Event, 1)
+	cctx, cancel := context.WithCancel(ctx)
+	go bus.Consume(cctx, func(ev *bellapi.Event) {
+		select {
+		case got <- ev:
+		default:
+		}
+	})
+	select {
+	case <-got:
+	case <-time.After(2 * time.Second):
+		t.Fatal("drain did not receive filler")
+	}
+	cancel()
+	require.NoError(t, runner.ScanOnce(ctx))
+	w, err = db.GetHeartbeatWatch(ctx, mon.ID)
+	require.NoError(t, err)
+	assert.Equal(t, store.HeartbeatAlerted, w.State)
 }

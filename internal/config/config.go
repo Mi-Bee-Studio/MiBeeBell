@@ -156,6 +156,9 @@ type MQTTBroker struct {
 type WebhookToken struct {
 	Token         string `yaml:"token"`
 	DefaultSource string `yaml:"default_source"`
+	// Protocols lists the /hook protocol keys this seeded token accepts.
+	// Omitted = webhook only (the MiBee internal envelope); never "all".
+	Protocols []string `yaml:"protocols"`
 }
 
 // EmailIngest is one IMAP mailbox polled for alert emails (#72): mails from
@@ -350,6 +353,10 @@ type FederationAccept struct {
 	// 24, 0 = default) — the blast-radius limiter for a compromised or
 	// fat-fingered center.
 	MaxDurationHours int `yaml:"max_duration_hours"`
+	// AllowRecurring permits pushing daily cron silences (Cron "HH:MM-HH:MM").
+	// Off by default: a recurring window has no end, so it would bypass
+	// MaxDurationHours forever; opt in explicitly when the trust warrants it.
+	AllowRecurring bool `yaml:"allow_recurring"`
 }
 
 // ValidatedMaxDurationHours applies the default and floor.
