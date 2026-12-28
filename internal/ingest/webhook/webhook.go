@@ -129,7 +129,7 @@ func (r *Registry) Source(token string) (string, bool) {
 	return src, ok
 }
 
-// Entry resolves the full per-token data set (compat robot routes, #86;
+// FullEntry resolves the full per-token data set (compat robot routes,
 // universal hook entry); the signature matches botcompat.EntrySource so
 // *Registry plugs in directly without an adapter.
 func (r *Registry) FullEntry(token string) (Entry, bool) {
