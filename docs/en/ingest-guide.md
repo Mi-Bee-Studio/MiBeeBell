@@ -2,25 +2,29 @@
 
 [中文](../ingest-guide.md) | **English**
 
-> **Getting a token**: general webhook tokens are managed under "Ingest tokens" on Bell's settings page (or `POST /api/v1/ingest-tokens`); add/remove takes **immediate effect**; `config.yaml`'s `ingest.webhook_tokens` is only used to seed on first startup (ADR-034).
+> **Getting a token**: ingest tokens are managed under "Ingest tokens" on Bell's settings page (or `POST /api/v1/ingest-tokens`); add/remove takes **immediate effect**. **A fresh install ships a built-in default token `mibee`** (speaking only the MiBee internal envelope protocol); log in and hit "Show full URLs" on the settings page to retrieve its ingest address. `config.yaml`'s `ingest.webhook_tokens` is only used to seed on first startup (ADR-034).
 
 > Written for senders: any monitoring/alerting system, script, or IoT service. Endpoint contract details are in `docs/api.md` (the ingest endpoints are an **externally stable contract from v0.1**: fields are only ever added, never semantically changed); this guide answers "how do I hook my system up". Example addresses use the documentation-reserved range `192.0.2.10` — replace it with your Bell instance's address.
 
-## 1. Overview of the four ingest endpoints
+## 1. Overview: one universal URL + one internal contract URL
 
 | Entry | Endpoint | Auth | Format | Good for |
 |---|---|---|---|---|
-| **General webhook** | `POST /api/ingest/webhook/{token}` | Token in the URL (configured in `ingest.webhook_tokens`; each token binds one `source`) | Bell envelope JSON | Home-grown systems, scripts, anything that can POST JSON |
-| **Alertmanager compat** | `POST /api/ingest/alertmanager` | None (intranet-exposed surface; requires `ingest.alertmanager: true`) | Native Prometheus Alertmanager webhook JSON | **Prometheus / Alertmanager / Grafana with zero changes** |
-| **PagerDuty Events v2 compat** | `POST /api/ingest/pagerduty` | None (requires `ingest.pagerduty: true`) | Native PagerDuty Events API v2 JSON | **Any tool with a built-in "Send to PagerDuty" option** (NetApp/OpenSearch/…) with zero changes; the landing spot for Opsgenie migrations |
-| **Simple JSON** (ntfy/Gotify shape) | `POST /api/ingest/simple` | None (requires `ingest.simple: true`) | `{title,message,priority,tags}` with tolerant aliases | Homelab bridging ecosystems with zero changes |
-| **Grafana native** | `POST /api/ingest/grafana` | None (requires `ingest.grafana: true`) | Both Grafana unified-alerting and legacy panel-alert shapes | **Grafana connects directly, no Alertmanager contact point needed** |
-| **Bark compat route** | `GET/POST /{key}`, `/{key}/{title}/{body}`, `POST /{key}` (JSON) | The key is the identifier (`ingest.bark_compat: true`) | Bark parameters | **The existing Bark ecosystem** (NAS/Docker notification scripts) migrates in with zero changes |
-| **MQTT** | `{prefix}/health/+`, `{prefix}/event/+` | Broker account | mibee-nvr topic whitelist | MiBee NVR (in-ecosystem only) |
+| **Universal smart entry** | `GET/POST /hook/{token}` (Bark path form adds `/{title}/{body}`) | Token in the URL + **the token's enabled protocol set** | Auto-detected: MiBee envelope / Alertmanager / Grafana / PagerDuty / ntfy·Gotify / Bark / Feishu / WeCom / DingTalk | **One URL for every system** — responses are even written back in the detected protocol's own envelope, so senders' existing error handling keeps working |
+| **MiBee internal protocol** | `POST /api/ingest/webhook/{token}` | Token in the URL | Bell envelope JSON (envelope only, no detection) | The stable contract for Steward / NVR / cameras and other MiBee-series devices; equivalent to the universal entry for envelope payloads |
+| **Fixed protocol entries** (fallback) | `POST /api/ingest/{feishu,wecom,dingtalk}-bot/{token}` | Token in the URL (optional platform-signature secret) | The matching IM robot's native format | When you need to pin the protocol (byte-identical minimal payloads) or keep per-platform secrets apart |
+| **Source heartbeat** | `POST /api/ingest/heartbeat/{token}` | Token in the URL | Empty body | Dead man's switch (see §4.5) |
+| MQTT / email | Broker account / IMAP | See config | In-ecosystem only | |
 
-A successful ingest = **202 `{"event_id":...}`**; it only means the event entered the bus, not that it was notified (notification outcomes are in notification history / delivery records) — ingest and dispatch are asynchronous, and the API never 5xx's because of a channel failure.
+A successful ingest = the event entered the bus (the response is written back per protocol; Bell-shape is `202 {"event_id":...}`); it does not mean it was notified (notification outcomes are in notification history / delivery records) — ingest and dispatch are asynchronous, and the API never 5xx's because of a channel failure.
 
-## 2. General webhook: the Bell envelope contract
+### How the universal entry detects
+
+Payloads are classified by a **feature cascade**. The one irreducible ambiguity is the WeCom/DingTalk minimal text/markdown payload (byte-identical): resolved via the token's enabled set (only one enabled = that one; both = WeCom by default, tagged `compat.ambiguous` on the event); `at`/`link`/`actionCard`/`feedCard` = DingTalk, `news`/`template_card` = WeCom, and DingTalk sign-mode query params (`?timestamp=&sign=`) mark DingTalk too.
+
+**Pick the enabled protocols when creating a token** (default: `webhook` only = the MiBee envelope) — the universal URL recognizes and accepts only the checked protocols; a disabled protocol is rejected in that protocol's own envelope. Give a Grafana token just grafana; give a DingTalk sign-mode robot a dingtalk-enabled token with a `bot_secret` — no cross-talk.
+
+## 2. The MiBee internal protocol: the Bell envelope contract
 
 ```bash
 curl -X POST "http://192.0.2.10:9080/api/ingest/webhook/<your-token>" \
@@ -30,6 +34,8 @@ curl -X POST "http://192.0.2.10:9080/api/ingest/webhook/<your-token>" \
        "tags":{"site":"home"},"resolved":false,
        "dedup_key":"myapp/device_lost/cam-livingroom"}'
 ```
+
+Sending the same envelope to `/hook/{token}` behaves identically (the envelope sits first in the detection cascade — internal senders are never misclassified).
 
 | Field | Required | Notes |
 |---|---|---|
@@ -48,15 +54,17 @@ curl -X POST "http://192.0.2.10:9080/api/ingest/webhook/<your-token>" \
 
 | System | How to hook up | Modification cost |
 |---|---|---|
-| **Prometheus / Alertmanager** | Add `webhook_configs: - url: http://192.0.2.10:9080/api/ingest/alertmanager` to alertmanager.yml | **Zero changes** (firing/resolved auto-pair) |
-| **Grafana** (unified alerting) | Pick the **Alertmanager** contact-point type pointing at the same URL | **Zero changes** |
-| **Any script / cron / CI** | curl POST to the general webhook (template above; severity tolerates industry synonyms crit/down/fatal/sev1/…) | One line |
+| **Prometheus / Alertmanager** | Add `webhook_configs: - url: http://192.0.2.10:9080/hook/<token>` to alertmanager.yml | **Zero changes** (firing/resolved auto-pair) |
+| **Grafana** (unified alerting) | Point a **webhook** contact at `/hook/<token>` (or pick the Alertmanager contact type — identical shapes decode through the Alertmanager branch, same result) | **Zero changes** |
+| **Any tool with a built-in "Send to PagerDuty" option** | Swap the PD URL for `http://192.0.2.10:9080/hook/<token>` | Just change the URL (`trigger`/`resolve` auto-pair on `dedup_key`; `acknowledge` records info without noise) |
+| **ntfy / Gotify bridges** | POST ntfy JSON (with `topic`) or Gotify (`title/message/priority`) to `/hook/<token>`; ntfy header mode (plain text + `X-Title`-style headers) is accepted too | Just change the URL |
+| **Existing Bark-ecosystem scripts** | Swap the old `api.day.app/yourkey` for `http://192.0.2.10:9080/hook/<token>` (`yourkey` = your Bell token) | Just change the URL |
+| **Existing scripts targeting Feishu/WeCom/DingTalk group robots** | Swap the robot webhook for the matching fixed entry (or straight to `/hook/<token>` — responses still mirror the platform envelope) | Just change the URL; configure `bot_secret` for DingTalk sign mode |
+| **Any script / cron / CI** | curl POST the envelope (template above; severity tolerates industry synonyms crit/down/fatal/sev1/…) | One line |
 | **Zabbix 6+** | Deploy `deploy/zabbix/` (official media-type script, packaged on the Zabbix side) | One-time setup |
-| **Existing Bark-ecosystem scripts** | Swap the old `api.day.app/yourkey` for `http://192.0.2.10:9080/yourkey` | Just change the domain |
-| **Zabbix / PRTG / Uptime Kuma / WeCom-bot formats etc.** | Thin adapter layer: a script/middleware maps each vendor's JSON into the Bell envelope, then POSTs to the general webhook | A ten-ish-line conversion script (field mapping: each vendor's severity/title/body → the envelope trio + dedup_key) |
-| **syslog / SNMP trap / email parsing** | Same idea — build the conversion layer first | Same as above |
+| **Uptime Kuma / PRTG / syslog / SNMP trap** | Thin adapter layer mapping into the envelope, then POST | A ten-ish-line conversion script |
 
-> The adapter layer does not need to be deployed next to Bell — any machine that can reach both the source system and Bell works; Bell only trusts the envelope that arrives.
+> The adapter layer does not need to be deployed next to Bell — any machine that can reach both the source system and Bell works; Bell only trusts the payload that arrives.
 
 ### Thin-adapter example (Uptime Kuma → Bell, ten lines of Python)
 
@@ -81,7 +89,8 @@ def handler(payload):  # mount on any small service / cloud function
 curl http://192.0.2.10:9080/healthz                       # liveness
 # Did the event land in the store? After logging in:
 curl -H "Authorization: Bearer $TOKEN" "http://192.0.2.10:9080/api/v1/events?source=<your-source>&limit=5"
-# Wrong token → 404; bad format (e.g. severity out of range) → 400; landed but no notification → check whether a rule matches that source/type
+# Wrong token → 404; bad format (e.g. severity out of range) → 400; protocol not enabled → 403 (inside the IM envelope for robots)
+# Landed but no notification → check whether a rule matches that source/type
 ```
 
 Admin-side logs (fnOS deployment): `/var/log/apps/mibee-bell.log`.
@@ -102,10 +111,9 @@ Event pushes answer "what happened"; the heartbeat answers "**is the source stil
 
 Interpretation: `404` = mistyped token; `429` = beating too often (>0.5/s); search `heartbeat` in the Notification Center for past timeouts.
 
-## 5. PagerDuty v2 endpoint essentials
+## 5. PagerDuty essentials (via the universal entry)
 
-`POST /api/ingest/pagerduty` (enabled by `ingest.pagerduty: true`); the payload shape follows
-`events.pagerduty.com/v2/enqueue`:
+POST the `events.pagerduty.com/v2/enqueue` shape to `/hook/<token>`:
 
 - `event_action`: `trigger` → an alert; `resolve` → a recovery (auto-paired with the
   trigger sharing the same `dedup_key`); `acknowledge` → recorded at info severity with a
@@ -114,20 +122,27 @@ Interpretation: `404` = mistyped token; `429` = beating too often (>0.5/s); sear
   title/SourceRef; `payload.custom_details` is shallow-expanded into `pd_detail_*` tags;
   `images[0].src` → `snapshot_url`
 - The 202 response carries the PD-compatible `{"status":"success","dedup_key":...}`
-- The Bell-side `source` is fixed to `pagerduty` (routing/silencing/isolation scoped by source)
+- The Bell-side `source` defaults to `pagerduty` unless the token binds one (routing/silencing/isolation scoped by source)
 
-## 6. Simple JSON endpoint essentials
+## 6. Simple JSON (ntfy/Gotify) essentials (via the universal entry)
 
-`POST /api/ingest/simple` (enabled by `ingest.simple: true`). Tolerant fields: the body text is
-taken from whichever of `message`/`body`/`text` is present, and `title` defaults to "notification";
-severity precedence = explicit `severity` > a level word inside `tags` (ntfy convention) >
-`priority` (numbers 0-3→info, 4-6→warning, 7-10→critical; or strings low/default/high/urgent/max)
-> info. `topic` (ntfy convention) can carry the `source_ref`. The `source` is fixed to `simple`.
+Tolerant fields: the body text is taken from whichever of `message`/`body`/`text` is present,
+and `title` defaults to "notification"; severity precedence = explicit `severity` > a level word
+inside `tags` (ntfy convention) > `priority` (numbers 0-3→info, 4-6→warning, 7-10→critical; or
+strings low/default/high/urgent/max) > info. `topic` (ntfy convention) can carry the
+`source_ref`. The `source` defaults to `simple` unless the token binds one.
 
-## 7. Grafana endpoint essentials
+## 7. Grafana essentials (via the universal entry)
 
-`POST /api/ingest/grafana` (enabled by `ingest.grafana: true`). Both the unified-alerting shape
-(`status: firing|resolved` + `alertUid`) and the legacy panel-alert shape (`state:
-alerting|ok` + `ruleId`) are recognized: `ruleTags.severity` takes precedence, defaulting to
-firing→error, no_data/execution_error→warning, everything else→info; `imageUrl` → `snapshot_url`;
-firing/resolved pair via `alertUid` (or ruleId). The `source` is fixed to `grafana`.
+Both the unified-alerting shape (`status: firing|resolved` + `alertUid`) and the legacy
+panel-alert shape (`state: alerting|ok` + `ruleId`) are recognized: `ruleTags.severity` takes
+precedence, defaulting to firing→error, no_data/execution_error→warning, everything else→info;
+`imageUrl` → `snapshot_url`; firing/resolved pair via `alertUid` (or ruleId). The `source`
+defaults to `grafana` unless the token binds one.
+
+## 8. v0.2.x → v0.3 migration (breaking)
+
+- The five unauthenticated global endpoints are **removed**: `POST /api/ingest/{alertmanager,pagerduty,simple,grafana}` and the root Bark route — repoint everything at `/hook/{token}` (enable the matching protocol on that token; payload and response shapes are unchanged)
+- The `config.yaml` switches `ingest.{alertmanager,pagerduty,simple,grafana,bark_compat}` no longer exist (ignored without error)
+- Existing Bark scripts: `api.day.app/<key>/...` → `http://<bell>/hook/<token>/...`
+- Token protocol sets: existing tokens are backfilled to ALL protocols on upgrade (behavior unchanged); new tokens default to `webhook` only

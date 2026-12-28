@@ -6,7 +6,7 @@
   // guiding afterwards (pure step/URL/DTO logic lives in
   // lib/setupGuide.js and is unit-tested there).
   import { onDestroy } from 'svelte';
-  import { api, ingestWebhook } from '../lib/api.js';
+  import { api, ingestWebhook, appBase } from '../lib/api.js';
   import { t } from '../lib/i18n.js';
   import { toast } from '../lib/toast.js';
   import { live } from '../lib/live.js';
@@ -46,8 +46,26 @@
 
   // token step
   let tokSource = $state('');
+  let tokProtocols = $state(['webhook']); // protocol set for a new token
   let tokSaving = $state(false);
   let tokCreated = $state('');    // full token — shown exactly once
+  let tokRevealed = $state(null); // {token, protocols} resolved for an existing token
+  const PROTOCOLS = ['webhook', 'alertmanager', 'grafana', 'pagerduty', 'simple', 'bark', 'feishu', 'wecom', 'dingtalk'];
+
+  function toggleWizProto(p) {
+    tokProtocols = tokProtocols.includes(p)
+      ? tokProtocols.filter((x) => x !== p)
+      : [...tokProtocols, p];
+  }
+
+  // The seeded default token has no create moment, so its full URL comes
+  // from the JWT-gated reveal endpoint.
+  async function wizShowUrls(tk) {
+    try {
+      const r = await api.revealIngestToken(tk.id);
+      tokRevealed = { token: r.token, protocols: tk.protocols?.length ? tk.protocols : PROTOCOLS };
+    } catch (e) { toast.bad(e.message); }
+  }
 
   // finish step: the end-to-end test alert rides the real ingest →
   // pipeline → SSE loop; source_ref joins the event to the returning
@@ -121,8 +139,9 @@
     if (tokSaving) return;
     tokSaving = true;
     try {
-      const r = await api.createIngestToken(wizardTokenBody({ source: tokSource }));
+      const r = await api.createIngestToken({ ...wizardTokenBody({ source: tokSource }), protocols: tokProtocols });
       tokCreated = r.token ?? '';
+      tokRevealed = null;
       toast.ok(t(lang, 'saved'));
       await loadState();
     } catch (e) { toast.bad(e.message); }
@@ -199,6 +218,10 @@
     { key: 'alert', done: testState === 'ok' },
   ]);
   let curlCmd = $derived(tokCreated ? curlFor(ingestUrl(tokCreated), testEvent(1, lang)) : '');
+
+  // the universal hook URL for the wizard's reveal/copy rows
+  function hookUrlOf(token) { return `${appBase()}hook/${encodeURIComponent(token)}`; }
+  function internalUrlOf(token) { return `${appBase()}api/ingest/webhook/${encodeURIComponent(token)}`; }
 </script>
 
 <Modal title={t(lang, 'setupWizardTitle')} onclose={onclose} {dirty} {lang} wide={true}>
@@ -330,15 +353,39 @@
     <p class="hint">{t(lang, 'wizTokenIntro')}</p>
     {#if tokens.length > 0}
       <p class="hint" style="color:var(--ok)"><Icon name="check" size={12} /> {t(lang, 'wizTokenExists').replace('{n}', tokens.length)}</p>
-      <div class="row" style="gap:6px;flex-wrap:wrap">
+      <div class="row" style="gap:6px;flex-wrap:wrap;align-items:center">
         {#each tokens as tk (tk.id)}
           <span class="chip mono">{tk.name} · {tk.token}</span>
+          <button class="sm" onclick={() => wizShowUrls(tk)}><Icon name="link" size={11} /> {t(lang, 'showUrls')}</button>
         {/each}
       </div>
+      {#if tokRevealed}
+        <p class="hint" style="margin-top:10px"><Icon name="inbox" size={12} /> {t(lang, 'hookUrl')}</p>
+        <div class="token-reveal">
+          <code>{hookUrlOf(tokRevealed.token)}</code>
+          <button class="sm" onclick={() => copy(hookUrlOf(tokRevealed.token))} aria-label={t(lang, 'wizCopy')}><Icon name="copy" size={13} /> {t(lang, 'wizCopy')}</button>
+        </div>
+        {#if tokRevealed.protocols.includes('webhook')}
+          <p class="hint" style="margin-top:8px"><Icon name="key" size={12} /> {t(lang, 'internalUrl')}</p>
+          <div class="token-reveal">
+            <code>{internalUrlOf(tokRevealed.token)}</code>
+            <button class="sm" onclick={() => copy(internalUrlOf(tokRevealed.token))} aria-label={t(lang, 'wizCopy')}><Icon name="copy" size={13} /> {t(lang, 'wizCopy')}</button>
+          </div>
+        {/if}
+      {/if}
     {/if}
     {#if !tokCreated}
       <label class="lbl" for="wz-src" style="margin-top:10px">{t(lang, 'wizTokenSource')}</label>
       <input id="wz-src" bind:value={tokSource} placeholder="mibee-nvr" />
+      <label class="lbl" style="margin-top:10px">{t(lang, 'wizTokenProtocols')}</label>
+      <div class="pick" role="group" aria-label={t(lang, 'wizTokenProtocols')}>
+        {#each PROTOCOLS as p (p)}
+          <label class="pk" class:on={tokProtocols.includes(p)}>
+            <input type="checkbox" checked={tokProtocols.includes(p)} onchange={() => toggleWizProto(p)} />
+            {p}
+          </label>
+        {/each}
+      </div>
       <div class="row" style="margin-top:12px">
         <button class="primary" onclick={saveToken} disabled={tokSaving}>{tokSaving ? t(lang, 'loading') : t(lang, 'wizTokenCreate')}</button>
       </div>
@@ -347,6 +394,11 @@
       <div class="token-reveal">
         <code>{tokCreated}</code>
         <button class="sm" onclick={() => copy(tokCreated)} aria-label={t(lang, 'wizCopy')}><Icon name="copy" size={13} /> {t(lang, 'wizCopy')}</button>
+      </div>
+      <p class="hint" style="margin-top:12px"><Icon name="inbox" size={12} /> {t(lang, 'hookUrl')}</p>
+      <div class="token-reveal">
+        <code>{hookUrlOf(tokCreated)}</code>
+        <button class="sm" onclick={() => copy(hookUrlOf(tokCreated))} aria-label={t(lang, 'wizCopy')}><Icon name="copy" size={13} /> {t(lang, 'wizCopy')}</button>
       </div>
       <p class="hint" style="margin-top:12px">{t(lang, 'wizCurlHint')}</p>
       <div class="token-reveal">

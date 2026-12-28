@@ -186,11 +186,6 @@ type EmailIngest struct {
 type Ingest struct {
 	MQTT          []MQTTBroker   `yaml:"mqtt"`
 	WebhookTokens []WebhookToken `yaml:"webhook_tokens"`
-	Alertmanager  bool           `yaml:"alertmanager"`
-	BarkCompat    bool           `yaml:"bark_compat"`
-	PagerDuty     bool           `yaml:"pagerduty"`
-	Simple        bool           `yaml:"simple"`
-	Grafana       bool           `yaml:"grafana"`
 	Email         *EmailIngest   `yaml:"email"` // nil = email ingest off
 }
 

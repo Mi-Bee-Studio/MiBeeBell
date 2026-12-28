@@ -8,7 +8,7 @@ MiBeeBell（蜂铃）是自托管的统一告警通知中心：你的各类系�
 
 **核心特性一览**：
 
-- **单一入口，多路分发**：七类兼容摄取入口（通用 Webhook / Alertmanager / Grafana / PagerDuty / ntfy-Gotify 形态 / Bark 兼容路由 / MQTT），一个收件箱管所有告警；
+- **单一入口，多路分发**：通用智能入口 `/hook/<令牌>` 自动识别九种协议（MiBee 信封 / Alertmanager / Grafana / PagerDuty / ntfy-Gotify / Bark / 飞书 / 企微 / 钉钉），按令牌勾选启用，一个收件箱管所有告警；
 - **十六类通知渠道**：IM 机器人（飞书/企微/钉钉/Slack/Discord/Telegram/Line）、推送（Bark/ntfy/PushOver）、邮件、语音短信（Twilio）、工单（PagerDuty/Opsgenie）、企业微信应用、通用 Webhook；
 - **智能降噪**：持续 N 点确认（L0）、去重、冷却、相似聚合、共因归并、依赖抑制、EWMA 打标——误报风暴到不了你的手机；
 - **通知链路可视化**：实时数据流图，入口 → 路由 → 渠道全链路一眼可辨；
@@ -155,7 +155,7 @@ mibee-bell service uninstall
 |---|---|---|
 | ① 渠道 | 选类型（IM / 邮件 / App 等 18 种）填关键参数 | 保存后自动发一条测试消息验证连通 |
 | ② 规则 | 建一条「全部事件 → 所选渠道」的兜底规则 | 只选渠道和可选的最低严重级别即可；精细化匹配留给「路由规则」页 |
-| ③ 接入 | 生成推送令牌 | 令牌只显示一次，同时给出可直接复制的 `curl` 示例 |
+| ③ 接入 | 内置默认令牌已就绪（mibee） | 一键复制通用接入 URL；也可再建令牌并勾选启用协议，令牌与 URL 只显示一次 |
 | ④ 自检 | 一键发送测试告警 | 走真实的 摄取 → 规则 → 渠道 → 通知中心 链路，SSE 实时确认回流 |
 
 - 每一步都可以**跳过**，稍后在通知中心顶部的「**初始化进度**」卡片继续（四项配齐后卡片自动消失，也可手动关闭）；
@@ -233,7 +233,7 @@ mibee-bell service uninstall
 
   ![AI 与预算设置](images/settings-ai-tab.webp)
 
-- **接入与令牌**：五个兼容路由开关（Alertmanager/PagerDuty/简单 JSON/Grafana/Bark）、摄取令牌管理（增删即时生效），兼容机器人入口（#86：每个令牌卡片附飞书/企微/钉钉三平台摄取 URL 一键复制，可选签名密钥——把外部系统"发到机器人"的地址直接换成 Bell 即接管其通知）、OpenTelemetry 导出开关；
+- **接入与令牌**：摄取令牌管理（增删即时生效）——每个令牌勾选启用协议（默认仅 MiBee 信封），通用接入 URL `/hook/<令牌>` 自动识别解码；「显示完整 URL」可取回任意令牌的接入地址；飞书/企微/钉钉固定协议入口兜底（可选签名密钥）、OpenTelemetry 导出开关；
 
   ![接入与令牌设置](images/settings-ingest-tab.webp)
 
@@ -303,15 +303,14 @@ curl -X POST http://<bell>:9080/api/ingest/webhook/<令牌> \
 
 | 来源 | 地址 | 说明 |
 |---|---|---|
-| Prometheus / Alertmanager | `POST /api/ingest/alertmanager` | Alertmanager webhook JSON 原生格式；`firing→error/warning`，`resolved` 自动配对 |
-| Grafana | `POST /api/ingest/grafana` | Grafana 告警原生格式 |
-| PagerDuty | `POST /api/ingest/pagerduty` | Events API v2 兼容 |
-| ntfy / Gotify | `POST /api/ingest/simple` | 简单 JSON 形态 |
-| Bark（iOS） | 把原 Bark 地址换成 `http://<bell>:9080/{key}/{标题}/{内容}` | 参数原样兼容，白嫖存量 Bark 生态 |
+| 一切能 POST 的系统 | `GET/POST /hook/<令牌>` | **自动识别协议**（按令牌启用的集合）：MiBee 信封 / Alertmanager / Grafana / PagerDuty / ntfy-Gotify / Bark / 飞书 / 企微 / 钉钉；响应按协议回写对应信封 |
+| Bark（iOS） | 把原 Bark 地址换成 `http://<bell>:9080/hook/<令牌>/{标题}/{内容}` | 参数原样兼容，白嫖存量 Bark 生态 |
+| Prometheus / Alertmanager / Grafana / PagerDuty / ntfy / Gotify | 同上（原载荷不变，只换 URL） | firing/resolved 自动配对 |
+| 飞书 / 企微 / 钉钉机器人 | `POST /api/ingest/{feishu,wecom,dingtalk}-bot/<令牌>` | 固定协议兜底入口 |
 | MQTT | 配置 `ingest.mqtt` 订阅主题 | 消息进管道 |
 | 邮箱（IMAP） | 配置 `ingest.email` 轮询邮箱 | 指定收发信人的邮件变告警，见 [mail-design.md](mail-design.md) |
 
-兼容入口开关在 **设置 → 接入与令牌**，保存后重启生效。各入口的完整字段与适配矩阵见 [ingest-guide.md](ingest-guide.md)。
+兼容协议按令牌勾选（设置 → 接入与令牌 → 新建/编辑令牌），无需重启。完整字段、识别规则与适配矩阵见 [ingest-guide.md](ingest-guide.md)。
 
 ### 4.3 你的第一条链路（5 分钟）
 

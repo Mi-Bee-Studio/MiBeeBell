@@ -2,51 +2,50 @@ package simple
 
 import (
 	"encoding/json"
-	"net/http"
-	"net/http/httptest"
-	"strings"
 	"testing"
 	"time"
 
 	"github.com/Mi-Bee-Studio/MiBeeBell/pkg/bellapi"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func zeroTime() time.Time { return time.Unix(0, 0).UTC() }
 
-func serve(t *testing.T, payload string) (*[]string, *httptest.ResponseRecorder) {
+func parse(t *testing.T, payload string) *bellapi.Event {
 	t.Helper()
-	var ids []string
-	bus := &recorder{&ids}
-	rec := httptest.NewRecorder()
-	req := httptest.NewRequest(http.MethodPost, "/api/ingest/simple", strings.NewReader(payload))
-	New(bus, "n").ServeHTTP(rec, req)
-	return &ids, rec
+	ev, err := Parse([]byte(payload), "n", zeroTime())
+	require.NoError(t, err)
+	return ev
 }
 
-type recorder struct{ ids *[]string }
-
-func (r *recorder) Publish(ev *bellapi.Event) { *r.ids = append(*r.ids, ev.ID) }
-
 func TestNtfyShape(t *testing.T) {
-	ids, rec := serve(t, `{"topic":"sensors","title":"Garage temp","message":"38.5C","priority":4,"tags":["thermometer","warning"]}`)
-	if rec.Code != http.StatusAccepted {
-		t.Fatalf("status = %d", rec.Code)
-	}
-	if len(*ids) != 1 {
-		t.Fatalf("ids = %v", *ids)
-	}
-	var resp map[string]any
-	_ = json.Unmarshal(rec.Body.Bytes(), &resp)
-	if resp["event_id"] == "" {
-		t.Error("event_id missing in response")
-	}
+	ev := parse(t, `{"topic":"sensors","title":"Garage temp","message":"38.5C","priority":4,"tags":["thermometer","warning"]}`)
+	assert.Equal(t, "simple", ev.Source)
+	assert.Equal(t, "sensors", ev.SourceRef, "ntfy topic → source_ref")
+	assert.Equal(t, "Garage temp", ev.Title)
+	assert.Equal(t, "38.5C", ev.Body)
+	assert.Equal(t, bellapi.SeverityWarning, ev.Severity, "numeric priority 4 → warning")
+	assert.Contains(t, ev.DedupKey, "sensors")
 }
 
 func TestGotifyShape(t *testing.T) {
-	ids, rec := serve(t, `{"title":"Backup done","message":"42GB in 12m","priority":2,"extras":{"client::display":{"contentType":"text"}}}`)
-	if rec.Code != http.StatusAccepted || len(*ids) != 1 {
-		t.Fatalf("status=%d ids=%v", rec.Code, *ids)
-	}
+	ev := parse(t, `{"title":"Backup done","message":"42GB in 12m","priority":2}`)
+	assert.Equal(t, "Backup done", ev.Title)
+	assert.Equal(t, bellapi.SeverityInfo, ev.Severity, "numeric priority 2 → info")
+}
+
+func TestHeaderMode(t *testing.T) {
+	ev, err := ParseHeaderMode("NAS down", "ping lost", "urgent", "disk,alert", "nas-topic", "n", zeroTime())
+	require.NoError(t, err)
+	assert.Equal(t, "NAS down", ev.Title)
+	assert.Equal(t, "ping lost", ev.Body)
+	assert.Equal(t, "nas-topic", ev.SourceRef)
+	assert.Equal(t, bellapi.SeverityCritical, ev.Severity, "word priority urgent → critical")
+	assert.Contains(t, ev.Tags, "tag_disk")
+
+	_, err = ParseHeaderMode("", "", "1", "", "", "n", zeroTime())
+	require.Error(t, err, "empty title+message must fail")
 }
 
 func TestSeverityPrecedence(t *testing.T) {
@@ -101,19 +100,11 @@ func TestAliasesAndDedup(t *testing.T) {
 }
 
 func TestValidation(t *testing.T) {
-	_, rec := serve(t, `{"priority":3}`)
-	if rec.Code != http.StatusBadRequest {
-		t.Fatalf("empty payload must 400, got %d", rec.Code)
-	}
-	_, rec = serve(t, `not json`)
-	if rec.Code != http.StatusBadRequest {
-		t.Fatalf("bad json must 400, got %d", rec.Code)
-	}
-	rec2 := httptest.NewRecorder()
-	New(&recorder{&[]string{}}, "n").ServeHTTP(rec2, httptest.NewRequest(http.MethodGet, "/api/ingest/simple", nil))
-	if rec2.Code != http.StatusMethodNotAllowed {
-		t.Fatalf("GET must 405, got %d", rec2.Code)
-	}
+	_, err := Parse([]byte(`{"priority":3}`), "n", zeroTime())
+	require.Error(t, err, "empty payload must fail")
+	_, err = Parse([]byte(`not json`), "n", zeroTime())
+	require.Error(t, err, "bad json must fail")
+	_ = json.Marshal
 }
 
 func raw(s string) json.RawMessage { return json.RawMessage(s) }

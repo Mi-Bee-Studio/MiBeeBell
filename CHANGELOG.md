@@ -8,6 +8,54 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- **Universal smart ingest entry `/hook/{token}`**: one token-authed
+  URL accepts every supported payload shape — feature detection routes each
+  request to the matching decoder (Bell envelope, Alertmanager, Grafana,
+  PagerDuty Events v2, ntfy/Gotify simple JSON incl. ntfy header mode, Bark
+  path/JSON form, Feishu / WeCom / DingTalk robots) and the response is
+  written back in the detected protocol's own envelope, so repointed
+  senders' error handling keeps working. **Protocol sets are per token**
+  (migration 014 `ingest_tokens.protocols`): create/edit picks which
+  protocols the hook accepts for that credential (default `webhook` = the
+  MiBee internal envelope only); existing tokens backfill to ALL protocols
+  so upgrades change nothing. The byte-identical WeCom/DingTalk minimal
+  text/markdown case resolves via the token's enabled set (both enabled =
+  WeCom default, tagged `compat.ambiguous`); DingTalk sign mode and Feishu
+  X-Lark signature verification work unchanged on the hook. The seeded
+  default token never carries the token value into tags (Bark key leak
+  fixed by construction), and `/hook/***` + heartbeat paths join trace
+  url.path redaction.
+
+- **Built-in default ingest token on first boot**: a fresh install
+  seeds `mibee` (source `mibee`, protocols `["webhook"]` — the MiBee
+  internal envelope contract) with a random `bell_` value; a meta flag
+  makes the seeding exactly-once (deleting it is honored, no resurrection).
+  The management API gains `protocols` on token create/list/update and a
+  JWT-gated `POST /api/v1/ingest-tokens/{id}/reveal` (for rows whose
+  create-time one-shot display is gone — in practice the seeded default).
+  Settings/wizard rework: the token card shows the enabled protocol chips
+  plus a "Show full URLs" reveal (universal hook URL, MiBee internal URL,
+  fixed robot entries, heartbeat) with per-URL copy; the ingest switches
+  card is gone with its endpoints.
+
+### Changed
+
+- **Removed the five unauthenticated global ingest endpoints** (v0.3
+  breaking): `POST /api/ingest/{alertmanager,pagerduty,simple,grafana}`
+  and the root-level Bark catch-all route are gone — repoint senders at
+  `/hook/{token}` (payload and response shapes are unchanged; enable the
+  matching protocol on that token). The `config.yaml` switches
+  `ingest.{alertmanager,pagerduty,simple,grafana,bark_compat}` no longer
+  exist (unknown yaml keys are ignored without error); the settings ingest
+  section carries only the mqtt/token counts now. Bark path-form senders
+  move from `http://<bell>/<key>/...` to `http://<bell>/hook/<token>/...`
+  (the key becomes the ingest token; the credential no longer leaks into
+  event tags). Existing tokens are backfilled to the full protocol set by
+  migration 014, so upgraded installs keep working until each token's set
+  is narrowed deliberately.
+
+### Added
+
 - **Per-channel AI rewrite styles** (#68): `ai.rewrite.styles` — a list of
   {name, type, instructions} matched at delivery time by exact channel name
   (precedence) or channel type; the matched instructions are appended after

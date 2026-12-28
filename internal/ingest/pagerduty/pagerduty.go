@@ -1,39 +1,23 @@
-// Package pagerduty parses native PagerDuty Events API v2 JSON
-// (POST /api/ingest/pagerduty, payload shape of events.pagerduty.com/v2/enqueue)
-// so the vast ecosystem of tools with a built-in "send to PagerDuty" option
-// attaches by changing one URL (issue #5). trigger/resolve pair through
-// dedup_key; acknowledge is recorded as a tagged low-noise event.
+// Package pagerduty parses native PagerDuty Events API v2 JSON (the payload
+// shape of events.pagerduty.com/v2/enqueue) so the vast ecosystem of tools
+// with a built-in "send to PagerDuty" option attaches by changing one URL
+// (issue #5). trigger/resolve pair through dedup_key; acknowledge is
+// recorded as a tagged low-noise event. Formerly the standalone
+// /api/ingest/pagerduty endpoint, now a parse library for the universal
+// /hook entry (protocol key "pagerduty").
 package pagerduty
 
 import (
 	"encoding/json"
 	"fmt"
-	"io"
-	"net/http"
 	"time"
 
-	"github.com/Mi-Bee-Studio/MiBeeBell/internal/ingest/httpx"
 	"github.com/Mi-Bee-Studio/MiBeeBell/pkg/bellapi"
 )
 
-// Publisher is satisfied by *eventbus.Bus.
-type Publisher interface {
-	Publish(*bellapi.Event)
-}
-
-const maxBodyBytes = 1 << 20 // one PD event per request, 1 MiB is generous
-
-// Handler serves POST /api/ingest/pagerduty.
-type Handler struct {
-	bus  Publisher
-	node string
-	now  func() time.Time
-}
-
-// New builds the handler.
-func New(bus Publisher, node string) *Handler {
-	return &Handler{bus: bus, node: node, now: time.Now}
-}
+// MaxBodyBytes caps a PD event payload (one event per request, 1 MiB is
+// generous).
+const MaxBodyBytes = 1 << 20
 
 type eventPayload struct {
 	RoutingKey  string `json:"routing_key"`
@@ -145,42 +129,34 @@ func BuildEvent(now time.Time, e eventPayload) *bellapi.Event {
 	return ev
 }
 
-func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost {
-		httpx.Error(w, http.StatusMethodNotAllowed, "method_not_allowed", "POST only")
-		return
-	}
-	body, err := io.ReadAll(io.LimitReader(r.Body, maxBodyBytes))
-	if err != nil {
-		httpx.Error(w, http.StatusBadRequest, "read_body", err.Error())
-		return
-	}
+// Parse decodes a native PD Events v2 body into a normalized event
+// (exported for the universal /hook entry); validation mirrors the PD
+// contract: event_action required, payload.summary required for trigger.
+func Parse(raw []byte, node string, now time.Time) (*bellapi.Event, string, error) {
 	var e eventPayload
-	if err := json.Unmarshal(body, &e); err != nil {
-		httpx.Error(w, http.StatusBadRequest, "bad_json", "not a PagerDuty Events v2 payload: "+err.Error())
-		return
+	if err := json.Unmarshal(raw, &e); err != nil {
+		return nil, "", err
 	}
 	switch e.EventAction {
 	case "trigger", "resolve", "acknowledge":
 	case "":
-		httpx.Error(w, http.StatusBadRequest, "missing_action", "event_action is required (trigger|resolve|acknowledge)")
-		return
+		return nil, "", errMissingAction
 	default:
-		httpx.Error(w, http.StatusBadRequest, "bad_action", "unknown event_action: "+e.EventAction)
-		return
+		return nil, "", fmt.Errorf("unknown event_action: %s", e.EventAction)
 	}
 	if e.Payload.Summary == "" && e.EventAction == "trigger" {
-		httpx.Error(w, http.StatusBadRequest, "missing_summary", "payload.summary is required for trigger")
-		return
+		return nil, "", errMissingSummary
 	}
-
-	ev := BuildEvent(h.now(), e)
-	ev.Node = h.node
-	h.bus.Publish(ev)
-	// PD-compatible ack: 202 + status/dedup_key so PD SDKs and tools that
-	// check the body also accept the response.
-	httpx.JSON(w, http.StatusAccepted, map[string]any{
-		"status": "success", "dedup_key": e.DedupKey, "event_id": ev.ID,
-		"message": "event accepted", "errors": []string{},
-	})
+	ev := BuildEvent(now, e)
+	ev.Node = node
+	return ev, e.DedupKey, nil
 }
+
+var (
+	errMissingAction  = errPD{"event_action is required (trigger|resolve|acknowledge)"}
+	errMissingSummary = errPD{"payload.summary is required for trigger"}
+)
+
+type errPD struct{ msg string }
+
+func (e errPD) Error() string { return e.msg }

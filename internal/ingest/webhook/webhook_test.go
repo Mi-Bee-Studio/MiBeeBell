@@ -148,11 +148,11 @@ func TestSeveritySynonyms(t *testing.T) {
 		{"", ""},
 	}
 	for _, tc := range cases {
-		if got := normalizeSeverity(tc.in); got != tc.want {
-			t.Errorf("normalizeSeverity(%q) = %q, want %q", tc.in, got, tc.want)
+		if got := NormalizeSeverity(tc.in); got != tc.want {
+			t.Errorf("NormalizeSeverity(%q) = %q, want %q", tc.in, got, tc.want)
 		}
 	}
-	if got := normalizeSeverity("banana"); got != "" {
+	if got := NormalizeSeverity("banana"); got != "" {
 		t.Errorf("unknown must stay empty, got %q", got)
 	}
 }

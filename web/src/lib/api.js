@@ -181,6 +181,9 @@ export const api = {
   createIngestToken: (body) => request('POST', '/ingest-tokens', body),
   updateIngestToken: (id, body) => request('PUT', `/ingest-tokens/${id}`, body),
   deleteIngestToken: (id) => request('DELETE', `/ingest-tokens/${id}`),
+  // full token value for rows whose create-time one-shot display is gone
+  // (in practice the seeded default mibee token)
+  revealIngestToken: (id) => request('POST', `/ingest-tokens/${id}/reveal`, {}),
   getTelemetrySettings: () => request('GET', '/settings/telemetry'),
   putTelemetrySettings: (body) => request('PUT', '/settings/telemetry', body),
   getIngestSettings: () => request('GET', '/settings/ingest'),

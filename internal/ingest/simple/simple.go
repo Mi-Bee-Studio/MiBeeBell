@@ -1,37 +1,21 @@
-// Package simple parses the ntfy/Gotify-shaped "simple JSON" family
-// (POST /api/ingest/simple): {title, message, priority, tags} with tolerant
-// aliases (body/text, severity, source_ref). Homelab bridges that cannot
-// customize payloads attach here without an adapter (issue #5).
+// Package simple parses the ntfy/Gotify-shaped "simple JSON" family:
+// {title, message, priority, tags} with tolerant aliases (body/text,
+// severity, source_ref). Homelab bridges that cannot customize payloads
+// attach without an adapter (issue #5). Formerly the standalone
+// /api/ingest/simple endpoint, now a parse library for the universal /hook
+// entry (protocol key "simple").
 package simple
 
 import (
 	"encoding/json"
-	"io"
-	"net/http"
+	"strings"
 	"time"
 
-	"github.com/Mi-Bee-Studio/MiBeeBell/internal/ingest/httpx"
 	"github.com/Mi-Bee-Studio/MiBeeBell/pkg/bellapi"
 )
 
-// Publisher is satisfied by *eventbus.Bus.
-type Publisher interface {
-	Publish(*bellapi.Event)
-}
-
-const maxBodyBytes = 1 << 20
-
-// Handler serves POST /api/ingest/simple.
-type Handler struct {
-	bus  Publisher
-	node string
-	now  func() time.Time
-}
-
-// New builds the handler.
-func New(bus Publisher, node string) *Handler {
-	return &Handler{bus: bus, node: node, now: time.Now}
-}
+// MaxBodyBytes caps a simple-family payload.
+const MaxBodyBytes = 1 << 20
 
 type payload struct {
 	Title     string          `json:"title"`
@@ -188,30 +172,68 @@ func stringsTrimPrefix(tag string) string {
 	return tag
 }
 
-func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost {
-		httpx.Error(w, http.StatusMethodNotAllowed, "method_not_allowed", "POST only")
-		return
-	}
-	body, err := io.ReadAll(io.LimitReader(r.Body, maxBodyBytes))
-	if err != nil {
-		httpx.Error(w, http.StatusBadRequest, "read_body", err.Error())
-		return
-	}
+// Parse decodes a simple-family JSON body into a normalized event
+// (exported for the universal /hook entry).
+func Parse(raw []byte, node string, now time.Time) (*bellapi.Event, error) {
 	var p payload
-	if err := json.Unmarshal(body, &p); err != nil {
-		httpx.Error(w, http.StatusBadRequest, "bad_json", "not a JSON object: "+err.Error())
-		return
+	if err := json.Unmarshal(raw, &p); err != nil {
+		return nil, err
 	}
 	if p.Title == "" && p.Message == "" && p.Body == "" && p.Text == "" {
-		httpx.Error(w, http.StatusBadRequest, "empty", "at least one of title/message/body/text is required")
-		return
+		return nil, errEmpty
 	}
-	ev := BuildEvent(h.now(), p)
-	ev.Node = h.node
-	if raw, err := json.Marshal(p); err == nil {
-		ev.RawJSON = string(raw)
+	ev := BuildEvent(now, p)
+	ev.Node = node
+	ev.RawJSON = string(raw)
+	return ev, nil
+}
+
+var errEmpty = errSimple{"at least one of title/message/body/text is required"}
+
+type errSimple struct{ msg string }
+
+func (e errSimple) Error() string { return e.msg }
+
+// ParseHeaderMode decodes an ntfy header-mode publish — plain-text body
+// with X-Title / X-Priority / X-Tags (comma separated) / X-Topic headers —
+// for the universal /hook entry (exported). Severity follows the same
+// precedence as the JSON form: priority word or number, else info.
+func ParseHeaderMode(title, message, priority, tagsCSV, topic, node string, now time.Time) (*bellapi.Event, error) {
+	if strings.TrimSpace(message) == "" && strings.TrimSpace(title) == "" {
+		return nil, errEmpty
 	}
-	h.bus.Publish(ev)
-	httpx.JSON(w, http.StatusAccepted, map[string]any{"event_id": ev.ID})
+	sev := SeverityFromPriority(jsonOrWord(priority))
+	tags := map[string]string{}
+	for _, t := range strings.Split(tagsCSV, ",") {
+		if t = strings.TrimSpace(t); t != "" {
+			tags["tag_"+t] = ""
+		}
+	}
+	if title == "" {
+		title = "notification"
+	}
+	return &bellapi.Event{
+		ID:        bellapi.NewEventID(),
+		Source:    "simple",
+		SourceRef: topic,
+		Type:      "simple",
+		Severity:  sev,
+		Title:     title,
+		Body:      message,
+		Tags:      tags,
+		DedupKey:  "simple/" + title + "/" + topic,
+		Node:      node,
+		FiredAt:   now,
+		CreatedAt: now,
+	}, nil
+}
+
+// jsonOrWord wraps a header-supplied priority ("3", "urgent", "high"…) in a
+// JSON string so SeverityFromPriority can parse both shapes uniformly.
+func jsonOrWord(priority string) json.RawMessage {
+	if priority == "" {
+		return nil
+	}
+	b, _ := json.Marshal(priority)
+	return b
 }

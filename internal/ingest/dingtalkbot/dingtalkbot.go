@@ -20,6 +20,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/url"
@@ -81,16 +82,24 @@ type envelope struct {
 	Errmsg  string `json:"errmsg"`
 }
 
-func writeEnvelope(w http.ResponseWriter, code int, msg string) {
+// WriteEnvelope answers in the DingTalk response envelope
+// ({"errcode","errmsg"}, always HTTP 200) — exported for the universal
+// /hook entry so its dingtalk protocol replies exactly like the platform.
+func WriteEnvelope(w http.ResponseWriter, code int, msg string) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK) // DingTalk answers HTTP 200 with an errcode
 	_ = json.NewEncoder(w).Encode(envelope{Errcode: code, Errmsg: msg})
 }
 
-// verifySign recomputes DingTalk's sign (HMAC-SHA256 over timestamp+"\n"+
+// ErrSign is the platform's "signature check failed" errcode, exported for
+// the universal /hook entry's error responses.
+const ErrSign = errSign
+
+// VerifySign recomputes DingTalk's sign (HMAC-SHA256 over timestamp+"\n"+
 // secret, base64, then URL-escaped by the sender) and compares in constant
-// time. Timestamps drift more than 60s away are rejected (replay window).
-func verifySign(secret string, q url.Values, now time.Time) bool {
+// time; exported for the universal /hook entry. Timestamps drift more than
+// 60s away are rejected (replay window).
+func VerifySign(secret string, q url.Values, now time.Time) bool {
 	ts := q.Get("timestamp")
 	sig := q.Get("sign")
 	if ts == "" || sig == "" {
@@ -111,30 +120,14 @@ func verifySign(secret string, q url.Values, now time.Time) bool {
 	return hmac.Equal([]byte(want), []byte(sig))
 }
 
-// ServeHTTP answers POST /api/ingest/dingtalk-bot/{token}.
-func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	token, ok := h.mount.Gate(w, r, "dingtalk-bot")
-	if !ok {
-		return
-	}
-	_, botSecret, _ := h.mount.Entries.Entry(token)
-	if botSecret != "" && !verifySign(botSecret, r.URL.Query(), h.mount.Now()) {
-		metrics.IngestRejected.WithLabelValues("dingtalk_bad_sign").Inc()
-		writeEnvelope(w, errSign, "sign does not match")
-		return
-	}
-
-	raw, err := io.ReadAll(io.LimitReader(r.Body, botcompat.MaxBodyBytes))
-	if err != nil {
-		writeEnvelope(w, errInvalidJSON, "read body: "+err.Error())
-		return
-	}
+// Decode extracts title/body/tags from a DingTalk custom-robot payload
+// (exported for the universal /hook entry). Payload-level problems return a
+// *botcompat.PayloadError carrying the platform errcode.
+func Decode(raw []byte) (string, string, map[string]string, error) {
 	var p payload
 	if err := json.Unmarshal(raw, &p); err != nil {
-		writeEnvelope(w, errInvalidJSON, "body must be a DingTalk robot JSON object: "+err.Error())
-		return
+		return "", "", nil, &botcompat.PayloadError{Code: errInvalidJSON, Message: "body must be a DingTalk robot JSON object: " + err.Error()}
 	}
-
 	var title, text string
 	tags := map[string]string{"dingtalk.msgtype": p.MsgType}
 	switch p.MsgType {
@@ -151,13 +144,11 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		title, text = p.ActionCard.Title, p.ActionCard.Text
 	default:
 		metrics.IngestRejected.WithLabelValues("dingtalk_bad_msgtype").Inc()
-		writeEnvelope(w, errBadMsgType, "unsupported msgtype: "+p.MsgType)
-		return
+		return "", "", nil, &botcompat.PayloadError{Code: errBadMsgType, Message: "unsupported msgtype: " + p.MsgType}
 	}
 	if strings.TrimSpace(text) == "" {
 		metrics.IngestRejected.WithLabelValues("dingtalk_empty_content").Inc()
-		writeEnvelope(w, errBadMsgType, "empty content")
-		return
+		return "", "", nil, &botcompat.PayloadError{Code: errBadMsgType, Message: "empty content"}
 	}
 	if len(p.At.AtMobiles) > 0 {
 		tags["dingtalk.at"] = strings.Join(p.At.AtMobiles, "|")
@@ -165,16 +156,46 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if p.At.IsAtAll {
 		tags["dingtalk.at_all"] = "true"
 	}
-
 	if title == "" || title == text {
 		title, text = botcompat.SplitTitleBody(text)
 	} else {
 		text = strings.TrimSpace(text)
 	}
+	return title, text, tags, nil
+}
+
+// ServeHTTP answers POST /api/ingest/dingtalk-bot/{token}.
+func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	token, ok := h.mount.Gate(w, r, "dingtalk-bot")
+	if !ok {
+		return
+	}
+	_, botSecret, _ := h.mount.Entries.Entry(token)
+	if botSecret != "" && !VerifySign(botSecret, r.URL.Query(), h.mount.Now()) {
+		metrics.IngestRejected.WithLabelValues("dingtalk_bad_sign").Inc()
+		WriteEnvelope(w, errSign, "sign does not match")
+		return
+	}
+
+	raw, err := io.ReadAll(io.LimitReader(r.Body, botcompat.MaxBodyBytes))
+	if err != nil {
+		WriteEnvelope(w, errInvalidJSON, "read body: "+err.Error())
+		return
+	}
+	title, text, tags, err := Decode(raw)
+	if err != nil {
+		var pe *botcompat.PayloadError
+		if errors.As(err, &pe) {
+			WriteEnvelope(w, pe.Code, pe.Message)
+			return
+		}
+		WriteEnvelope(w, errInvalidJSON, err.Error())
+		return
+	}
 	source := h.sourceFor(token)
 	ev := h.mount.NewEvent(source, "compat.message", title, text, tags, string(raw))
 	h.mount.Bus.Publish(ev)
-	writeEnvelope(w, errOK, "ok")
+	WriteEnvelope(w, errOK, "ok")
 }
 
 func (h *Handler) sourceFor(token string) string {

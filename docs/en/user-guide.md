@@ -7,7 +7,7 @@ MiBeeBell is a self-hosted unified alert notification center: your various syste
 
 **Core features at a glance**:
 
-- **One entry point, multi-channel fan-out**: seven compatible ingest endpoints (generic webhook / Alertmanager / Grafana / PagerDuty / ntfy-Gotify shape / Bark compat route / MQTT) — one inbox for every alert;
+- **One entry point, multi-channel fan-out**: the universal smart entry `/hook/<token>` auto-detects nine protocols (MiBee envelope / Alertmanager / Grafana / PagerDuty / ntfy-Gotify / Bark / Feishu / WeCom / DingTalk), enabled per token — one inbox for every alert;
 - **Sixteen notification channels**: IM robots (Feishu/WeCom/DingTalk/Slack/Discord/Telegram/Line), push (Bark/ntfy/PushOver), email, voice & SMS (Twilio), ticketing (PagerDuty/Opsgenie), WeCom app, generic webhook;
 - **Smart noise reduction**: sustained-N confirmation (L0), dedup, cooldown, similarity aggregation, common-cause grouping, dependency suppression, EWMA tagging — false-alarm storms never reach your phone;
 - **Notification-path visualization**: a live data-flow graph makes the whole ingest → routing → channel chain clear at a glance;
@@ -156,7 +156,7 @@ After the password is set for the first time, the "**Setup wizard**" opens autom
 |---|---|---|
 | ① Channel | Pick a type (IM / email / push / SMS — 16 kinds) and fill in the key parameters | A test message is sent automatically after saving to verify connectivity |
 | ② Rule | Create a catch-all "every event → selected channels" rule | Just pick the channels and the optional minimum severity; fine-grained matching is left for the Rules page |
-| ③ Ingest | Generate a push token | The token is shown exactly once, along with a ready-to-copy `curl` example |
+| ③ Ingest | The built-in default token is ready (mibee) | One-click copy of the universal ingest URL; create more tokens with explicit protocol sets — token and URLs are shown once |
 | ④ Self test | One-click test alert | Runs the real ingest → rules → channels → notification center chain, with the round-trip confirmed live over SSE |
 
 - Every step can be **skipped** — the "**Setup progress**" card at the top of the notification center keeps guiding you (it disappears automatically once all four items are set, and can be dismissed manually);
@@ -234,7 +234,7 @@ The settings page has four tabs:
 
   ![AI & budget settings](../images/settings-ai-tab.webp)
 
-- **Ingest & tokens**: five compat-route switches (Alertmanager/PagerDuty/simple JSON/Grafana/Bark), ingest token management (add/remove takes effect immediately), compat robot entries (#86: every token card carries one-click-copy Feishu/WeCom/DingTalk ingest URLs and an optional signature secret — point a sender's "robot webhook" address at Bell to take over its notifications), and the OpenTelemetry export switch;
+- **Ingest & tokens**: ingest token management (add/remove takes effect immediately) — each token ticks its enabled protocols (default: the MiBee envelope only) and the universal ingest URL `/hook/<token>` auto-detects within that set; "Show full URLs" retrieves any token's addresses; Feishu/WeCom/DingTalk fixed entries as the pinned fallback (optional signature secret) and the OpenTelemetry export switch;
 
   ![Ingest & tokens settings](../images/settings-ingest-tab.webp)
 
@@ -310,15 +310,14 @@ The delivery path only learns a channel's health when real alerts flow through i
 
 | Source | Endpoint | Notes |
 |---|---|---|
-| Prometheus / Alertmanager | `POST /api/ingest/alertmanager` | Native Alertmanager webhook JSON; `firing→error/warning`, `resolved` auto-paired |
-| Grafana | `POST /api/ingest/grafana` | Native Grafana alert format |
-| PagerDuty | `POST /api/ingest/pagerduty` | Events API v2 compatible |
-| ntfy / Gotify | `POST /api/ingest/simple` | Simple JSON shape |
-| Bark (iOS) | Swap the original Bark URL for `http://<bell>:9080/{key}/{title}/{body}` | Parameters stay compatible — reuse the existing Bark ecosystem for free |
+| Anything that can POST | `GET/POST /hook/<token>` | **Auto-detects the protocol** (within the token's enabled set): MiBee envelope / Alertmanager / Grafana / PagerDuty / ntfy-Gotify / Bark / Feishu / WeCom / DingTalk; the response mirrors the detected protocol's own envelope |
+| Bark (iOS) | Swap the original Bark URL for `http://<bell>:9080/hook/<token>/{title}/{body}` | Parameters stay compatible — reuse the existing Bark ecosystem for free |
+| Prometheus / Alertmanager / Grafana / PagerDuty / ntfy / Gotify | Same as above (payload unchanged, only the URL changes) | firing/resolved auto-paired |
+| Feishu / WeCom / DingTalk robots | `POST /api/ingest/{feishu,wecom,dingtalk}-bot/<token>` | Fixed-protocol fallback entries |
 | MQTT | Configure `ingest.mqtt` subscribed topics | Messages enter the pipeline |
 | Email (IMAP) | Configure `ingest.email` mailbox polling | Mails from designated senders/recipients become alerts — see [mail-design.md](../en/mail-design.md) |
 
-The compat-endpoint switches live under **Settings → Ingest & tokens**; restart after saving to apply. For the complete fields and adaptation matrix of each endpoint see [ingest-guide.md](ingest-guide.md).
+Compat protocols are ticked per token (Settings → Ingest & tokens → New/Edit token); no restart needed. For the complete fields, the detection rules and the adaptation matrix see [ingest-guide.md](ingest-guide.md).
 
 ### 4.3 Your first pipeline (5 minutes)
 

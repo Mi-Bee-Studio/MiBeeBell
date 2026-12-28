@@ -5,12 +5,15 @@ package seed
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"log/slog"
 	"time"
 
 	"github.com/Mi-Bee-Studio/MiBeeBell/internal/config"
+	"github.com/Mi-Bee-Studio/MiBeeBell/internal/ingest/protocol"
 	"github.com/Mi-Bee-Studio/MiBeeBell/internal/rule"
 	"github.com/Mi-Bee-Studio/MiBeeBell/internal/store"
 )
@@ -73,8 +76,39 @@ func Run(ctx context.Context, db *store.DB, cfg config.Config, logger *slog.Logg
 			logger.Info("seeded ingest token", "name", t.Name, "id", t.ID)
 		}
 	}
+
+	// Built-in default ingest token: a fresh install must offer a
+	// ready-to-use URL speaking the MiBee internal envelope protocol
+	// (docs/api.md §1) — other MiBee products point at it out of the box.
+	// The meta flag makes this exactly-once: deleting the token afterwards
+	// is honored and it never resurrects.
+	if seeded, _, err := db.GetMeta(ctx, defaultTokenFlag); err != nil {
+		return fmt.Errorf("read default-token flag: %w", err)
+	} else if seeded == "" {
+		raw := make([]byte, 18)
+		if _, err := rand.Read(raw); err != nil {
+			return fmt.Errorf("default token: %w", err)
+		}
+		t := &store.IngestToken{
+			Name:          "mibee",
+			Token:         "bell-" + hex.EncodeToString(raw),
+			DefaultSource: "mibee",
+			Protocols:     []string{protocol.Webhook},
+		}
+		if err := db.InsertIngestToken(ctx, t); err != nil {
+			return fmt.Errorf("seed default ingest token: %w", err)
+		}
+		if err := db.SetMeta(ctx, defaultTokenFlag, "1"); err != nil {
+			return fmt.Errorf("write default-token flag: %w", err)
+		}
+		logger.Info("seeded default ingest token", "name", t.Name, "id", t.ID)
+	}
 	return nil
 }
+
+// defaultTokenFlag marks "the built-in mibee token was seeded once" in the
+// meta table, so a user who deletes it is honored.
+const defaultTokenFlag = "seeded_default_token"
 
 func ruleFromSeed(rs config.RuleSeed) (*rule.Rule, error) {
 	cooldown := 5 * time.Minute

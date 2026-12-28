@@ -1,40 +1,44 @@
-// Package grafana parses native Grafana alerting webhook JSON
-// (POST /api/ingest/grafana) so Grafana attaches without configuring an
-// Alertmanager contact (Grafana's sender cannot customize payload or
-// headers — grafana/alerting#134). Covers the unified-alerting shape
-// (receiver/status/alertUid/ruleTitle/evalMatches) and the legacy
-// dashboard-alert shape (ruleName/ruleId/evalMatches/state).
+// Package grafana parses native Grafana alerting webhook JSON so Grafana
+// attaches without configuring an Alertmanager contact (Grafana's sender
+// cannot customize payload or headers — grafana/alerting#134). Covers the
+// unified-alerting shape (receiver/status/alertUid/ruleTitle/evalMatches)
+// and the legacy dashboard-alert shape (ruleName/ruleId/evalMatches/state).
+// Formerly the standalone /api/ingest/grafana endpoint, now a parse library
+// for the universal /hook entry (protocol key "grafana").
 package grafana
 
 import (
 	"encoding/json"
-	"io"
-	"net/http"
 	"strconv"
 	"time"
 
-	"github.com/Mi-Bee-Studio/MiBeeBell/internal/ingest/httpx"
 	"github.com/Mi-Bee-Studio/MiBeeBell/pkg/bellapi"
 )
 
-// Publisher is satisfied by *eventbus.Bus.
-type Publisher interface {
-	Publish(*bellapi.Event)
+// MaxBodyBytes caps a Grafana webhook payload (evalMatches of a big panel
+// can be chatty).
+const MaxBodyBytes = 4 << 20
+
+// Parse decodes a native Grafana webhook body into one normalized event
+// (exported for the universal /hook entry).
+func Parse(raw []byte, node string, now time.Time) (*bellapi.Event, error) {
+	var p payload
+	if err := json.Unmarshal(raw, &p); err != nil {
+		return nil, err
+	}
+	if p.Title == "" && p.RuleTitle == "" && p.RuleName == "" && p.Message == "" {
+		return nil, errEmpty
+	}
+	ev := BuildEvent(now, p)
+	ev.Node = node
+	return ev, nil
 }
 
-const maxBodyBytes = 4 << 20 // evalMatches of a big panel can be chatty
+var errEmpty = errNoContent{}
 
-// Handler serves POST /api/ingest/grafana.
-type Handler struct {
-	bus  Publisher
-	node string
-	now  func() time.Time
-}
+type errNoContent struct{}
 
-// New builds the handler.
-func New(bus Publisher, node string) *Handler {
-	return &Handler{bus: bus, node: node, now: time.Now}
-}
+func (errNoContent) Error() string { return "payload carries no title/rule/message" }
 
 type payload struct {
 	// unified alerting
@@ -165,31 +169,6 @@ func BuildEvent(now time.Time, p payload) *bellapi.Event {
 		ev.RawJSON = string(raw)
 	}
 	return ev
-}
-
-func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost {
-		httpx.Error(w, http.StatusMethodNotAllowed, "method_not_allowed", "POST only")
-		return
-	}
-	body, err := io.ReadAll(io.LimitReader(r.Body, maxBodyBytes))
-	if err != nil {
-		httpx.Error(w, http.StatusBadRequest, "read_body", err.Error())
-		return
-	}
-	var p payload
-	if err := json.Unmarshal(body, &p); err != nil {
-		httpx.Error(w, http.StatusBadRequest, "bad_json", "not a Grafana webhook payload: "+err.Error())
-		return
-	}
-	if p.Title == "" && p.RuleTitle == "" && p.RuleName == "" && p.Message == "" {
-		httpx.Error(w, http.StatusBadRequest, "empty", "payload carries no title/rule/message")
-		return
-	}
-	ev := BuildEvent(h.now(), p)
-	ev.Node = h.node
-	h.bus.Publish(ev)
-	httpx.JSON(w, http.StatusAccepted, map[string]any{"event_id": ev.ID})
 }
 
 func trimFloat(f float64) string {

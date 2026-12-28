@@ -81,11 +81,6 @@ func (h *Handler) settingsTelemetry(w http.ResponseWriter, r *http.Request) {
 }
 
 type ingestDTO struct {
-	Alertmanager bool `json:"alertmanager"`
-	PagerDuty    bool `json:"pagerduty"`
-	Simple       bool `json:"simple"`
-	Grafana      bool `json:"grafana"`
-	BarkCompat   bool `json:"bark_compat"`
 	// informational: the lists stay managed by their own surfaces
 	MQTTBrokers   int `json:"mqtt_brokers"`
 	WebhookTokens int `json:"webhook_tokens"`
@@ -119,10 +114,7 @@ func (h *Handler) settingsIngest(w http.ResponseWriter, r *http.Request) {
 	}
 	mqtt, tokens := h.diskIngest()
 	if r.Method == http.MethodGet {
-		c := h.baseCfg.Ingest
 		writeJSON(w, http.StatusOK, ingestDTO{
-			Alertmanager: c.Alertmanager, PagerDuty: c.PagerDuty, Simple: c.Simple,
-			Grafana: c.Grafana, BarkCompat: c.BarkCompat,
 			MQTTBrokers: len(mqtt), WebhookTokens: len(tokens),
 		})
 		return
@@ -132,8 +124,6 @@ func (h *Handler) settingsIngest(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	next := config.Ingest{
-		Alertmanager: in.Alertmanager, PagerDuty: in.PagerDuty, Simple: in.Simple,
-		Grafana: in.Grafana, BarkCompat: in.BarkCompat,
 		MQTT: mqtt, WebhookTokens: tokens, // disk truth rides along unchanged
 	}
 	if err := config.WriteSections(h.cfgPath, map[string]any{"ingest": next}); err != nil {

@@ -1,26 +1,19 @@
 package grafana
 
 import (
-	"encoding/json"
-	"net/http"
-	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Mi-Bee-Studio/MiBeeBell/pkg/bellapi"
+	"github.com/stretchr/testify/require"
 )
 
-type recorder struct{ events []*bellapi.Event }
-
-func (r *recorder) Publish(ev *bellapi.Event) { r.events = append(r.events, ev) }
-
-func serve(t *testing.T, payload string) (*recorder, *httptest.ResponseRecorder) {
+func parse(t *testing.T, payload string) *bellapi.Event {
 	t.Helper()
-	bus := &recorder{}
-	rec := httptest.NewRecorder()
-	req := httptest.NewRequest(http.MethodPost, "/api/ingest/grafana", strings.NewReader(payload))
-	New(bus, "n").ServeHTTP(rec, req)
-	return bus, rec
+	ev, err := Parse([]byte(payload), "n", time.Unix(0, 0).UTC())
+	require.NoError(t, err)
+	return ev
 }
 
 const unifiedFiring = `{
@@ -39,11 +32,7 @@ const unifiedFiring = `{
 }`
 
 func TestUnifiedFiring(t *testing.T) {
-	bus, rec := serve(t, unifiedFiring)
-	if rec.Code != http.StatusAccepted || len(bus.events) != 1 {
-		t.Fatalf("status=%d events=%d", rec.Code, len(bus.events))
-	}
-	ev := bus.events[0]
+	ev := parse(t, unifiedFiring)
 	if ev.Source != "grafana" || ev.Severity != "critical" {
 		t.Errorf("source/severity = %s/%s", ev.Source, ev.Severity)
 	}
@@ -65,8 +54,7 @@ func TestUnifiedFiring(t *testing.T) {
 }
 
 func TestUnifiedResolvedPairs(t *testing.T) {
-	bus, _ := serve(t, `{"status":"resolved","alertUid":"uid-42","ruleTitle":"High memory","message":"ok"}`)
-	ev := bus.events[0]
+	ev := parse(t, `{"status":"resolved","alertUid":"uid-42","ruleTitle":"High memory","message":"ok"}`)
 	if ev.ResolvedAt == nil {
 		t.Error("resolved must set ResolvedAt")
 	}
@@ -79,12 +67,8 @@ func TestUnifiedResolvedPairs(t *testing.T) {
 }
 
 func TestLegacyDashboardAlert(t *testing.T) {
-	bus, rec := serve(t, `{"title":"Panel alert","ruleId":3,"ruleName":"CPU high","state":"alerting",
+	ev := parse(t, `{"title":"Panel alert","ruleId":3,"ruleName":"CPU high","state":"alerting",
 		"evalMatches":[{"value":9.1,"metric":"cpu"}],"imageUrl":"https://g/img.png"}`)
-	if rec.Code != http.StatusAccepted || len(bus.events) != 1 {
-		t.Fatalf("status=%d", rec.Code)
-	}
-	ev := bus.events[0]
 	if ev.Severity != "error" {
 		t.Errorf("legacy alerting state must map to error, got %s", ev.Severity)
 	}
@@ -115,19 +99,8 @@ func TestSeverityMatrix(t *testing.T) {
 }
 
 func TestValidation(t *testing.T) {
-	_, rec := serve(t, `{"orgId":1}`)
-	if rec.Code != http.StatusBadRequest {
-		t.Fatalf("empty payload must 400, got %d", rec.Code)
-	}
-	_, rec = serve(t, `nope`)
-	if rec.Code != http.StatusBadRequest {
-		t.Fatalf("bad json must 400, got %d", rec.Code)
-	}
-	bus := &recorder{}
-	rec2 := httptest.NewRecorder()
-	New(bus, "n").ServeHTTP(rec2, httptest.NewRequest(http.MethodGet, "/api/ingest/grafana", nil))
-	if rec2.Code != http.StatusMethodNotAllowed {
-		t.Fatalf("GET must 405, got %d", rec2.Code)
-	}
-	_ = json.Marshal
+	_, err := Parse([]byte(`{"orgId":1}`), "n", time.Now())
+	require.Error(t, err, "empty payload must fail")
+	_, err = Parse([]byte(`nope`), "n", time.Now())
+	require.Error(t, err, "bad json must fail")
 }

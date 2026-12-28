@@ -1,40 +1,23 @@
-// Package bark implements the Bark-compatible route (ADR-006/ADR-016):
-// POST|GET /{key}/{title}/{body} and POST /{key} with a JSON body. Existing
-// Bark clients (NAS/Docker scripts) push to MiBeeBell unmodified; the push
-// becomes a normal event (source "bark") that rules route to a bark-type
-// channel or anywhere else. Unknown Bark parameters are passed through as
-// tags, never rejected.
+// Package bark parses the Bark-compatible push shape (ADR-006/ADR-016):
+// path form /{key}/{title}/{body}, query parameters, and the POST JSON
+// body. Existing Bark clients (NAS/Docker scripts) push with a URL swap;
+// the push becomes a normal event that rules route onward. Unknown Bark
+// parameters are passed through as tags, never rejected. Formerly the
+// root-level catch-all endpoint, now a parse library for the universal
+// /hook entry (protocol key "bark").
 package bark
 
 import (
 	"encoding/json"
-	"io"
-	"net/http"
-	"strings"
+	"errors"
+	"net/url"
 	"time"
 
-	"github.com/Mi-Bee-Studio/MiBeeBell/internal/ingest/httpx"
 	"github.com/Mi-Bee-Studio/MiBeeBell/pkg/bellapi"
 )
 
-// Publisher is satisfied by *eventbus.Bus.
-type Publisher interface {
-	Publish(*bellapi.Event)
-}
-
-// Handler serves the Bark-compat root.
-type Handler struct {
-	bus  Publisher
-	node string
-	now  func() time.Time
-}
-
-// New builds the handler.
-func New(bus Publisher, node string) *Handler {
-	return &Handler{bus: bus, node: node, now: time.Now}
-}
-
-const maxBodyBytes = 1 << 20
+// MaxBodyBytes caps a Bark JSON body.
+const MaxBodyBytes = 1 << 20
 
 // Severity maps Bark levels to Bell severities.
 func Severity(level string) string {
@@ -60,26 +43,32 @@ type jsonBody struct {
 	URL   string `json:"url"`
 }
 
-// ServeHTTP expects paths of the form /{key}, /{key}/{title} or
-// /{key}/{title}/{body}; query parameters mirror the Bark API.
-func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	key := strings.Trim(r.URL.Path, "/")
-	if key == "" || strings.HasPrefix(key, "/") {
-		httpx.Error(w, http.StatusNotFound, "not_found", "expected /{key}/{title}/{body}")
-		return
-	}
-	segs := strings.Split(key, "/")
-	key = segs[0]
+// Input carries one Bark-shaped request for Parse (exported for the
+// universal /hook entry): the bark key (on /hook this is the ingest
+// token), the path segments after it ({title}[/{body}]), the query
+// parameters, and the raw POST body (may be empty for the pure path form).
+type Input struct {
+	Key   string
+	Segs  []string
+	Query url.Values
+	Body  []byte
+}
 
+// Parse combines the three Bark transport forms — GET/POST
+// /{key}/{title}/{body}, query parameters, and the POST JSON body — into
+// one normalized event. The key becomes SourceRef (sender identity); the
+// key value itself is deliberately kept out of the tags so the credential
+// never leaks into rendered notifications.
+func Parse(in Input, node string, now time.Time) (*bellapi.Event, error) {
 	title, body := "", ""
-	if len(segs) > 1 {
-		title = segs[1]
+	if len(in.Segs) > 0 {
+		title = in.Segs[0]
 	}
-	if len(segs) > 2 {
-		body = segs[2]
+	if len(in.Segs) > 1 {
+		body = in.Segs[1]
 	}
 
-	q := r.URL.Query()
+	q := in.Query
 	if v := q.Get("title"); v != "" {
 		title = v
 	}
@@ -87,7 +76,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		body = v
 	}
 
-	tags := map[string]string{"bark_key": key}
+	tags := map[string]string{}
 	for _, p := range []string{"sound", "group", "copy", "url", "isArchive", "autoCopy", "badge"} {
 		if v := q.Get(p); v != "" {
 			tags["bark."+p] = v
@@ -95,55 +84,50 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	level := q.Get("level")
 
-	if r.Method == http.MethodPost && (len(segs) == 1 || (title == "" && body == "")) {
-		// single-segment POST: Bark JSON body form
-		raw, err := io.ReadAll(io.LimitReader(r.Body, maxBodyBytes))
-		if err == nil && len(raw) > 0 {
-			var jb jsonBody
-			if err := json.Unmarshal(raw, &jb); err == nil {
-				if jb.Title != "" {
-					title = jb.Title
-				}
-				if jb.Body != "" {
-					body = jb.Body
-				}
-				if jb.Level != "" {
-					level = jb.Level
-				}
-				for _, p := range []struct{ key, val string }{
-					{"bark.sound", jb.Sound}, {"bark.group", jb.Group}, {"bark.copy", jb.Copy}, {"bark.url", jb.URL},
-				} {
-					if p.val != "" {
-						tags[p.key] = p.val
-					}
+	if len(in.Body) > 0 {
+		var jb jsonBody
+		if err := json.Unmarshal(in.Body, &jb); err == nil {
+			if jb.Title != "" {
+				title = jb.Title
+			}
+			if jb.Body != "" {
+				body = jb.Body
+			}
+			if jb.Level != "" {
+				level = jb.Level
+			}
+			for _, p := range []struct{ key, val string }{
+				{"bark.sound", jb.Sound}, {"bark.group", jb.Group}, {"bark.copy", jb.Copy}, {"bark.url", jb.URL},
+			} {
+				if p.val != "" {
+					tags[p.key] = p.val
 				}
 			}
 		}
 	}
 
 	if title == "" && body == "" {
-		httpx.Error(w, http.StatusBadRequest, "missing_fields", "title or body required")
-		return
+		return nil, errMissing
 	}
 	if title == "" {
 		title = "bark"
 	}
 
-	now := h.now()
-	h.bus.Publish(&bellapi.Event{
+	return &bellapi.Event{
 		ID:        bellapi.NewEventID(),
 		Source:    "bark",
-		SourceRef: key,
+		SourceRef: in.Key,
 		Type:      "bark.push",
 		Severity:  Severity(level),
 		Title:     title,
 		Body:      body,
 		Tags:      tags,
-		DedupKey:  bellapi.AutoDedupKey("bark", "bark.push", key),
-		Node:      h.node,
+		DedupKey:  bellapi.AutoDedupKey("bark", "bark.push", in.Key),
+		Node:      node,
 		FiredAt:   now,
 		CreatedAt: now,
-	})
-	// Bark server response shape so existing clients treat it as success.
-	httpx.JSON(w, http.StatusOK, map[string]any{"code": 200, "message": "success", "timestamp": now.UnixMilli()})
+		RawJSON:   string(in.Body),
+	}, nil
 }
+
+var errMissing = errors.New("title or body required")

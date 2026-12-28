@@ -2,26 +2,30 @@
 
 **中文** | [English](en/ingest-guide.md)
 
-> **令牌获取**：通用 webhook 令牌在 Bell 设置页「摄取令牌」管理（或 `POST /api/v1/ingest-tokens`），增删**即时生效**；`config.yaml` 的 `ingest.webhook_tokens` 仅首次启动播种用（ADR-034）。
+> **令牌获取**：摄取令牌在 Bell 设置页「摄取令牌」管理（或 `POST /api/v1/ingest-tokens`），增删**即时生效**。**首装即有内置默认令牌 `mibee`**（只讲 MiBee 内部信封协议），登录后在设置页点「显示完整 URL」即可取回接入地址；`config.yaml` 的 `ingest.webhook_tokens` 仅首次启动播种用（ADR-034）。
 
 > 面向接入方：任何监控/告警系统、脚本、IoT 服务。端点契约细节见 `docs/api.md`（摄取端点自 v0.1 起为**对外稳定契约**：字段只增不改语义）；本文回答"我这套东西怎么接"。
 > 示例地址使用文档保留段 `192.0.2.10`，替换为你的 Bell 实例地址。
 
-## 一、四个摄取入口总览
+## 一、入口总览：一个通用 URL + 一个内部契约 URL
 
 | 入口 | 端点 | 鉴权 | 格式 | 适用 |
 |---|---|---|---|---|
-| **通用 webhook** | `POST /api/ingest/webhook/{token}` | URL 内 token（配置 `ingest.webhook_tokens`，每个 token 绑定一个 `source`） | Bell 信封 JSON | 自研系统、脚本、任何能 POST JSON 的东西 |
-| **Alertmanager 兼容** | `POST /api/ingest/alertmanager` | 无（内网暴露面，需开启 `ingest.alertmanager: true`） | Prometheus Alertmanager webhook 原生 JSON | **Prometheus / Alertmanager / Grafana 零改造** |
-| **PagerDuty Events v2 兼容** | `POST /api/ingest/pagerduty` | 无（需开启 `ingest.pagerduty: true`） | PagerDuty Events API v2 原生 JSON | **一切内置"Send to PagerDuty"的工具**（NetApp/OpenSearch/…）零改造；Opsgenie 迁移落点 |
-| **简单 JSON**（ntfy/Gotify 形） | `POST /api/ingest/simple` | 无（需开启 `ingest.simple: true`） | `{title,message,priority,tags}` 宽容别名 | homelab 桥接生态零改造 |
-| **Grafana 原生** | `POST /api/ingest/grafana` | 无（需开启 `ingest.grafana: true`） | Grafana 统一告警/旧版面板告警双形状 | **Grafana 免配 Alertmanager contact 直连** |
-| **Bark 兼容路由** | `GET/POST /{key}`、`/{key}/{title}/{body}`、`POST /{key}`(JSON) | key 即标识（`ingest.bark_compat: true`） | Bark 参数 | **存量 Bark 生态**（NAS/Docker 通知脚本）零改造迁入 |
-| **MQTT** | `{prefix}/health/+`、`{prefix}/event/+` | broker 账号 | mibee-nvr 主题白名单 | MiBee NVR（生态内专用） |
+| **通用智能入口** | `GET/POST /hook/{token}`（Bark 路径式再加 `/{标题}/{内容}`） | URL 内 token + **按令牌启用的协议集** | 自动识别：MiBee 信封 / Alertmanager / Grafana / PagerDuty / ntfy·Gotify / Bark / 飞书 / 企微 / 钉钉 | **一个 URL 给所有系统**——响应还按协议回写对应信封，发送方的错误处理照常工作 |
+| **MiBee 内部协议** | `POST /api/ingest/webhook/{token}` | URL 内 token | Bell 信封 JSON（纯信封，无识别） | Steward / NVR / 相机等 MiBee 系列的稳定契约；与通用入口对信封载荷等效 |
+| **固定协议入口**（兜底） | `POST /api/ingest/{feishu,wecom,dingtalk}-bot/{token}` | URL 内 token（可配平台签名密钥） | 对应 IM 机器人原生格式 | 极简同形载荷想钉死协议、或按平台分密钥时用 |
+| **源心跳** | `POST /api/ingest/heartbeat/{token}` | URL 内 token | 空 body | dead man's switch（见 §四点五） |
+| MQTT / 邮件 | broker 账号 / IMAP | 见 config | 生态内专用 |
 
-摄取成功 = **202 `{"event_id":...}`**，只代表入总线，不代表已通知（通知结果看通知历史/投递记录）——摄取与分发异步，接口永不因渠道故障 5xx。
+摄取成功 = 入总线（响应按协议回写，Bell 系为 `202 {"event_id":...}`），**不代表已通知**（通知结果看通知历史/投递记录）——摄取与分发异步，接口永不因渠道故障 5xx。
 
-## 二、通用 webhook：Bell 信封契约
+### 通用入口怎么识别
+
+按载荷**特征级联**判定，唯一的不可判定点是企微/钉钉的极简 text/markdown（字节级同形）：按令牌启用集消歧（只启用其一归其一；双启用默认企微并在事件上打 `compat.ambiguous` 标签）；`at`/`link`/`actionCard`/`feedCard` 判钉钉、`news`/`template_card` 判企微、URL 带 `?timestamp=&sign=` 判钉钉加签。
+
+**建令牌时勾选启用协议**（默认只启用 `webhook` = MiBee 信封）——通用 URL 只识别并接受勾选的协议；未启用的协议按该协议自己的信封报错。给 Grafana 的令牌就只勾 grafana，给钉钉加签机器人的令牌勾 dingtalk 并配 `bot_secret`，互不串道。
+
+## 二、MiBee 内部协议：Bell 信封契约
 
 ```bash
 curl -X POST "http://192.0.2.10:9080/api/ingest/webhook/<你的token>" \
@@ -31,6 +35,8 @@ curl -X POST "http://192.0.2.10:9080/api/ingest/webhook/<你的token>" \
        "tags":{"site":"home"},"resolved":false,
        "dedup_key":"myapp/device_lost/cam-livingroom"}'
 ```
+
+同一信封发给 `/hook/{token}` 效果完全一致（信封识别在级联首位，内部发送方永不被误判）。
 
 | 字段 | 必填 | 说明 |
 |---|---|---|
@@ -49,15 +55,17 @@ curl -X POST "http://192.0.2.10:9080/api/ingest/webhook/<你的token>" \
 
 | 系统 | 接法 | 改造成本 |
 |---|---|---|
-| **Prometheus / Alertmanager** | alertmanager.yml 加 `webhook_configs: - url: http://192.0.2.10:9080/api/ingest/alertmanager` | **零改造**（firing/resolved 自动配对） |
-| **Grafana**（统一告警） | Contact point 选 **Alertmanager** 类型指向同一 URL | **零改造** |
-| **任意脚本 / cron / CI** | curl POST 通用 webhook（上文模板；severity 容忍业界同义词 crit/down/fatal/sev1/…） | 一行 |
+| **Prometheus / Alertmanager** | alertmanager.yml 加 `webhook_configs: - url: http://192.0.2.10:9080/hook/<token>` | **零改造**（firing/resolved 自动配对） |
+| **Grafana**（统一告警） | Contact point 类型选 **webhook** 指向 `/hook/<token>`（或选 Alertmanager 类型——同形载荷归 Alertmanager 解码，效果一致） | **零改造** |
+| **一切内置 "Send to PagerDuty" 的工具** | 把 PD URL 换成 `http://192.0.2.10:9080/hook/<token>` | 改个 URL（`trigger/resolve` 经 `dedup_key` 自动配对，`acknowledge` 记 info 不打扰） |
+| **ntfy / Gotify 桥** | ntfy JSON（含 `topic`）或 Gotify（`title/message/priority`）POST 到 `/hook/<token>`；ntfy 头模式（纯文本 + `X-Title` 等头）同样受理 | 改个 URL |
+| **Bark 存量脚本** | 把原 `api.day.app/yourkey` 换成 `http://192.0.2.10:9080/hook/<令牌>`（`yourkey` = 你的 Bell 令牌） | 改个 URL |
+| **发往飞书/企微/钉钉群机器人的存量脚本** | 把机器人 webhook 换成对应固定入口（或直接发 `/hook/<token>`——响应仍按平台信封回写） | 改个 URL；钉钉加签模式配 `bot_secret` |
+| **任意脚本 / cron / CI** | curl POST 信封（上文模板；severity 容忍 crit/down/fatal/sev1/… 同义词） | 一行 |
 | **Zabbix 6+** | 部署 `deploy/zabbix/`（官方 media 脚本，Zabbix 侧打包） | 一次配置 |
-| **Bark 生态存量脚本** | 把原 `api.day.app/yourkey` 换成 `http://192.0.2.10:9080/yourkey` | 改个域名 |
-| **Zabbix / PRTG / Uptime Kuma / 企业微信机器人格式等** | 薄适配层：脚本/中间件把各家 JSON 映射成 Bell 信封再 POST 通用 webhook | 一个十几行的转换脚本（字段映射：各家 severity/title/body → 信封三件套 + dedup_key） |
-| **syslog / SNMP trap / 邮件解析** | 同上，先落转换层 | 同上 |
+| **Uptime Kuma / PRTG / syslog / SNMP trap** | 薄适配层映射成信封再 POST | 一个十几行的转换脚本 |
 
-> 适配层不需要部署在 Bell 旁——任何能同时访问源系统和 Bell 的机器均可；Bell 只认到达的信封。
+> 适配层不需要部署在 Bell 旁——任何能同时访问源系统和 Bell 的机器均可；Bell 只认到达的载荷。
 
 ### 薄适配示例（Uptime Kuma → Bell，Python 十行）
 
@@ -82,7 +90,8 @@ def handler(payload):  # 挂在任意小服务/云函数上
 curl http://192.0.2.10:9080/healthz                       # 存活
 # 事件是否入库：登录后
 curl -H "Authorization: Bearer $TOKEN" "http://192.0.2.10:9080/api/v1/events?source=<你的source>&limit=5"
-# 令牌错了 → 404；格式错（如 severity 越界）→ 400；进去了但没通知 → 查规则是否匹配该 source/type
+# 令牌错了 → 404；格式错（如 severity 越界）→ 400；协议未启用 → 403（IM 机器人信封内报错）
+# 进去了但没通知 → 查规则是否匹配该 source/type
 ```
 
 管理端日志（fnOS 部署）：`/var/log/apps/mibee-bell.log`。
@@ -103,32 +112,9 @@ curl -H "Authorization: Bearer $TOKEN" "http://192.0.2.10:9080/api/v1/events?sou
 
 判读：`404` = 令牌写错；`429` = 打点过频（>0.5/s）；通知中心搜 `heartbeat` 看历史超时。
 
-## 五、PagerDuty v2 端点要点
+## 五、v0.2.x → v0.3 迁移（breaking）
 
-`POST /api/ingest/pagerduty`（`ingest.pagerduty: true` 开启），载荷形状对齐
-`events.pagerduty.com/v2/enqueue`：
-
-- `event_action`：`trigger` → 告警；`resolve` → 恢复（与 trigger 同
-  `dedup_key` 自动配对）；`acknowledge` → 记为 info 级、带 `pd_action` 标签
-  （可见但不打扰）
-- `payload.severity` 四级词汇与 Bell 一致直映射；`payload.summary/source` →
-  标题/SourceRef；`payload.custom_details` 浅层展开为 `pd_detail_*` 标签；
-  `images[0].src` → `snapshot_url`
-- 响应 202 带 PD 兼容的 `{"status":"success","dedup_key":...}`
-- Bell 侧 `source` 固定为 `pagerduty`（路由/静默/隔离按 source 分域）
-
-## 六、简单 JSON 端点要点
-
-`POST /api/ingest/simple`（`ingest.simple: true` 开启）。字段宽容：正文取
-`message`/`body`/`text` 之一，`title` 缺省 "notification"；severity 优先级 =
-显式 `severity` > `tags` 中的级别词（ntfy 惯例）> `priority`（数字 0-3→info、
-4-6→warning、7-10→critical；或字符串 low/default/high/urgent/max）> info。
-`topic`（ntfy 惯例）可作 `source_ref` 载体。`source` 固定为 `simple`。
-
-## 七、Grafana 端点要点
-
-`POST /api/ingest/grafana`（`ingest.grafana: true` 开启）。统一告警形状
-（`status: firing|resolved` + `alertUid`）与旧版面板告警形状（`state:
-alerting|ok` + `ruleId`）都认：`ruleTags.severity` 优先，缺省 firing→error、
-no_data/execution_error→warning、其余→info；`imageUrl` → `snapshot_url`；
-firing/resolved 经 `alertUid`（或 ruleId）配对。`source` 固定为 `grafana`。
+- 五个免鉴权全局端点**已删除**：`POST /api/ingest/{alertmanager,pagerduty,simple,grafana}`、根路径 Bark 路由——一律改发 `/hook/{token}`（对应协议在该令牌上启用即可，载荷与响应形状完全不变）
+- `config.yaml` 的 `ingest.{alertmanager,pagerduty,simple,grafana,bark_compat}` 开关键失效（忽略不报错）
+- Bark 存量脚本：`api.day.app/<key>/...` → `http://<bell>/hook/<令牌>/...`
+- 令牌协议集：升级时存量令牌自动回填为全协议（行为不变）；新令牌默认只启用 `webhook`
