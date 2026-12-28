@@ -87,11 +87,14 @@ func TestDecodeRejections(t *testing.T) {
 	assert.True(t, errors.Is(err, err))
 }
 
+// signBody is the fixed payload every sign test signs over.
+const signBody = `{"msg_type":"text","content":{"text":"signed hello"}}`
+
 // larkSign computes the platform's X-Lark-Signature the way a sender does:
 // base64(HMAC-SHA256(timestamp+"\n"+nonce+"\n"+body, secret)).
-func larkSign(secret, ts, nonce, body string) string {
+func larkSign(secret, ts, nonce string) string {
 	mac := hmac.New(sha256.New, []byte(secret))
-	mac.Write([]byte(ts + "\n" + nonce + "\n" + body))
+	mac.Write([]byte(ts + "\n" + nonce + "\n" + signBody))
 	return base64.StdEncoding.EncodeToString(mac.Sum(nil))
 }
 
@@ -103,8 +106,8 @@ func signHeaders(ts, nonce, sig string) map[string]string {
 	}
 }
 
-func requestWith(headers map[string]string, body string) *http.Request {
-	req, _ := http.NewRequest(http.MethodPost, "/hook/tok", strings.NewReader(body))
+func requestWith(headers map[string]string) *http.Request {
+	req, _ := http.NewRequest(http.MethodPost, "/hook/tok", strings.NewReader(signBody))
 	for k, v := range headers {
 		req.Header.Set(k, v)
 	}
@@ -114,39 +117,38 @@ func requestWith(headers map[string]string, body string) *http.Request {
 func TestVerifySignHeaders(t *testing.T) {
 	secret := "SECfeishu1"
 	now := time.Now()
-	body := `{"msg_type":"text","content":{"text":"signed hello"}}`
 	ts := now.UnixMilli()
 	nonce := "n-1"
-	good := signHeaders(strconv.FormatInt(ts, 10), nonce, larkSign(secret, strconv.FormatInt(ts, 10), nonce, body))
+	good := signHeaders(strconv.FormatInt(ts, 10), nonce, larkSign(secret, strconv.FormatInt(ts, 10), nonce))
 
-	assert.True(t, VerifySignHeaders(secret, requestWith(good, body), []byte(body), now),
+	assert.True(t, VerifySignHeaders(secret, requestWith(good), []byte(signBody), now),
 		"correct sign accepted")
 
 	// wrong secret → rejected
-	bad := signHeaders(strconv.FormatInt(ts, 10), nonce, larkSign("other-secret", strconv.FormatInt(ts, 10), nonce, body))
-	assert.False(t, VerifySignHeaders(secret, requestWith(bad, body), []byte(body), now))
+	bad := signHeaders(strconv.FormatInt(ts, 10), nonce, larkSign("other-secret", strconv.FormatInt(ts, 10), nonce))
+	assert.False(t, VerifySignHeaders(secret, requestWith(bad), []byte(signBody), now))
 
 	// missing headers with a secret configured → rejected (loose mode is
 	// decided by the caller: no secret = no check)
-	assert.False(t, VerifySignHeaders(secret, requestWith(nil, body), []byte(body), now))
+	assert.False(t, VerifySignHeaders(secret, requestWith(nil), []byte(signBody), now))
 
 	// unparseable timestamp → rejected
-	assert.False(t, VerifySignHeaders(secret, requestWith(signHeaders("abc", nonce, "sig"), body), []byte(body), now))
+	assert.False(t, VerifySignHeaders(secret, requestWith(signHeaders("abc", nonce, "sig")), []byte(signBody), now))
 
 	// seconds-epoch timestamp (Feishu's historical format) accepted
 	secs := now.Unix()
-	secSign := larkSign(secret, strconv.FormatInt(secs, 10), "n-9", body)
+	secSign := larkSign(secret, strconv.FormatInt(secs, 10), "n-9")
 	assert.True(t, VerifySignHeaders(secret,
-		requestWith(signHeaders(strconv.FormatInt(secs, 10), "n-9", secSign), body),
-		[]byte(body), now), "seconds-epoch timestamp accepted")
+		requestWith(signHeaders(strconv.FormatInt(secs, 10), "n-9", secSign)),
+		[]byte(signBody), now), "seconds-epoch timestamp accepted")
 
 	// replay window: a 6-minute-old timestamp is rejected even with a valid sign
 	old := now.Add(-6 * time.Minute)
 	oldMs := old.UnixMilli()
-	oldSign := larkSign(secret, strconv.FormatInt(oldMs, 10), "n-2", body)
+	oldSign := larkSign(secret, strconv.FormatInt(oldMs, 10), "n-2")
 	assert.False(t, VerifySignHeaders(secret,
-		requestWith(signHeaders(strconv.FormatInt(oldMs, 10), "n-2", oldSign), body),
-		[]byte(body), now), "stale timestamp rejected")
+		requestWith(signHeaders(strconv.FormatInt(oldMs, 10), "n-2", oldSign)),
+		[]byte(signBody), now), "stale timestamp rejected")
 }
 
 func TestWriteEnvelope(t *testing.T) {
