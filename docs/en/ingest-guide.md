@@ -12,7 +12,6 @@
 |---|---|---|---|---|
 | **Universal smart entry** | `GET/POST /hook/{token}` (Bark path form adds `/{title}/{body}`) | Token in the URL + **the token's enabled protocol set** | Auto-detected: MiBee envelope / Alertmanager / Grafana / PagerDuty / ntfy·Gotify / Bark / Feishu / WeCom / DingTalk | **One URL for every system** — responses are even written back in the detected protocol's own envelope, so senders' existing error handling keeps working |
 | **MiBee internal protocol** | `POST /api/ingest/webhook/{token}` | Token in the URL | Bell envelope JSON (envelope only, no detection) | The stable contract for Steward / NVR / cameras and other MiBee-series devices; equivalent to the universal entry for envelope payloads |
-| **Fixed protocol entries** (fallback) | `POST /api/ingest/{feishu,wecom,dingtalk}-bot/{token}` | Token in the URL (optional platform-signature secret) | The matching IM robot's native format | When you need to pin the protocol (byte-identical minimal payloads) or keep per-platform secrets apart |
 | **Source heartbeat** | `POST /api/ingest/heartbeat/{token}` | Token in the URL | Empty body | Dead man's switch (see §4.5) |
 | MQTT / email | Broker account / IMAP | See config | In-ecosystem only | |
 
@@ -20,9 +19,9 @@ A successful ingest = the event entered the bus (the response is written back pe
 
 ### How the universal entry detects
 
-Payloads are classified by a **feature cascade**. The one irreducible ambiguity is the WeCom/DingTalk minimal text/markdown payload (byte-identical): resolved via the token's enabled set (only one enabled = that one; both = WeCom by default, tagged `compat.ambiguous` on the event); `at`/`link`/`actionCard`/`feedCard` = DingTalk, `news`/`template_card` = WeCom, and DingTalk sign-mode query params (`?timestamp=&sign=`) mark DingTalk too.
+Payloads are classified by a **feature cascade**. Seven protocols (MiBee envelope / Alertmanager / Grafana / PagerDuty / ntfy·Gotify / Bark / Feishu) never collide in feature detection and can all be enabled together on one URL — they render as **lit-up multi-select tags** when creating a token. The one exception is WeCom/DingTalk: their minimal text/markdown payloads are byte-identical and cannot share one URL without ambiguity, so the UI offers them as a **radio pair** (pick one, or neither). Legacy upgraded tokens that enabled both resolve by the WeCom default with a `compat.ambiguous` tag on the event, and converge as soon as the token is edited and saved. `at`/`link`/`actionCard`/`feedCard` = DingTalk, `news`/`template_card` = WeCom, and DingTalk sign-mode query params (`?timestamp=&sign=`) mark DingTalk too.
 
-**Pick the enabled protocols when creating a token** (default: `webhook` only = the MiBee envelope) — the universal URL recognizes and accepts only the checked protocols; a disabled protocol is rejected in that protocol's own envelope. Give a Grafana token just grafana; give a DingTalk sign-mode robot a dingtalk-enabled token with a `bot_secret` — no cross-talk.
+A disabled protocol is rejected in that protocol's own envelope (`protocol_disabled`). Give a Grafana token just grafana; give a DingTalk sign-mode robot a dingtalk-picked token with a `bot_secret` — no cross-talk. **DingTalk sign-mode senders**: tools usually append `&timestamp=…&sign=…` to the URL, so set the robot webhook to `/hook/{token}?` (with the trailing `?`) — only then do the appended parameters land in the query and get verified.
 
 ## 2. The MiBee internal protocol: the Bell envelope contract
 
@@ -59,7 +58,7 @@ Sending the same envelope to `/hook/{token}` behaves identically (the envelope s
 | **Any tool with a built-in "Send to PagerDuty" option** | Swap the PD URL for `http://192.0.2.10:9080/hook/<token>` | Just change the URL (`trigger`/`resolve` auto-pair on `dedup_key`; `acknowledge` records info without noise) |
 | **ntfy / Gotify bridges** | POST ntfy JSON (with `topic`) or Gotify (`title/message/priority`) to `/hook/<token>`; ntfy header mode (plain text + `X-Title`-style headers) is accepted too | Just change the URL |
 | **Existing Bark-ecosystem scripts** | Swap the old `api.day.app/yourkey` for `http://192.0.2.10:9080/hook/<token>` (`yourkey` = your Bell token) | Just change the URL |
-| **Existing scripts targeting Feishu/WeCom/DingTalk group robots** | Swap the robot webhook for the matching fixed entry (or straight to `/hook/<token>` — responses still mirror the platform envelope) | Just change the URL; configure `bot_secret` for DingTalk sign mode |
+| **Existing scripts targeting Feishu/WeCom/DingTalk group robots** | Swap the robot webhook for `/hook/<token>` (responses still mirror the platform envelope; trailing `?` for DingTalk sign mode) | Just change the URL; configure `bot_secret` for DingTalk sign mode |
 | **Any script / cron / CI** | curl POST the envelope (template above; severity tolerates industry synonyms crit/down/fatal/sev1/…) | One line |
 | **Zabbix 6+** | Deploy `deploy/zabbix/` (official media-type script, packaged on the Zabbix side) | One-time setup |
 | **Uptime Kuma / PRTG / syslog / SNMP trap** | Thin adapter layer mapping into the envelope, then POST | A ten-ish-line conversion script |
@@ -142,7 +141,7 @@ defaults to `grafana` unless the token binds one.
 
 ## 8. v0.2.x → v0.3 migration (breaking)
 
-- The five unauthenticated global endpoints are **removed**: `POST /api/ingest/{alertmanager,pagerduty,simple,grafana}` and the root Bark route — repoint everything at `/hook/{token}` (enable the matching protocol on that token; payload and response shapes are unchanged)
+- The five unauthenticated global endpoints and the three fixed robot routes are **removed**: `POST /api/ingest/{alertmanager,pagerduty,simple,grafana}`, the root Bark route, and `/api/ingest/{feishu,wecom,dingtalk}-bot/{token}` — repoint everything at `/hook/{token}` (enable the matching protocol on that token; payload and response shapes are unchanged)
 - The `config.yaml` switches `ingest.{alertmanager,pagerduty,simple,grafana,bark_compat}` no longer exist (ignored without error)
 - Existing Bark scripts: `api.day.app/<key>/...` → `http://<bell>/hook/<token>/...`
 - Token protocol sets: existing tokens are backfilled to ALL protocols on upgrade (behavior unchanged); new tokens default to `webhook` only

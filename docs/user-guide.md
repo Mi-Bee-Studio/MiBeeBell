@@ -233,7 +233,7 @@ mibee-bell service uninstall
 
   ![AI 与预算设置](images/settings-ai-tab.webp)
 
-- **接入与令牌**：摄取令牌管理（增删即时生效）——每个令牌勾选启用协议（默认仅 MiBee 信封），通用接入 URL `/hook/<令牌>` 自动识别解码；「显示完整 URL」可取回任意令牌的接入地址；飞书/企微/钉钉固定协议入口兜底（可选签名密钥）、OpenTelemetry 导出开关；
+- **接入与令牌**：摄取令牌管理（增删即时生效）——每个令牌勾选启用协议（默认仅 MiBee 信封），通用接入 URL `/hook/<令牌>` 自动识别解码；「显示完整 URL」可取回任意令牌的接入地址；协议按可共存性分组选择（七协议多点亮标签，企微/钉钉同形对单选二一，可选签名密钥）、OpenTelemetry 导出开关；
 
   ![接入与令牌设置](images/settings-ingest-tab.webp)
 
@@ -306,7 +306,6 @@ curl -X POST http://<bell>:9080/api/ingest/webhook/<令牌> \
 | 一切能 POST 的系统 | `GET/POST /hook/<令牌>` | **自动识别协议**（按令牌启用的集合）：MiBee 信封 / Alertmanager / Grafana / PagerDuty / ntfy-Gotify / Bark / 飞书 / 企微 / 钉钉；响应按协议回写对应信封 |
 | Bark（iOS） | 把原 Bark 地址换成 `http://<bell>:9080/hook/<令牌>/{标题}/{内容}` | 参数原样兼容，白嫖存量 Bark 生态 |
 | Prometheus / Alertmanager / Grafana / PagerDuty / ntfy / Gotify | 同上（原载荷不变，只换 URL） | firing/resolved 自动配对 |
-| 飞书 / 企微 / 钉钉机器人 | `POST /api/ingest/{feishu,wecom,dingtalk}-bot/<令牌>` | 固定协议兜底入口 |
 | MQTT | 配置 `ingest.mqtt` 订阅主题 | 消息进管道 |
 | 邮箱（IMAP） | 配置 `ingest.email` 轮询邮箱 | 指定收发信人的邮件变告警，见 [mail-design.md](mail-design.md) |
 

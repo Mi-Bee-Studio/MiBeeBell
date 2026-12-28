@@ -1,14 +1,14 @@
-// Package feishubot implements the Feishu (飞书) custom-robot compatible
-// route (#86): POST /api/ingest/feishu-bot/{token} accepts the payload that
-// external systems natively send to a Feishu custom robot webhook
-// (open.feishu.cn/open-apis/bot/v2/hook/...). Repointing an existing sender
-// at MiBeeBell is a URL swap; the Feishu response envelope ({"code":..,
-// "msg":..}) is mirrored so senders' existing error handling keeps working.
+// Package feishubot decodes the Feishu (飞书) custom-robot payload format —
+// what external systems natively send to a Feishu custom robot webhook
+// (open.feishu.cn/open-apis/bot/v2/hook/...): msg_type text / post rich
+// text / interactive cards. The universal /hook entry routes feishu-shaped
+// payloads here and mirrors the Feishu response envelope ({"code":..,
+// "msg":..}) so repointed senders' existing error handling keeps working.
 //
 // Signature security mode: Feishu senders configured with a secret add the
 // X-Lark-Request-Timestamp / X-Lark-Request-Nonce headers and
 // X-Lark-Signature = base64(HMAC-SHA256(timestamp+"\n"+nonce+"\n"+body,
-// secret)). When the entry carries a bot_secret, this route verifies
+// secret)). When the ingest token carries a bot_secret, the hook verifies
 // exactly that construction (constant-time compare) and answers code 9498
 // (the platform's own "sign match fail" code) on mismatch.
 package feishubot
@@ -18,8 +18,6 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
-	"errors"
-	"io"
 	"net/http"
 	"strconv"
 	"strings"
@@ -29,18 +27,6 @@ import (
 	"github.com/Mi-Bee-Studio/MiBeeBell/internal/metrics"
 )
 
-// Handler serves the Feishu custom-robot compatible root.
-type Handler struct {
-	mount botcompat.Mount
-}
-
-// New builds the handler.
-func New(entries botcompat.EntrySource, bus botcompat.Publisher, node string) *Handler {
-	return &Handler{mount: botcompat.Mount{
-		Entries: entries, Bus: bus, Node: node, Limit: botcompat.NewLimiter(), Now: time.Now,
-	}}
-}
-
 // feishu envelope codes mirror the platform API.
 const (
 	codeOK          = 0
@@ -48,6 +34,10 @@ const (
 	codeBadMsgType  = 900002 // platform-adjacent: unsupported msg_type
 	codeBadSign     = 9498   // platform: sign match fail
 )
+
+// CodeBadSign exposes the platform's sign-mismatch code for callers that
+// reject unsigned/signed-wrong payloads in the feishu envelope.
+const CodeBadSign = codeBadSign
 
 type payload struct {
 	MsgType string `json:"msg_type"`
@@ -110,8 +100,8 @@ func WriteEnvelope(w http.ResponseWriter, code int, msg string) {
 	_ = json.NewEncoder(w).Encode(envelope{Code: code, Msg: msg})
 }
 
-// Decode extracts title/body/tags from a Feishu robot payload (exported for
-// the universal /hook entry). Payload-level problems return a
+// Decode extracts title/body/tags from a Feishu robot payload (used by the
+// universal /hook entry). Payload-level problems return a
 // *botcompat.PayloadError carrying the platform envelope code.
 func Decode(raw []byte) (string, string, map[string]string, error) {
 	var p payload
@@ -180,50 +170,9 @@ func Decode(raw []byte) (string, string, map[string]string, error) {
 	return title, text, tags, nil
 }
 
-// DecodeJSONErr reports whether err is a decode failure caused by an
-// unparseable body (as opposed to a bad msg_type), so callers can pick the
-// envelope code without knowing the platform's numbering.
-func DecodeJSONErr(err error) bool {
-	var pe *botcompat.PayloadError
-	return errors.As(err, &pe) && pe.Code == codeInvalidJSON
-}
-
-// ServeHTTP answers POST /api/ingest/feishu-bot/{token}.
-func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	token, ok := h.mount.Gate(w, r, "feishu-bot")
-	if !ok {
-		return
-	}
-	_, botSecret, _ := h.mount.Entries.Entry(token)
-	raw, err := io.ReadAll(io.LimitReader(r.Body, botcompat.MaxBodyBytes))
-	if err != nil {
-		WriteEnvelope(w, codeInvalidJSON, "read body: "+err.Error())
-		return
-	}
-	if botSecret != "" && !VerifySignHeaders(botSecret, r, raw, h.mount.Now()) {
-		metrics.IngestRejected.WithLabelValues("feishu_bad_sign").Inc()
-		WriteEnvelope(w, codeBadSign, "invalid sign")
-		return
-	}
-	title, text, tags, err := Decode(raw)
-	if err != nil {
-		var pe *botcompat.PayloadError
-		if errors.As(err, &pe) {
-			WriteEnvelope(w, pe.Code, pe.Message)
-			return
-		}
-		WriteEnvelope(w, codeInvalidJSON, err.Error())
-		return
-	}
-	source := h.sourceFor(token)
-	ev := h.mount.NewEvent(source, "compat.message", title, text, tags, string(raw))
-	h.mount.Bus.Publish(ev)
-	WriteEnvelope(w, codeOK, "success")
-}
-
 // VerifySignHeaders verifies the Lark signature trio (X-Lark-Request-
 // Timestamp / -Nonce / -Signature = base64(HMAC-SHA256(ts+"\n"+nonce+"\n"+
-// body, secret))) against secret; exported for the universal /hook entry.
+// body, secret))) against secret; used by the universal /hook entry.
 func VerifySignHeaders(secret string, r *http.Request, body []byte, now time.Time) bool {
 	ts := r.Header.Get("X-Lark-Request-Timestamp")
 	nonce := r.Header.Get("X-Lark-Request-Nonce")
@@ -249,12 +198,4 @@ func VerifySignHeaders(secret string, r *http.Request, body []byte, now time.Tim
 	mac.Write(body)
 	want := base64.StdEncoding.EncodeToString(mac.Sum(nil))
 	return hmac.Equal([]byte(want), []byte(sig))
-}
-
-func (h *Handler) sourceFor(token string) string {
-	source, _, known := h.mount.Entries.Entry(token)
-	if !known || source == "" {
-		return "feishu-bot"
-	}
-	return source
 }

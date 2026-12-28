@@ -289,7 +289,7 @@ func (h *Handler) post(w http.ResponseWriter, r *http.Request, token string, ent
 	case protocol.Feishu:
 		if entry.BotSecret != "" && !feishubot.VerifySignHeaders(entry.BotSecret, r, raw, h.now()) {
 			metrics.IngestRejected.WithLabelValues("feishu_bad_sign").Inc()
-			feishubot.WriteEnvelope(w, codeFeishuBadSign, "invalid sign")
+			feishubot.WriteEnvelope(w, feishubot.CodeBadSign, "invalid sign")
 			return
 		}
 		title, text, tags, err := feishubot.Decode(raw)
@@ -453,17 +453,14 @@ func (h *Handler) rejectDisabled(w http.ResponseWriter, proto string) {
 	case protocol.Feishu:
 		feishubot.WriteEnvelope(w, 900002, "feishu protocol not enabled for this token")
 	case protocol.WeCom:
-		wecombot.WriteEnvelope(w, 40008, "wecom protocol not enabled for this token")
+		wecombot.WriteEnvelope(w, wecombot.CodeBadMsgType, "wecom protocol not enabled for this token")
 	case protocol.DingTalk:
-		dingtalkbot.WriteEnvelope(w, 400010, "dingtalk protocol not enabled for this token")
+		dingtalkbot.WriteEnvelope(w, dingtalkbot.CodeBadMsgType, "dingtalk protocol not enabled for this token")
 	default:
 		httpx.Error(w, http.StatusForbidden, "protocol_disabled",
 			proto+" protocol not enabled for this token")
 	}
 }
-
-// codeFeishuBadSign is the platform's "sign match fail" code.
-const codeFeishuBadSign = 9498
 
 // payloadErr writes a botcompat.PayloadError in the detected protocol's own
 // envelope so repointed senders' error handling keeps working.

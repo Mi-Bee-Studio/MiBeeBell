@@ -44,14 +44,11 @@ import (
 	"github.com/Mi-Bee-Studio/MiBeeBell/internal/eventbus"
 	"github.com/Mi-Bee-Studio/MiBeeBell/internal/federation"
 	"github.com/Mi-Bee-Studio/MiBeeBell/internal/heartbeat"
-	"github.com/Mi-Bee-Studio/MiBeeBell/internal/ingest/dingtalkbot"
 	"github.com/Mi-Bee-Studio/MiBeeBell/internal/ingest/email"
-	"github.com/Mi-Bee-Studio/MiBeeBell/internal/ingest/feishubot"
 	beat "github.com/Mi-Bee-Studio/MiBeeBell/internal/ingest/heartbeat"
 	"github.com/Mi-Bee-Studio/MiBeeBell/internal/ingest/hook"
 	"github.com/Mi-Bee-Studio/MiBeeBell/internal/ingest/mqtt"
 	"github.com/Mi-Bee-Studio/MiBeeBell/internal/ingest/webhook"
-	"github.com/Mi-Bee-Studio/MiBeeBell/internal/ingest/wecombot"
 	"github.com/Mi-Bee-Studio/MiBeeBell/internal/mesh"
 	"github.com/Mi-Bee-Studio/MiBeeBell/internal/metrics"
 	"github.com/Mi-Bee-Studio/MiBeeBell/internal/pipeline"
@@ -638,13 +635,6 @@ func runServe(args []string) int {
 		logger.Info("ingest tokens loaded", "count", len(entries))
 	}
 	mux.Handle("/api/ingest/webhook/", webhook.New(tokReg, bus, node))
-	// Compat robot routes (#86): the platform-shaped endpoints external
-	// systems natively point at (their "send to robot" URL swap). Same
-	// entries as the webhook path; platform protocols do the parsing and
-	// answer in their own response envelope.
-	mux.Handle("/api/ingest/feishu-bot/", feishubot.New(tokReg, bus, node))
-	mux.Handle("/api/ingest/wecom-bot/", wecombot.New(tokReg, bus, node))
-	mux.Handle("/api/ingest/dingtalk-bot/", dingtalkbot.New(tokReg, bus, node))
 	// Universal hook entry: /hook/{token} feature-detects the payload
 	// shape (Bell envelope, Alertmanager, Grafana, PagerDuty, ntfy/Gotify,
 	// Bark, feishu/wecom/dingtalk robots) and answers in that protocol's

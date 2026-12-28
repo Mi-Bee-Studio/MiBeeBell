@@ -234,7 +234,7 @@ The settings page has four tabs:
 
   ![AI & budget settings](../images/settings-ai-tab.webp)
 
-- **Ingest & tokens**: ingest token management (add/remove takes effect immediately) — each token ticks its enabled protocols (default: the MiBee envelope only) and the universal ingest URL `/hook/<token>` auto-detects within that set; "Show full URLs" retrieves any token's addresses; Feishu/WeCom/DingTalk fixed entries as the pinned fallback (optional signature secret) and the OpenTelemetry export switch;
+- **Ingest & tokens**: ingest token management (add/remove takes effect immediately) — each token ticks its enabled protocols (default: the MiBee envelope only) and the universal ingest URL `/hook/<token>` auto-detects within that set; "Show full URLs" retrieves any token's addresses; protocols are grouped by coexistence when picked (seven as lit multi-select tags, the WeCom/DingTalk identical pair as a radio; optional signature secret) and the OpenTelemetry export switch;
 
   ![Ingest & tokens settings](../images/settings-ingest-tab.webp)
 
@@ -313,7 +313,6 @@ The delivery path only learns a channel's health when real alerts flow through i
 | Anything that can POST | `GET/POST /hook/<token>` | **Auto-detects the protocol** (within the token's enabled set): MiBee envelope / Alertmanager / Grafana / PagerDuty / ntfy-Gotify / Bark / Feishu / WeCom / DingTalk; the response mirrors the detected protocol's own envelope |
 | Bark (iOS) | Swap the original Bark URL for `http://<bell>:9080/hook/<token>/{title}/{body}` | Parameters stay compatible — reuse the existing Bark ecosystem for free |
 | Prometheus / Alertmanager / Grafana / PagerDuty / ntfy / Gotify | Same as above (payload unchanged, only the URL changes) | firing/resolved auto-paired |
-| Feishu / WeCom / DingTalk robots | `POST /api/ingest/{feishu,wecom,dingtalk}-bot/<token>` | Fixed-protocol fallback entries |
 | MQTT | Configure `ingest.mqtt` subscribed topics | Messages enter the pipeline |
 | Email (IMAP) | Configure `ingest.email` mailbox polling | Mails from designated senders/recipients become alerts — see [mail-design.md](../en/mail-design.md) |
 
