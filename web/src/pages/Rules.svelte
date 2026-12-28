@@ -50,7 +50,7 @@
       Name: '', Match: { source: '', type: '', severity_gte: '', expr: '' }, TagsText: '',
       Channels: [], CooldownSeconds: 300, DedupSeconds: 60,
       EscalateAfterSeconds: 0, EscalateTo: [], EscalationChannels: [],
-      PersistFilter: 0, NotifyResolved: false, Enabled: true, Priority: 100,
+      PersistFilter: 1, NotifyResolved: false, Enabled: true, Priority: 100,
     };
   }
 
@@ -403,7 +403,12 @@
         <label class="lbl" for="lf11">{t(lang, 'escalateAfter')}</label>
         <input id="lf11" type="number" bind:value={editing.EscalateAfterSeconds} min="0" />
       </div>
+      <div>
+        <label class="lbl" for="lf12">{t(lang, 'persistFilter')}</label>
+        <input id="lf12" type="number" bind:value={editing.PersistFilter} min="1" />
+      </div>
     </div>
+    <p class="hint">{t(lang, 'persistFilterHint')}</p>
 
     {#if editing.EscalateAfterSeconds > 0}
       <p class="lbl" id="lbl-esc-ch">{t(lang, 'escalateAfter')} → ?</p>
