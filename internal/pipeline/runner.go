@@ -22,7 +22,7 @@ import (
 // built-in gates — see docs/extensibility.md §3).
 var (
 	defaultPreRoute    = []string{"ewma_tagger"}
-	defaultPostRoute   = []string{"silence", "persist_filter", "dedup", "cooldown"}
+	defaultPostRoute   = []string{"silence", "inhibition", "persist_filter", "dedup", "cooldown"}
 	defaultPreDispatch = []string{"simagg", "common_cause", "dependency_suppress", "enrich"}
 )
 
@@ -122,11 +122,14 @@ func NewRunner(cfg Config) *Runner {
 	// enumerates them for /api/v1/extensions; lookups prefer local ones so
 	// multiple runners with different clocks coexist in tests).
 	silenceGate := newSilenceGate(silences, logger, clock)
+	silenceGate.db = cfg.Store
+	inhibitionGate := newInhibitionGate(cfg.Store, logger, clock)
 	cooldownGate := newCooldownGate(cfg.Store, logger, clock)
 	dedupGate := newDedupGate(cfg.Store, clock)
 	procs := map[string]bellapi.Processor{
 		"ewma_tagger":         newEWMATagger(0.3, clock),
 		"silence":             silenceGate,
+		"inhibition":          inhibitionGate,
 		"persist_filter":      newPersistFilter(10*time.Minute, 1, clock),
 		"dedup":               dedupGate,
 		"cooldown":            cooldownGate,

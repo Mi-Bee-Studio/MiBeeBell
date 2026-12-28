@@ -32,10 +32,10 @@ func DedupKey(source string) string {
 // ShouldAlert reports whether a watch has crossed its timeout while still
 // in the ok state (one event per outage — the state machine gates the rest).
 func ShouldAlert(w store.HeartbeatWatch, nowMS int64) bool {
-	if w.State != store.HeartbeatOK || w.LastBeatMS == 0 {
+	if (w.State != store.HeartbeatOK && w.State != store.HeartbeatLate) || w.LastBeatMS == 0 {
 		return false // already alerted, or no baseline yet
 	}
-	return nowMS-w.LastBeatMS > int64(w.TimeoutS)*1000
+	return Evaluate(w, time.UnixMilli(nowMS)).Phase == "down"
 }
 
 // TimeoutEvent builds the outage event. The source is the token's bound
@@ -43,18 +43,32 @@ func ShouldAlert(w store.HeartbeatWatch, nowMS int64) bool {
 func TimeoutEvent(w store.HeartbeatWatch, now time.Time, node string) *bellapi.Event {
 	last := time.UnixMilli(w.LastBeatMS)
 	over := now.Sub(last).Round(time.Second)
+	st := Evaluate(w, now)
+	schedule := w.Schedule
+	if schedule == "" {
+		schedule = fmt.Sprintf("interval:%ds", w.TimeoutS)
+	}
+	tags := map[string]string{
+		"heartbeat":  "1",
+		"token_name": w.Name,
+		"schedule":   schedule,
+	}
+	if w.Timezone != "" {
+		tags["timezone"] = w.Timezone
+	}
+	if w.GraceS > 0 {
+		tags["grace_s"] = fmt.Sprintf("%d", w.GraceS)
+	}
 	return &bellapi.Event{
-		ID:       bellapi.NewEventID(),
-		Source:   w.Source,
-		Type:     "heartbeat.timeout",
-		Severity: bellapi.SeverityError,
-		Title:    fmt.Sprintf("%s 心跳超时（%s 未收到心跳）", sourceLabel(w), over),
-		Body: fmt.Sprintf("最后心跳 %s（超时阈值 %ds）。源恢复心跳后会自动发送 resolved 通知。",
-			last.Format("2006-01-02 15:04:05"), w.TimeoutS),
-		Tags: map[string]string{
-			"heartbeat":  "1",
-			"token_name": w.Name,
-		},
+		ID:        bellapi.NewEventID(),
+		Source:    w.Source,
+		SourceRef: w.SourceRef,
+		Type:      "heartbeat.timeout",
+		Severity:  bellapi.SeverityError,
+		Title:     fmt.Sprintf("%s 心跳超时（%s 未收到心跳）", sourceLabel(w), over),
+		Body: fmt.Sprintf("最后心跳 %s（计划 %s，宽限 %ds，判定截止 %s）。源恢复心跳后会自动发送 resolved 通知。",
+			last.Format("2006-01-02 15:04:05"), schedule, w.GraceS, st.Deadline.Format("2006-01-02 15:04:05")),
+		Tags:      tags,
 		DedupKey:  DedupKey(w.Source),
 		Node:      node,
 		FiredAt:   now,
@@ -67,7 +81,7 @@ func ResolvedEvent(w store.HeartbeatWatch, now time.Time, node string) *bellapi.
 	ev := TimeoutEvent(w, now, node)
 	ev.ID = bellapi.NewEventID()
 	ev.Title = fmt.Sprintf("%s 心跳恢复", sourceLabel(w))
-	ev.Body = fmt.Sprintf("源已恢复心跳（此前超时阈值 %ds）。", w.TimeoutS)
+	ev.Body = fmt.Sprintf("源已恢复心跳（此前计划 %s，宽限 %ds）。", w.Schedule, w.GraceS)
 	resolved := now
 	ev.ResolvedAt = &resolved
 	ev.CreatedAt = now

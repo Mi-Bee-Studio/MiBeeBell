@@ -25,6 +25,9 @@ const (
 	HeartbeatOK HeartbeatState = "ok"
 	// HeartbeatAlerted means the timeout event fired and no beat recovered yet.
 	HeartbeatAlerted HeartbeatState = "alerted"
+	// HeartbeatLate means the expected beat window was missed but the grace
+	// period (or missed-N tolerance) has not expired yet (#128).
+	HeartbeatLate HeartbeatState = "late"
 )
 
 // HeartbeatWatch is one monitored token joined with its live state — the
@@ -36,6 +39,11 @@ type HeartbeatWatch struct {
 	Source      string
 	Name        string
 	TimeoutS    int
+	Schedule    string
+	Timezone    string
+	GraceS      int
+	SourceRef   string
+	MissedN     int
 	LastBeatMS  int64
 	State       HeartbeatState
 	AlertedAtMS int64
@@ -45,6 +53,7 @@ type HeartbeatWatch struct {
 func (d *DB) monitoredJoin(where string) string {
 	return d.Rebind(`
 		SELECT t.id, t.default_source, t.name, t.heartbeat_timeout_s,
+		       t.heartbeat_schedule, t.heartbeat_timezone, t.heartbeat_grace_s, t.heartbeat_source_ref, t.heartbeat_missed_n,
 		       COALESCE(h.last_beat_ms, 0), COALESCE(h.state, 'ok'), COALESCE(h.alerted_at_ms, 0)
 		FROM ingest_tokens t
 		LEFT JOIN heartbeat_state h ON h.token_id = t.id
@@ -55,7 +64,7 @@ func (d *DB) monitoredJoin(where string) string {
 // ListHeartbeatMonitored returns every token with heartbeat_timeout_s > 0
 // joined with its state row (missing state row = never beat).
 func (d *DB) ListHeartbeatMonitored(ctx context.Context) ([]HeartbeatWatch, error) {
-	rows, err := d.QueryContext(ctx, d.monitoredJoin(`t.heartbeat_timeout_s > 0`))
+	rows, err := d.QueryContext(ctx, d.monitoredJoin(`(t.heartbeat_timeout_s > 0 OR t.heartbeat_schedule <> '')`))
 	if err != nil {
 		return nil, fmt.Errorf("list heartbeat monitored: %w", err)
 	}
@@ -64,7 +73,7 @@ func (d *DB) ListHeartbeatMonitored(ctx context.Context) ([]HeartbeatWatch, erro
 	for rows.Next() {
 		var w HeartbeatWatch
 		var state string
-		if err := rows.Scan(&w.TokenID, &w.Source, &w.Name, &w.TimeoutS, &w.LastBeatMS, &state, &w.AlertedAtMS); err != nil {
+		if err := rows.Scan(&w.TokenID, &w.Source, &w.Name, &w.TimeoutS, &w.Schedule, &w.Timezone, &w.GraceS, &w.SourceRef, &w.MissedN, &w.LastBeatMS, &state, &w.AlertedAtMS); err != nil {
 			return nil, fmt.Errorf("scan heartbeat watch: %w", err)
 		}
 		w.State = HeartbeatState(state)
@@ -78,7 +87,7 @@ func (d *DB) GetHeartbeatWatch(ctx context.Context, tokenID int64) (*HeartbeatWa
 	row := d.QueryRowContext(ctx, d.monitoredJoin(`t.id = ?`), tokenID)
 	var w HeartbeatWatch
 	var state string
-	if err := row.Scan(&w.TokenID, &w.Source, &w.Name, &w.TimeoutS, &w.LastBeatMS, &state, &w.AlertedAtMS); err != nil {
+	if err := row.Scan(&w.TokenID, &w.Source, &w.Name, &w.TimeoutS, &w.Schedule, &w.Timezone, &w.GraceS, &w.SourceRef, &w.MissedN, &w.LastBeatMS, &state, &w.AlertedAtMS); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, nil
 		}
@@ -108,6 +117,12 @@ func (d *DB) TouchHeartbeat(ctx context.Context, tokenID int64) (recovered bool,
 	}
 	if n == 1 {
 		return true, nil
+	}
+	// late → ok is a normal beat (no timeout event fired, no resolved event).
+	if _, lerr := d.ExecContext(ctx, d.Rebind(`
+		UPDATE heartbeat_state SET last_beat_ms = ?, state = 'ok', alerted_at_ms = 0
+		WHERE token_id = ? AND state = 'late'`), now, tokenID); lerr != nil {
+		return false, fmt.Errorf("touch heartbeat late clear: %w", lerr)
 	}
 
 	_, err = d.ExecContext(ctx, d.Rebind(`
