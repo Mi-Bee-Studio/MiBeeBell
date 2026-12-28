@@ -387,3 +387,93 @@ func jsonNumber(n int64) string {
 	b, _ := json.Marshal(n)
 	return string(b)
 }
+
+// ── coverage complements: rejection envelopes per platform, PUT method,
+// bark POST path-form with body, source fallbacks, white-box helpers ──
+
+func TestRejectDisabledWeComAndDingTalkEnvelopes(t *testing.T) {
+	h, _, rec := newHook(t)
+	// wecom-shaped payload on a webhook-only token → wecom errcode envelope
+	w := hookReq(h, http.MethodPost, "/hook/tok-web", `{"msgtype":"text","text":{"content":"x"}}`)
+	require.Equal(t, http.StatusOK, w.Code)
+	assert.EqualValues(t, 40008, bodyMap(t, w)["errcode"])
+	// dingtalk-shaped (unique link msgtype) → dingtalk errcode envelope
+	w = hookReq(h, http.MethodPost, "/hook/tok-web", `{"msgtype":"link","link":{"title":"t","text":"b","messageUrl":"https://x"}}`)
+	require.Equal(t, http.StatusOK, w.Code)
+	assert.EqualValues(t, 400010, bodyMap(t, w)["errcode"])
+	assert.Nil(t, rec.last())
+}
+
+func TestWecomEmptyContentRejection(t *testing.T) {
+	h, _, _ := newHook(t)
+	// detected as wecom, empty content → platform envelope 40008 via payloadErr
+	w := hookReq(h, http.MethodPost, "/hook/tok-all", `{"msgtype":"text","text":{"content":""}}`)
+	require.Equal(t, http.StatusOK, w.Code)
+	assert.EqualValues(t, 40008, bodyMap(t, w)["errcode"])
+}
+
+func TestFeishuEmptyContentRejection(t *testing.T) {
+	h, _, _ := newHook(t)
+	w := hookReq(h, http.MethodPost, "/hook/tok-all", `{"msg_type":"text","content":{"text":""}}`)
+	require.Equal(t, http.StatusOK, w.Code)
+	assert.EqualValues(t, 900002, bodyMap(t, w)["code"])
+}
+
+func TestPutMethodNtfyHeaderMode(t *testing.T) {
+	h, _, rec := newHook(t)
+	req := httptest.NewRequest(http.MethodPut, "/hook/tok-all", strings.NewReader("done"))
+	req.Header.Set("X-Click", "https://example.com") // any ntfy header switches mode
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, req)
+	require.Equal(t, http.StatusAccepted, w.Code)
+	assert.Equal(t, "notification", rec.last().Title, "no X-Title → default title")
+}
+
+func TestBarkPostPathFormWithJSONBody(t *testing.T) {
+	h, _, rec := newHook(t)
+	w := hookReq(h, http.MethodPost, "/hook/tok-all/客厅有人", `{"body":"前院逗留40秒","level":"timeSensitive"}`)
+	require.Equal(t, http.StatusOK, w.Code)
+	assert.EqualValues(t, 200, bodyMap(t, w)["code"])
+	ev := rec.last()
+	require.NotNil(t, ev)
+	assert.Equal(t, "客厅有人", ev.Title, "path segment title")
+	assert.Equal(t, "前院逗留40秒", ev.Body, "JSON body fills the body")
+	assert.Equal(t, bellapi.SeverityError, ev.Severity)
+}
+
+func TestBarkPathFormEmptySegments(t *testing.T) {
+	h, _, rec := newHook(t)
+	// double slashes collapse: /hook/{tok}//客厅 → one segment → bark path form
+	w := hookReq(h, http.MethodPost, "/hook/tok-all//%E5%AE%A2%E5%8E%85", "")
+	require.Equal(t, http.StatusOK, w.Code)
+	assert.EqualValues(t, 200, bodyMap(t, w)["code"])
+	assert.Equal(t, "客厅", rec.last().Title)
+}
+
+func TestSourceFallbacksWhiteBox(t *testing.T) {
+	h, _, _ := newHook(t)
+	// token source empty → per-protocol defaults for the four non-baked protocols
+	assert.Equal(t, "custom", h.sourceFor(webhook.Entry{}, protocol.Webhook))
+	assert.Equal(t, "feishu-bot", h.sourceFor(webhook.Entry{}, protocol.Feishu))
+	assert.Equal(t, "wecom-bot", h.sourceFor(webhook.Entry{}, protocol.WeCom))
+	assert.Equal(t, "dingtalk-bot", h.sourceFor(webhook.Entry{}, protocol.DingTalk))
+	// baked-source protocols keep "" here (the decoder sets its own)
+	assert.Equal(t, "", h.sourceFor(webhook.Entry{}, protocol.Grafana))
+	// token source wins over everything
+	assert.Equal(t, "bound", h.sourceFor(webhook.Entry{Source: "bound"}, protocol.Grafana))
+}
+
+func TestRobotEventAndPayloadErrWhiteBox(t *testing.T) {
+	h, _, _ := newHook(t)
+	ev := h.robotEvent("src", "t", "b", nil, "{}")
+	assert.NotNil(t, ev.Tags, "nil tags materialized")
+
+	// a non-PayloadError falls through to the Bell-style 400
+	w := httptest.NewRecorder()
+	h.payloadErr(w, protocol.Feishu, assertNotPayload{})
+	assert.Equal(t, http.StatusBadRequest, w.Code)
+}
+
+type assertNotPayload struct{}
+
+func (assertNotPayload) Error() string { return "plain error" }
