@@ -12,7 +12,7 @@
 | 入口 | 端点 | 鉴权 | 格式 | 适用 |
 |---|---|---|---|---|
 | **通用智能入口** | `GET/POST /hook/{token}`（Bark 路径式再加 `/{标题}/{内容}`） | URL 内 token + **按令牌启用的协议集** | 自动识别：MiBee 信封 / Alertmanager / Grafana / PagerDuty / ntfy·Gotify / Bark / 飞书 / 企微 / 钉钉 | **一个 URL 给所有系统**——响应还按协议回写对应信封，发送方的错误处理照常工作 |
-| **MiBee 内部协议** | `POST /api/ingest/webhook/{token}` | URL 内 token | Bell 信封 JSON（纯信封，无识别） | Steward / NVR / 相机等 MiBee 系列的稳定契约；与通用入口对信封载荷等效 |
+| **MiBee 内部协议** | `POST /hook/{token}`（令牌仅启用 webhook 协议） | URL 内 token | Bell 信封 JSON（纯信封，无识别） | Steward / NVR / 相机等 MiBee 系列的稳定契约；与通用入口对信封载荷等效 |
 | **源心跳** | `POST /api/ingest/heartbeat/{token}` | URL 内 token | 空 body | dead man's switch（见 §四点五） |
 | MQTT / 邮件 | broker 账号 / IMAP | 见 config | 生态内专用 |
 
@@ -27,7 +27,7 @@
 ## 二、MiBee 内部协议：Bell 信封契约
 
 ```bash
-curl -X POST "http://192.0.2.10:9080/api/ingest/webhook/<你的token>" \
+curl -X POST "http://192.0.2.10:9080/hook/<你的token>" \
   -H "Content-Type: application/json" \
   -d '{"type":"device_lost","severity":"error","title":"客厅摄像头离线",
        "body":"NVR-01 已失联 10 分钟","source_ref":"cam-livingroom",
@@ -79,7 +79,7 @@ def handler(payload):  # 挂在任意小服务/云函数上
         "resolved": payload["heartbeat"]["status"] == 1,
     }).encode()
     urllib.request.urlopen(urllib.request.Request(
-        "http://192.0.2.10:9080/api/ingest/webhook/<你的token>", body,
+        "http://192.0.2.10:9080/hook/<你的token>", body,
         {"Content-Type": "application/json"}))
 ```
 

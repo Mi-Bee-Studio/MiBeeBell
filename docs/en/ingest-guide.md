@@ -11,7 +11,7 @@
 | Entry | Endpoint | Auth | Format | Good for |
 |---|---|---|---|---|
 | **Universal smart entry** | `GET/POST /hook/{token}` (Bark path form adds `/{title}/{body}`) | Token in the URL + **the token's enabled protocol set** | Auto-detected: MiBee envelope / Alertmanager / Grafana / PagerDuty / ntfy·Gotify / Bark / Feishu / WeCom / DingTalk | **One URL for every system** — responses are even written back in the detected protocol's own envelope, so senders' existing error handling keeps working |
-| **MiBee internal protocol** | `POST /api/ingest/webhook/{token}` | Token in the URL | Bell envelope JSON (envelope only, no detection) | The stable contract for Steward / NVR / cameras and other MiBee-series devices; equivalent to the universal entry for envelope payloads |
+| **MiBee internal protocol** | `POST /hook/{token}` | Token in the URL | Bell envelope JSON (envelope only, no detection) | The stable contract for Steward / NVR / cameras and other MiBee-series devices; equivalent to the universal entry for envelope payloads |
 | **Source heartbeat** | `POST /api/ingest/heartbeat/{token}` | Token in the URL | Empty body | Dead man's switch (see §4.5) |
 | MQTT / email | Broker account / IMAP | See config | In-ecosystem only | |
 
@@ -26,7 +26,7 @@ A disabled protocol is rejected in that protocol's own envelope (`protocol_disab
 ## 2. The MiBee internal protocol: the Bell envelope contract
 
 ```bash
-curl -X POST "http://192.0.2.10:9080/api/ingest/webhook/<your-token>" \
+curl -X POST "http://192.0.2.10:9080/hook/<your-token>" \
   -H "Content-Type: application/json" \
   -d '{"type":"device_lost","severity":"error","title":"客厅摄像头离线",
        "body":"NVR-01 已失联 10 分钟","source_ref":"cam-livingroom",
@@ -78,7 +78,7 @@ def handler(payload):  # mount on any small service / cloud function
         "resolved": payload["heartbeat"]["status"] == 1,
     }).encode()
     urllib.request.urlopen(urllib.request.Request(
-        "http://192.0.2.10:9080/api/ingest/webhook/<your-token>", body,
+        "http://192.0.2.10:9080/hook/<your-token>", body,
         {"Content-Type": "application/json"}))
 ```
 

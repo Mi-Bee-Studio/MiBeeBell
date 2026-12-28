@@ -9,7 +9,7 @@
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
-| POST | `/api/ingest/webhook/{token}` | 通用事件：`{"type","severity","title","body","source_ref","tags":{},"resolved":false,"dedup_key":"","snapshot_url":""}`；token 在 `ingest.webhook_tokens` 注册，`source` 取 token 绑定值。`dedup_key` 覆盖默认去重键（`source/type/source_ref`）——配对型告警（故障↔恢复）两侧必须同 key；`snapshot_url` 原样进通知（含 `?api_key=` 类查询串，所有渠道可直接拉取）。两者均为 v0.1 已实现字段（2026-10 核码补录） |
+| ~~POST /api/ingest/webhook/{token}~~（v0.3 已删，改指 `/hook/{token}`） | — | MiBee 内部信封字段（`dedup_key` 覆盖默认去重键、`snapshot_url` 直传）语义不变，见 [ingest-guide.md](ingest-guide.md) |
 | GET/POST/PUT | `/hook/{token}`<br>`/hook/{token}/{title}/{body}` | **通用智能摄取入口**：一个 URL 接收全部协议——按载荷特征自动识别并分发到对应解码器（级联：Bell 信封 → PagerDuty `routing_key` → 飞书 `msg_type` → 企微/钉钉 `msgtype` → `alerts[]`(Grafana 超集字段归 Grafana，否则 Alertmanager) → Bark `device_key`/路径式 → ntfy `topic`/Gotify `message`），**响应按识别出的协议回写对应信封**（飞书 `{code,msg}`、企微/钉钉 `{errcode,errmsg}`、PD `{"status":"success","dedup_key"}`、Bark `{code:200}`、其余 202 `{"event_id"}`）。**按令牌启用协议集门禁**（迁移 014，见 §2.3）：未启用的协议按该协议自己的信封报错（`protocol_disabled`）。企微/钉钉极简 text 同形载荷：按令牌启用集消歧（只启用其一归其一；双启用默认企微，事件打 `compat.ambiguous` 标签）；`at`/`link`/`actionCard`/`feedCard` 判钉钉，`news`/`template_card` 判企微。Bark 路径式（GET/POST `/hook/{token}/{标题}/{内容}`，query 参数 sound/group/level 等照旧）兼容存量 Bark 脚本——把原 `api.day.app` 换成 `http://<bell>/hook` 即可；ntfy 头模式（纯文本 body + `X-Title`/`X-Priority`/`X-Tags`/`X-Topic` 头）同样受理。旧五个免鉴权全局端点（`/api/ingest/{alertmanager,pagerduty,simple,grafana}`、根路径 Bark）与三个固定机器人路由（`/api/ingest/{feishu,wecom,dingtalk}-bot/{token}`，#86）**均已删除**，一律改指向本入口（v0.3 breaking）；钉钉加签发送方把机器人 webhook 换成 `/hook/{令牌}?`（**末尾保留 `?`**，发送方追加的 `&timestamp=…&sign=…` 才会落进 query 被校验） |
 | POST | `/api/ingest/heartbeat/{token}` | **源心跳（dead man's switch，迁移 005）**：空 body，令牌鉴权同 webhook。令牌设 `heartbeat_timeout_s > 0` 后，源须在该窗口内定期心跳；超时由 watchdog 生成一条 `heartbeat.timeout`（error 级、`source`=令牌绑定源、dedup key `<source>/heartbeat.timeout`）走正常管道，恢复心跳自动配对 resolved。**首次心跳前不告警**（无基线）。响应 `{"status":"ok","source":"...","timeout_s":300,"recovered":false}`；未知令牌 404、超频 429 |
 | GET | `/healthz` | 存活 + 版本 |
@@ -130,7 +130,7 @@ ADR-036 管道 gate 开启时，响应另含 `gates` 节——每个介入点（
 
 - 每令牌**限速**：令牌桶突发 120、持续 5/s（≈300/分钟）——超限 `429 {"error":{"code":"rate_limited"}}` + `Retry-After: 1`；合法重扫风暴远低于此
 - 未知令牌 `404`；两者都计入指标 `bell_ingest_rejected_total{reason=unknown_token|rate_limited}`（泄露/滥用的发现信号）
-- trace 侧 `url.path` 恒脱敏为 `/api/ingest/webhook/***`、`/hook/***`、`/api/ingest/heartbeat/***`（令牌不进任何 span）
+- trace 侧 `url.path` 恒脱敏为 `/hook/***`、`/api/ingest/heartbeat/***`（令牌不进任何 span）
 - 泄露应急：设置页删除该令牌（**即时断权、免重启**）→ 新建令牌填回发送方
 
 ### 2.3 摄取令牌（`/api/v1/ingest-tokens`，ADR-034）

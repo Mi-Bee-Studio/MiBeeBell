@@ -10,7 +10,7 @@
 1. **建摄取令牌**：管理 API `POST /api/v1/ingest-tokens`（或设置页「摄取令牌」）——
    `name` = 团队名，`default_source` = `mibee-<team>`（**小写连字符，mibee- 前缀**）。
    令牌即时生效，交给该团队的发送端。
-2. **发送端对接**：POST `/api/ingest/webhook/<token>`，信封见
+2. **发送端对接**：POST `/hook/<token>`，信封见
    [ingest-guide.md](ingest-guide.md)。需要非中文通知的团队在信封带 `"lang": "en-US"`。
 3. **建渠道**（若该团队要独立渠道）：渠道名 `<type>-<owner>`（如 `feishu-ops`、
    `ntfy-infra`）。多团队共用一个通知群时**不建新渠道**，复用现有渠道即可。
@@ -85,7 +85,7 @@ webhook 摄取，多团队按 source 分域的全部约定原样适用。
 **成员站（一个渠道 + 一条规则）**
 
 1. 渠道新建选「Bell 联邦转发」（`bell-forward`）：聚合站摄取地址
-   `http://<hub>:9080/api/ingest/webhook/<token>`、本站名称 `site=home`；
+   `http://<hub>:9080/hook/<token>`、本站名称 `site=home`；
    可选过滤与规则同语法（`source`/`type`/`severity_gte`/`tags`/`expr`，全部留空 = 全转）；
 2. 规则把「需要上报」的事件路由到它（例：`severity_gte=error` → `fwd-hub`）。
 
