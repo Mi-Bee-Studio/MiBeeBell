@@ -29,7 +29,7 @@ CGO_ENABLED=0 GOOS=linux GOARCH=${ARCH} \
   -o "${OUT}/app/bin/mibee-bell" ./cmd/mibee-bell/
 
 echo "==> assembling fnpack project"
-mkdir -p "${OUT}/app/bin" "${OUT}/app/ui/images" "${OUT}/config" "${OUT}/cmd"
+mkdir -p "${OUT}/app/bin" "${OUT}/app/ui/images" "${OUT}/config" "${OUT}/cmd" "${OUT}/wizard"
 cp "${HERE}/manifest" "${OUT}/manifest"
 # sed patterns are spacing-agnostic ([[:space:]]*): the literal-space form
 # silently missed the platform line (off by one space) and both arch
@@ -38,6 +38,8 @@ sed -i -E "s/^version[[:space:]]*=.*/version               = ${VERSION}/" "${OUT
 sed -i -E "s/^platform[[:space:]]*=.*/platform              = ${FN_PLATFORM}/" "${OUT}/manifest"
 grep -E "^(version|platform)" "${OUT}/manifest"
 cp "${HERE}/cmd/main" "${OUT}/cmd/main"
+# Install wizard (wizard_ipv6 switch must reach cmd/main's BELL_LISTEN_HOST).
+cp "${HERE}/wizard/install" "${OUT}/wizard/install"
 chmod +x "${OUT}/cmd/main"
 bash -n "${OUT}/cmd/main"   # never pack a broken start script
 for hook in install_init install_callback uninstall_init uninstall_callback \

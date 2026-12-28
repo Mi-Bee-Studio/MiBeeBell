@@ -19,11 +19,12 @@ app/ui/                desktop launcher config + icons (URL mode, port 9080)
 ```
 
 First boot generates `${TRIM_PKGVAR}/bell.yaml` (TRIM_PKGVAR =
-`/vol1/@appdata/mibee-bell`) with `:9080` and no management password — the
-management API/UI stays unmounted until you set `auth.password_hash`
-(`mibee-bell hash-password -password …`). Ingest tokens, channels and rules
-all live in that same yaml / database; edit + restart (stop, then start —
-the CLI has no restart verb) to apply.
+`/vol1/@appdata/mibee-bell`) bound to `0.0.0.0:9080` (IPv4 only unless the
+install wizard's IPv6 switch is turned on). Since v0.2.1 the first-run web
+setup wizard sets the admin password (CLI alternative: `mibee-bell
+hash-password -password …`). Ingest tokens, channels and rules all live in
+that same yaml / database; edit + restart (stop, then start — the CLI has no
+restart verb) to apply.
 
 ## Build
 

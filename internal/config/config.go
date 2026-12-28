@@ -426,6 +426,10 @@ func (c *Config) ApplyDefaults() {
 	if c.Server.Listen == "" {
 		c.Server.Listen = d.Server.Listen
 	}
+	// fnOS package pins the bind host via BELL_LISTEN_HOST (IPv4 by default).
+	// Applying it at config load covers both newly generated bell.yaml and
+	// upgraded configs that still contain ":9080".
+	c.Server.Listen = ApplyListenHost(c.Server.Listen)
 	if c.Storage.Driver == "" {
 		c.Storage.Driver = d.Storage.Driver
 	}

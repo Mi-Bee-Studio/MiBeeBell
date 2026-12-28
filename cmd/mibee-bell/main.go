@@ -65,6 +65,13 @@ import (
 
 var version = "dev"
 
+// listenTCP pins the socket family to the configured address: a literal IPv4
+// host (notably the fnOS default 0.0.0.0) must stay AF_INET instead of Go's
+// implicit dual-stack [::] wildcard (fnOS store review: public IPv6 exposure).
+func listenTCP(addr string) (net.Listener, error) {
+	return new(net.ListenConfig).Listen(context.Background(), config.ListenNetwork(addr), addr)
+}
+
 func main() {
 	os.Exit(run(os.Args[1:]))
 }
@@ -150,10 +157,10 @@ func runServe(args []string) int {
 	slog.SetDefault(logger)
 
 	if *listen != "" {
-		cfg.Server.Listen = *listen
+		cfg.Server.Listen = config.ApplyListenHost(*listen)
 	}
 	if cfg.Auth.PasswordHash == "" {
-		logger.Warn("auth.password_hash empty: API/UI login disabled until you run `mibee-bell hash-password` and set it in config.yaml")
+		logger.Warn("auth.password_hash empty: API/UI login waits for the first-run setup wizard (or set it with `mibee-bell hash-password` in config.yaml)")
 	}
 
 	db, err := store.Open(cfg.Storage)
@@ -792,8 +799,13 @@ func runServe(args []string) int {
 	})
 
 	srv := &http.Server{Addr: cfg.Server.Listen, Handler: telemetry.HTTPMiddleware("tcp", mux), ReadHeaderTimeout: 5 * time.Second}
+	tcpLn, err := listenTCP(cfg.Server.Listen)
+	if err != nil {
+		logger.Error("http server listen", "addr", cfg.Server.Listen, "err", err)
+		return 1
+	}
 	errCh := make(chan error, 1)
-	go func() { errCh <- srv.ListenAndServe() }()
+	go func() { errCh <- srv.Serve(tcpLn) }()
 
 	// fnOS unified gateway (optional): a second listener on a Unix socket,
 	// wrapped with the gateway-identity middleware. Only requests arriving
@@ -807,11 +819,18 @@ func runServe(args []string) int {
 			logger.Error("gateway unix socket", "path", cfg.Server.UnixSocket, "err", err)
 			return 1
 		}
-		// The fnOS gateway process may run under a different user than this
-		// app's dedicated run-as user (and that user cannot chgrp into the
-		// gateway's group), so open the socket to group+other. The enclosing
-		// app directory (/vol1/@appcenter/<name>) is the access boundary.
-		if err := os.Chmod(cfg.Server.UnixSocket, 0o666); err != nil { // #nosec G302 -- deliberate: gateway connects cross-user; the app dir is the boundary
+		// fnOS unified-gateway socket: the gateway process runs under a
+		// different user than this app's dedicated run-as user, and the app
+		// user cannot chgrp into the gateway's group (same real-box lesson as
+		// MiBeeNvr's native package, which re-chmods its 0660 Go socket to
+		// 0666 from cmd/main for this exact reason). Tightening to 0660 here
+		// breaks desktop-embedded gateway SSO on real fnOS boxes, so keep
+		// group+other write on this one socket only: the enclosing root-owned
+		// app directory (/vol1/@appcenter/<name>) is the access boundary,
+		// gateway requests are gated by GatewayAuthMiddleware, and neither
+		// the TCP listener nor any config/database file is widened.
+		// This is the one deliberate 0666 in the audit; do not copy it.
+		if err := os.Chmod(cfg.Server.UnixSocket, 0o666); err != nil { // #nosec G302 -- deliberate: fnOS gateway connects cross-user; app dir is the boundary
 			logger.Warn("gateway unix socket chmod", "err", err)
 		}
 		gwSrv = &http.Server{
