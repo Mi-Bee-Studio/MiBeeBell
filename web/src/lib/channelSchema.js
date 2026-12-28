@@ -42,6 +42,8 @@ export const channelSchemas = {
     desc: { zh: '飞书自定义机器人 Webhook', en: 'Feishu custom-bot webhook' },
     fields: [
       { key: 'webhook', type: 'url', required: true, label: { zh: 'Webhook 地址', en: 'Webhook URL' }, placeholder: 'https://open.feishu.cn/open-apis/bot/v2/hook/…' },
+      { key: 'secret', type: 'secret', label: { zh: '签名密钥（加签，可选）', en: 'Sign secret (optional)' } },
+      { key: 'keyword', type: 'text', label: { zh: '自定义关键词（可选，安全模式）', en: 'Custom keyword (optional)' } },
       { key: 'proxy', type: 'url', label: { zh: '出站代理（可选）', en: 'Outbound proxy (optional)' } },
     ],
   },

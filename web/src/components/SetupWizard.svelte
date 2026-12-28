@@ -151,11 +151,29 @@
     finally { tokSaving = false; }
   }
 
+  // navigator.clipboard exists only in secure contexts; the self-hosted
+  // deployment is plain http, where the optional chain threw on `.then` of
+  // undefined. Fall back to the legacy execCommand path (synchronous — it
+  // needs the click's user gesture) and report honestly.
   function copy(text) {
-    navigator.clipboard?.writeText(text).then(
-      () => toast.ok(t(lang, 'copied')),
-      () => toast.bad(t(lang, 'copyFail')),
-    );
+    if (navigator.clipboard && window.isSecureContext) {
+      navigator.clipboard.writeText(text).then(
+        () => toast.ok(t(lang, 'copied')),
+        () => toast.bad(t(lang, 'copyFail')),
+      );
+      return;
+    }
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    ta.style.position = 'fixed';
+    ta.style.opacity = '0';
+    document.body.appendChild(ta);
+    ta.select();
+    let ok = false;
+    try { ok = document.execCommand('copy'); } catch { /* deprecated but the only insecure-context path */ }
+    ta.remove();
+    if (ok) toast.ok(t(lang, 'copied'));
+    else toast.bad(t(lang, 'copyFail'));
   }
 
   // The test needs the FULL token value — only tokens created in this
