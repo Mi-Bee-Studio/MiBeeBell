@@ -15,11 +15,9 @@ A single-process Go binary: **ingest layer (multi-source) → event bus (bounded
 flowchart LR
     subgraph ingest[Ingest layer, one goroutine pool per source]
         A1[MQTT subscribe<br/>mibee/health/+ · mibee/event/+]
-        A2[Webhook<br/>POST /api/ingest/webhook/{token}]
-        A3[Alertmanager JSON<br/>POST /api/ingest/alertmanager]
-        A4[Bark compat route<br/>POST /{key}/{title}/{body}]
+        A2[Universal hook<br/>POST /hook/{token}<br/>nine-protocol payload detection · per-token protocol gate<br/>responds in the detected protocol's envelope]
     end
-    A1 & A2 & A3 & A4 --> N[normalize<br/>→ model.Event]
+    A1 & A2 --> N[normalize<br/>→ model.Event]
     N --> BUS{{Event bus<br/>bounded channel · drop-oldest when full<br/>never blocks the publisher}}
     BUS --> P[Pipeline worker pool]
     subgraph pipeline[Four pipeline gates + L0]

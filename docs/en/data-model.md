@@ -209,8 +209,9 @@ ingest:
   webhook_tokens:         # seeds the ingest_tokens table on first boot only; managed via Web/API afterwards (ADR-034)
     - token: "steward-xxxxxx"
       default_source: mibee-steward
-  alertmanager: true      # POST /api/ingest/alertmanager
-  bark_compat: true       # POST /:key/:title/:body → routed to bark-style channels or the default channel group
+  # (the alertmanager / bark_compat global-endpoint switches were removed with the
+  #  #91/#93 ingest rework: all HTTP ingest goes through the token-gated /hook/{token};
+  #  legacy yaml keys are silently ignored)
 
 render:
   default_lang: zh-CN     # fallback language when the channel specifies none

@@ -43,14 +43,14 @@
 4. **AI 只做增强不做闸门**：L0 纯算法层永远在线；L1/L2 可插拔可关闭；降级丢的是"增强"，不丢事件。
 5. **最小维护面**：不做监控、不做拨测、不做 on-call 排班、不做自研移动客户端。
 
-## 路线图
+## 里程碑（已交付）
 
-| 版本 | 范围 | 验收标准 |
+| 版本 | 交付内容 | 验证方式 |
 |---|---|---|
 | **v0.1** | MQTT + 通用 webhook + Alertmanager 兼容 + Bark 兼容路由摄取；企微/钉钉/飞书/SMTP + Telegram/Slack/Discord 渠道；dedup/cooldown/silence；L0 算法层全量；SQLite 历史 + SSE + 嵌入式 UI（规则/渠道/历史） | 摄像头离线 → 企微/TG 收到且不重复轰炸；树莓派 3B 常驻内存 < 80MB；30 秒 30 条移动侦测 → 1 条聚合通知 |
 | **v0.2** | escalation 升级链；Bark/ntfy/Pushover 渠道；通知中心 API（任意客户端可拉取通知与已读状态）；渠道级出站代理；/metrics | 外部客户端拉取到通知并可标记已读；国内实例经代理发 TG 成功 |
-| **v0.3** | ✅ **通道已交付（2026-10-30）**：付费 critical 通道（Twilio SMS / PagerDuty Events v2 / Opsgenie）、企微应用消息（`wecom_app`）、LINE Messaging API——共 17 种渠道类型（含插件体系 SMS 试点），见[渠道适配器规范 §2b](docs/channels.md)（付费账号真机验收属运维验证项）；AI 增强包（~~L1 嵌入聚类~~ → **已提前落地为 L1 System One 决策模型：内嵌蒸馏学生 + 远端 laya 双形态**；L2 LLM 摘要走 openai_compat） | 国内外全渠道；海外渠道真机可达；AI 熔断演练通过（**已落地**：analyzer 级熔断/隔离/标注 + OTel 全链 trace，见 [可观测性文档](docs/observability.md)） |
-| **v1.0** | 通知分组按人路由、多 Bell 联邦、中英双语文档、GitHub Release + Docker + install.sh（**发布面已落地**：三架构镜像 + 校验型一键安装脚本，见[用户手册 §1](docs/user-guide.md)）；✅ **转公开已达成（2026-12-10 开源）**（P2 按 [P2 设计讨论稿](docs/p2-design.md) owner 评审结论已落地：按人订阅 M0+M1（订阅层扇出/免打扰汇总/升级链 @人/按人视图，[api.md §2.9](docs/api.md)）、联邦 M0（bell-forward 转发渠道，[multi-tenant.md](docs/multi-tenant.md) 联邦节）、PWA M0（manifest+页面内浏览器通知+深链）；联邦 M1（跨站静默，已落地）已并入；PWA M1（离线推送）裁定挪 v0.3——HTTPS 画像维持现状，移动端离线推送由 ntfy/Bark 渠道覆盖） | 国内外用户零成本起步 |
+| **v0.3** | ✅ **已交付——三条主线**：**① 渠道（2026-10-30）**：付费 critical 通道（Twilio SMS / PagerDuty Events v2 / Opsgenie）、企微应用消息（`wecom_app`）、LINE Messaging API——共 **18 种渠道类型**（含插件体系 SMS 试点 `sms_aliyun`），见[渠道适配器规范 §2b](docs/channels.md)；**② AI 增强包**（~~L1 嵌入聚类~~ → **已提前落地为 L1 System One 决策模型：内嵌蒸馏学生 + 远端 laya 双形态**；L2 LLM 摘要走 openai_compat），外加按渠道改写风格与 nl-query 多轮追问 + 跨源 depends_on 关联（#68）；analyzer 级熔断/隔离/标注 + OTel 全链 trace（见[可观测性文档](docs/observability.md)）；**③ 摄取层重构（2026-12，Breaking）**：通用 `/hook/{token}` 单入口——一个 URL 九种载荷协议特征识别、按协议回写信封、按令牌协议集、首启播种默认令牌 + JWT 门禁 reveal；五个免鉴权全局端点与固定机器人路由**已删除**（发送方改指 /hook）；兼容机器人入口原生接管 IM 机器人 webhook（平台信封、可选签名）；见 [api.md](docs/api.md) 与[接入指南](docs/ingest-guide.md) | 国内外全渠道；海外渠道经代理真机可达（Telegram 已于 2026-12-16 实测；Twilio/LINE/Opsgenie 付费账号真机验收属运维验证项）；AI 熔断演练通过；PWA M1 离线推送**裁定延后**（部署画像维持纯内网 HTTP——移动端离线推送由 ntfy/Bark 渠道覆盖；仅当部署转 HTTPS 再议） |
+| **v1.0** | 通知分组按人路由、多 Bell 联邦、中英双语文档、GitHub Release + Docker + install.sh（**发布面已落地**：三架构镜像 + 校验型一键安装脚本，见[用户手册 §1](docs/user-guide.md)）；✅ **转公开已达成（2026-12-10 开源）**（P2 按 [P2 设计讨论稿](docs/p2-design.md) owner 评审结论已落地：按人订阅 M0+M1（订阅层扇出/免打扰汇总/升级链 @人/按人视图，[api.md §2.9](docs/api.md)）、联邦 M0（bell-forward 转发渠道，[multi-tenant.md](docs/multi-tenant.md) 联邦节）、PWA M0（manifest+页面内浏览器通知+深链）；联邦 M1（跨站静默，已落地）已并入；PWA M1（离线推送）维持延后——见 v0.3 行） | 国内外用户零成本起步 |
 
 ## 技术栈
 
@@ -81,7 +81,7 @@ curl http://127.0.0.1:9080/healthz
 - **管道介入（高危，ADR-036）**：AI 参与抑制/聚合/分发决策——默认全关；观察模式（shadow）先记录不执行，界面逐项红色风险提示，fail-open（AI 故障绝不吞告警），每决策全量审计（SSE + Prometheus）
 - **检测桥接预设**：任何说 Bell 打标契约的 HTTP 服务（如 NVR AI 检测）可把检测结果标签注入通知
 
-详见 [AI 能力路线图](docs/ai-roadmap.md) 与 [ADR](docs/decisions.md)（ADR-031/032/036/037）。
+详见 [AI 能力矩阵](docs/ai-roadmap.md) 与 [ADR](docs/decisions.md)（ADR-031/032/036/037）。
 
 ## 快速验证（v0.1 设计目标）
 
@@ -109,7 +109,7 @@ curl -X POST "http://192.0.2.10:9080/api/ingest/webhook/steward-xxxx" \
 - [数据模型与配置](docs/data-model.md)（含 PostgreSQL 可迁移约束）· [API 契约](docs/api.md) · [v0.1 任务分解](docs/roadmap-v0.1.md)
 - [接入指南](docs/ingest-guide.md)（七类摄取入口 + Bell 信封契约 + 业界系统适配矩阵）
 - [可观测性](docs/observability.md)（OTel 接入 + AI 降级契约与熔断 runbook）
-- [决策记录 ADR](docs/decisions.md) · [AI 增强路线（L0/L1/L2 + 受控介入）](docs/ai-roadmap.md) · [内嵌决策模型](docs/decision-model.md)
+- [决策记录 ADR](docs/decisions.md) · [AI 能力矩阵（L0/L1/L2 + 受控介入）](docs/ai-roadmap.md) · [内嵌决策模型](docs/decision-model.md)
 - [集成指南：MiBeeNvr](docs/integrations/mibeenvr.md)（告警摄取直连 + 推荐规则包）· [多团队接入约定](docs/multi-tenant.md)
 
 ## License

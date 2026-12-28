@@ -1,4 +1,4 @@
-# AI Capability Roadmap (v0.2 planning, 2026-11-04)
+# AI capability matrix & safety design (ADR-036, ruled 2026-11-04)
 
 [中文](../ai-roadmap.md) | **English**
 
@@ -49,9 +49,10 @@ ai:
 
 Each gate uses its own DecisionQuestion: criteria are `suppress` (clear false-alarm traits) / `aggregate` (same cause as events neighboring the dedup key) / `dispatch_now` (needs immediate delivery), MinConfidence 0.8; the tier-2 cloud steps in only when tier-1 confidence is insufficient and the budget allows.
 
-## Phasing
+## Delivered
 
 - ~~v0.2.0: gate framework (the three intervention points suppress/aggregate/dispatch + shadow + audit + visualization + settings UI)~~ ✅
 - ~~v0.2.x: rewrite / correlate / nl-query / vision-bridge~~ ✅ all shipped
-- Later candidates (unscheduled): rule expressions routing conditionally on tags, cross-source extension of the correlate event tree (network-device correlation), multi-turn follow-up questions for nl-query, per-channel differentiated styles for rewrite.
+- ✅ rule expressions that route conditionally on tags (#31, Match.Expr boolean language + hit preview)
+- ✅ multi-turn follow-ups for nl-query and cross-source depends_on correlate (#89); per-channel rewrite styles (#88) — the former "later candidates" are all delivered; this document carries no forward-looking items.
 - Acceptance bar: with everything off, behavior is identical to v0.1.2 (pinned by regression tests); with any gate enabled, shadow statistics are visible; fail-open injection drills (kill the analyzer service, notifications still go out) — all verified in real tests (shadow-mode E2E on a real box + DNS-failure degradation).

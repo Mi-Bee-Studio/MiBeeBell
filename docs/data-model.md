@@ -209,8 +209,8 @@ ingest:
   webhook_tokens:         # 仅首启种子 ingest_tokens 表；此后 Web/API 管理（ADR-034）
     - token: "steward-xxxxxx"
       default_source: mibee-steward
-  alertmanager: true      # POST /api/ingest/alertmanager
-  bark_compat: true       # POST /:key/:title/:body → 路由到 bark 类渠道或默认渠道组
+  # （alertmanager / bark_compat 全局端点开关已随 #91/#93 摄取层重构移除：
+  #   所有 HTTP 摄取统一走按令牌门禁的 /hook/{token}，yaml 旧键静默忽略）
 
 render:
   default_lang: zh-CN     # 渠道未指定时的回落语言
