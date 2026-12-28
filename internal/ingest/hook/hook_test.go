@@ -48,13 +48,13 @@ func (r *recorder) count() int {
 
 // newHook builds a handler over a registry seeded with two tokens:
 // tok-all (every protocol, source "mysrc") and tok-web (webhook only).
-func newHook(t *testing.T) (*Handler, *webhook.Registry, *recorder) {
+func newHook(t *testing.T) (*Handler, *recorder) {
 	t.Helper()
 	reg := webhook.NewRegistry()
 	reg.AddFullEntry("tok-all", webhook.Entry{Source: "mysrc", Protocols: protocol.All})
 	reg.AddFullEntry("tok-web", webhook.Entry{Source: "webonly", Protocols: []string{protocol.Webhook}})
 	rec := &recorder{}
-	return New(reg, rec, "bell-a"), reg, rec
+	return New(reg, rec, "bell-a"), rec
 }
 
 func hookReq(h *Handler, method, target, body string) *httptest.ResponseRecorder {
@@ -81,7 +81,7 @@ func bodyMap(t *testing.T, w *httptest.ResponseRecorder) map[string]any {
 }
 
 func TestBellEnvelopeDetectedFirst(t *testing.T) {
-	h, _, rec := newHook(t)
+	h, rec := newHook(t)
 	w := hookReq(h, http.MethodPost, "/hook/tok-all",
 		`{"type":"device_lost","severity":"error","title":"客厅摄像头离线","body":"NVR-01 失联","source_ref":"cam-1"}`)
 	require.Equal(t, http.StatusAccepted, w.Code)
@@ -93,13 +93,13 @@ func TestBellEnvelopeDetectedFirst(t *testing.T) {
 }
 
 func TestBareTitleIsBellEnvelope(t *testing.T) {
-	h, _, _ := newHook(t)
+	h, _ := newHook(t)
 	w := hookReq(h, http.MethodPost, "/hook/tok-all", `{"title":"just a title"}`)
 	require.Equal(t, http.StatusAccepted, w.Code)
 }
 
 func TestAlertmanagerShape(t *testing.T) {
-	h, _, rec := newHook(t)
+	h, rec := newHook(t)
 	w := hookReq(h, http.MethodPost, "/hook/tok-all",
 		`{"status":"firing","groupKey":"g1","alerts":[{"status":"firing","labels":{"alertname":"HighCPU","severity":"critical"}}]}`)
 	require.Equal(t, http.StatusAccepted, w.Code)
@@ -110,7 +110,7 @@ func TestAlertmanagerShape(t *testing.T) {
 }
 
 func TestGrafanaVsAlertmanager(t *testing.T) {
-	h, _, rec := newHook(t)
+	h, rec := newHook(t)
 	// Grafana: alerts[] + ruleId (grafana-unique field)
 	w := hookReq(h, http.MethodPost, "/hook/tok-all",
 		`{"receiver":"r","status":"firing","ruleId":7,"ruleTitle":"High memory","alerts":[{"status":"firing"}]}`)
@@ -124,7 +124,7 @@ func TestGrafanaVsAlertmanager(t *testing.T) {
 }
 
 func TestPagerDutyResponseShape(t *testing.T) {
-	h, _, rec := newHook(t)
+	h, rec := newHook(t)
 	w := hookReq(h, http.MethodPost, "/hook/tok-all",
 		`{"routing_key":"rk","dedup_key":"db-90","event_action":"trigger","payload":{"summary":"disk 90%","severity":"critical"}}`)
 	require.Equal(t, http.StatusAccepted, w.Code)
@@ -135,7 +135,7 @@ func TestPagerDutyResponseShape(t *testing.T) {
 }
 
 func TestFeishuText(t *testing.T) {
-	h, _, rec := newHook(t)
+	h, rec := newHook(t)
 	w := hookReq(h, http.MethodPost, "/hook/tok-all", `{"msg_type":"text","content":{"text":"磁盘告警\n使用率 92%"}}`)
 	require.Equal(t, http.StatusOK, w.Code, "feishu envelope is HTTP 200")
 	resp := bodyMap(t, w)
@@ -160,7 +160,7 @@ func TestFeishuSourceFallback(t *testing.T) {
 // is byte-identical for wecom and dingtalk. Enablement decides.
 func TestWeComDingTalkAmbiguity(t *testing.T) {
 	// both enabled → wecom default, ambiguity tagged
-	h, _, rec := newHook(t)
+	h, rec := newHook(t)
 	payload := `{"msgtype":"text","text":{"content":"deploy done"}}`
 	w := hookReq(h, http.MethodPost, "/hook/tok-all", payload)
 	require.Equal(t, http.StatusOK, w.Code)
@@ -189,7 +189,7 @@ func TestWeComDingTalkAmbiguity(t *testing.T) {
 }
 
 func TestDingTalkUniqueMsgTypes(t *testing.T) {
-	h, _, rec := newHook(t)
+	h, rec := newHook(t)
 	w := hookReq(h, http.MethodPost, "/hook/tok-all",
 		`{"msgtype":"actionCard","actionCard":{"title":"发布","text":"版本 v2 已上线"}}`)
 	require.Equal(t, http.StatusOK, w.Code)
@@ -197,7 +197,7 @@ func TestDingTalkUniqueMsgTypes(t *testing.T) {
 }
 
 func TestWeComUniqueMsgTypes(t *testing.T) {
-	h, _, rec := newHook(t)
+	h, rec := newHook(t)
 	w := hookReq(h, http.MethodPost, "/hook/tok-all",
 		`{"msgtype":"news","news":{"articles":[{"title":"周报","description":"12 条"}]}}`)
 	require.Equal(t, http.StatusOK, w.Code)
@@ -205,7 +205,7 @@ func TestWeComUniqueMsgTypes(t *testing.T) {
 }
 
 func TestSimpleNtfyGotify(t *testing.T) {
-	h, _, rec := newHook(t)
+	h, rec := newHook(t)
 	// ntfy: topic present
 	w := hookReq(h, http.MethodPost, "/hook/tok-all",
 		`{"topic":"sensors","title":"Garage","message":"38.5C","priority":4}`)
@@ -218,7 +218,7 @@ func TestSimpleNtfyGotify(t *testing.T) {
 }
 
 func TestNtfyHeaderMode(t *testing.T) {
-	h, _, rec := newHook(t)
+	h, rec := newHook(t)
 	req := httptest.NewRequest(http.MethodPost, "/hook/tok-all", strings.NewReader("job finished"))
 	req.Header.Set("X-Title", "cron")
 	req.Header.Set("X-Priority", "urgent")
@@ -235,7 +235,7 @@ func TestNtfyHeaderMode(t *testing.T) {
 }
 
 func TestBarkPathForm(t *testing.T) {
-	h, _, rec := newHook(t)
+	h, rec := newHook(t)
 	w := hookReq(h, http.MethodGet, "/hook/tok-all/客厅有人/前院逗留40秒?level=critical&sound=bell", "")
 	require.Equal(t, http.StatusOK, w.Code)
 	resp := bodyMap(t, w)
@@ -249,7 +249,7 @@ func TestBarkPathForm(t *testing.T) {
 }
 
 func TestBarkJSONForm(t *testing.T) {
-	h, _, rec := newHook(t)
+	h, rec := newHook(t)
 	w := hookReq(h, http.MethodPost, "/hook/tok-all",
 		`{"device_key":"tok-all","title":"磁盘将满","body":"/dev/sda1 91%","level":"critical"}`)
 	require.Equal(t, http.StatusOK, w.Code)
@@ -258,7 +258,7 @@ func TestBarkJSONForm(t *testing.T) {
 }
 
 func TestProtocolDisabled(t *testing.T) {
-	h, _, rec := newHook(t)
+	h, rec := newHook(t)
 	// token only speaks webhook: PD payload → Bell 403
 	w := hookReq(h, http.MethodPost, "/hook/tok-web",
 		`{"routing_key":"rk","event_action":"trigger","payload":{"summary":"x"}}`)
@@ -278,14 +278,14 @@ func TestProtocolDisabled(t *testing.T) {
 }
 
 func TestUnknownToken(t *testing.T) {
-	h, _, rec := newHook(t)
+	h, rec := newHook(t)
 	w := hookReq(h, http.MethodPost, "/hook/nope", `{"title":"x"}`)
 	require.Equal(t, http.StatusNotFound, w.Code)
 	assert.Nil(t, rec.last())
 }
 
 func TestUnrecognizedPayload(t *testing.T) {
-	h, _, _ := newHook(t)
+	h, _ := newHook(t)
 	w := hookReq(h, http.MethodPost, "/hook/tok-all", `{"nothing":"matches"}`)
 	require.Equal(t, http.StatusBadRequest, w.Code)
 	w = hookReq(h, http.MethodPost, "/hook/tok-all", `plain text without headers`)
@@ -293,7 +293,7 @@ func TestUnrecognizedPayload(t *testing.T) {
 }
 
 func TestMethodGate(t *testing.T) {
-	h, _, _ := newHook(t)
+	h, _ := newHook(t)
 	w := hookReq(h, http.MethodDelete, "/hook/tok-all", "")
 	require.Equal(t, http.StatusMethodNotAllowed, w.Code)
 	w = hookReq(h, http.MethodGet, "/hook", "")
@@ -301,7 +301,7 @@ func TestMethodGate(t *testing.T) {
 }
 
 func TestBadEnvelopeStillValidated(t *testing.T) {
-	h, _, _ := newHook(t)
+	h, _ := newHook(t)
 	// detected as Bell envelope (severity key) but severity invalid → 400
 	w := hookReq(h, http.MethodPost, "/hook/tok-all", `{"title":"x","severity":"bogus"}`)
 	require.Equal(t, http.StatusBadRequest, w.Code)
@@ -392,7 +392,7 @@ func jsonNumber(n int64) string {
 // bark POST path-form with body, source fallbacks, white-box helpers ──
 
 func TestRejectDisabledWeComAndDingTalkEnvelopes(t *testing.T) {
-	h, _, rec := newHook(t)
+	h, rec := newHook(t)
 	// wecom-shaped payload on a webhook-only token → wecom errcode envelope
 	w := hookReq(h, http.MethodPost, "/hook/tok-web", `{"msgtype":"text","text":{"content":"x"}}`)
 	require.Equal(t, http.StatusOK, w.Code)
@@ -405,7 +405,7 @@ func TestRejectDisabledWeComAndDingTalkEnvelopes(t *testing.T) {
 }
 
 func TestWecomEmptyContentRejection(t *testing.T) {
-	h, _, _ := newHook(t)
+	h, _ := newHook(t)
 	// detected as wecom, empty content → platform envelope 40008 via payloadErr
 	w := hookReq(h, http.MethodPost, "/hook/tok-all", `{"msgtype":"text","text":{"content":""}}`)
 	require.Equal(t, http.StatusOK, w.Code)
@@ -413,14 +413,14 @@ func TestWecomEmptyContentRejection(t *testing.T) {
 }
 
 func TestFeishuEmptyContentRejection(t *testing.T) {
-	h, _, _ := newHook(t)
+	h, _ := newHook(t)
 	w := hookReq(h, http.MethodPost, "/hook/tok-all", `{"msg_type":"text","content":{"text":""}}`)
 	require.Equal(t, http.StatusOK, w.Code)
 	assert.EqualValues(t, 900002, bodyMap(t, w)["code"])
 }
 
 func TestPutMethodNtfyHeaderMode(t *testing.T) {
-	h, _, rec := newHook(t)
+	h, rec := newHook(t)
 	req := httptest.NewRequest(http.MethodPut, "/hook/tok-all", strings.NewReader("done"))
 	req.Header.Set("X-Click", "https://example.com") // any ntfy header switches mode
 	w := httptest.NewRecorder()
@@ -430,7 +430,7 @@ func TestPutMethodNtfyHeaderMode(t *testing.T) {
 }
 
 func TestBarkPostPathFormWithJSONBody(t *testing.T) {
-	h, _, rec := newHook(t)
+	h, rec := newHook(t)
 	w := hookReq(h, http.MethodPost, "/hook/tok-all/客厅有人", `{"body":"前院逗留40秒","level":"timeSensitive"}`)
 	require.Equal(t, http.StatusOK, w.Code)
 	assert.EqualValues(t, 200, bodyMap(t, w)["code"])
@@ -442,7 +442,7 @@ func TestBarkPostPathFormWithJSONBody(t *testing.T) {
 }
 
 func TestBarkPathFormEmptySegments(t *testing.T) {
-	h, _, rec := newHook(t)
+	h, rec := newHook(t)
 	// double slashes collapse: /hook/{tok}//客厅 → one segment → bark path form
 	w := hookReq(h, http.MethodPost, "/hook/tok-all//%E5%AE%A2%E5%8E%85", "")
 	require.Equal(t, http.StatusOK, w.Code)
@@ -451,7 +451,7 @@ func TestBarkPathFormEmptySegments(t *testing.T) {
 }
 
 func TestSourceFallbacksWhiteBox(t *testing.T) {
-	h, _, _ := newHook(t)
+	h, _ := newHook(t)
 	// token source empty → per-protocol defaults for the four non-baked protocols
 	assert.Equal(t, "custom", h.sourceFor(webhook.Entry{}, protocol.Webhook))
 	assert.Equal(t, "feishu-bot", h.sourceFor(webhook.Entry{}, protocol.Feishu))
@@ -464,7 +464,7 @@ func TestSourceFallbacksWhiteBox(t *testing.T) {
 }
 
 func TestRobotEventAndPayloadErrWhiteBox(t *testing.T) {
-	h, _, _ := newHook(t)
+	h, _ := newHook(t)
 	ev := h.robotEvent("src", "t", "b", nil, "{}")
 	assert.NotNil(t, ev.Tags, "nil tags materialized")
 

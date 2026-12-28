@@ -82,7 +82,7 @@ func Run(ctx context.Context, db *store.DB, cfg config.Config, logger *slog.Logg
 	// (docs/api.md §1) — other MiBee products point at it out of the box.
 	// The meta flag makes this exactly-once: deleting the token afterwards
 	// is honored and it never resurrects.
-	if seeded, _, err := db.GetMeta(ctx, defaultTokenFlag); err != nil {
+	if seeded, _, err := db.GetMeta(ctx, builtinSeedFlag); err != nil {
 		return fmt.Errorf("read default-token flag: %w", err)
 	} else if seeded == "" {
 		raw := make([]byte, 18)
@@ -98,7 +98,7 @@ func Run(ctx context.Context, db *store.DB, cfg config.Config, logger *slog.Logg
 		if err := db.InsertIngestToken(ctx, t); err != nil {
 			return fmt.Errorf("seed default ingest token: %w", err)
 		}
-		if err := db.SetMeta(ctx, defaultTokenFlag, "1"); err != nil {
+		if err := db.SetMeta(ctx, builtinSeedFlag, "1"); err != nil {
 			return fmt.Errorf("write default-token flag: %w", err)
 		}
 		logger.Info("seeded default ingest token", "name", t.Name, "id", t.ID)
@@ -106,9 +106,9 @@ func Run(ctx context.Context, db *store.DB, cfg config.Config, logger *slog.Logg
 	return nil
 }
 
-// defaultTokenFlag marks "the built-in mibee token was seeded once" in the
+// builtinSeedFlag marks "the built-in mibee token was seeded once" in the
 // meta table, so a user who deletes it is honored.
-const defaultTokenFlag = "seeded_default_token"
+const builtinSeedFlag = "seeded_default_token"
 
 func ruleFromSeed(rs config.RuleSeed) (*rule.Rule, error) {
 	cooldown := 5 * time.Minute
