@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest';
 import {
   buildFlow, scopeFlow, collapseTiers, pulsesFor, indexNotification, remapId,
   layoutFlow, focusSet, edgeWidth, tierOf, pick, createPulseBus, pulseColor,
-  AI_ID, aiNode, withAINode, noteTone,
+  AI_ID, aiNode, withAINode, noteTone, buildRails, GATE_LIST, gateId, extraId, railNodeIds,
 } from './flowModel.js';
 
 const RULES = [
@@ -403,5 +403,31 @@ describe('configured ingress sources + DB-backed stats', () => {
     expect(vc.sources.map((s) => s.id)).toEqual(base.sources.map((s) => s.id));
     expect(vr.sources.filter((s) => s.configured).length).toBe(2);
     expect(vc.sources.filter((s) => s.configured).length).toBe(2);
+  });
+});
+describe('buildRails (#125)', () => {
+  it('always exposes the five L0 gate nodes with live counts', () => {
+    const r = buildRails({ gateCounts: { dedup: 3, silence: 1 } });
+    expect(r.gates.map((g) => g.gate)).toEqual(GATE_LIST);
+    expect(r.gates.find((g) => g.id === gateId('dedup')).count).toBe(3);
+    expect(r.gates.find((g) => g.id === gateId('silence')).count).toBe(1);
+    expect(r.gates.find((g) => g.id === gateId('cooldown')).count).toBe(0);
+  });
+  it('adds fan-out nodes only for configured paths and counts real rows', () => {
+    expect(buildRails({}).fanout.map((n) => n.id)).toEqual([extraId('escalation')]);
+    const r = buildRails({
+      subscriptions: [{ ID: 1 }, { ID: 2 }],
+      federationSites: [{ Name: 'site-a' }],
+      mesh: { enabled: true, members: ['a', 'b'] },
+    });
+    expect(r.fanout.map((n) => n.extra)).toEqual(['escalation', 'subscriptions', 'federation', 'mesh']);
+    expect(r.fanout.find((n) => n.extra === 'subscriptions').count).toBe(2);
+    expect(r.fanout.find((n) => n.extra === 'mesh').count).toBe(2);
+    expect(railNodeIds(r)).toContain(gateId('cooldown'));
+  });
+  it('tierOf maps rail ids so collapse/remap never folds them into a column', () => {
+    expect(tierOf(gateId('dedup'))).toBe('gates');
+    expect(tierOf(extraId('federation'))).toBe('extra');
+    expect(remapId(gateId('dedup'), { channels: true })).toBe(gateId('dedup'));
   });
 });

@@ -272,7 +272,10 @@ GET /api/stream?token=<stream_token>&since=<unix-ms>
 - `AIStatus`：AI 降级标注，**空串 = 健康**（非空说明该通知发出时 AI 层处于熔断/降级，摘要缺失）；
 - `TraceID`：OTel 管道 trace（未开启 telemetry 时为空），与日志 trace_id 对应，用于端到端排障。
 
-## 4. 通知中心 API（客户端拉取，M8 已实现）
+## 4. 通知中心
+
+- `GET /api/v1/notifications/{id}/trace`：单事件全链路追踪（#125），返回 `notification`、`event`、`rule`、`outcome`（最近一次闸门判定）、`deliveries`、`recipients`、`escalations`、`silences`、`trace_id`。
+- `GET /api/stream` 新增查询游标 `last_event_id=<id>|latest`：`latest` 为仅实时（跳过回放环），数字为断线续传；前端重连时携带，并按事件 id 抑制重复回放（#120/#125）。 API（客户端拉取，M8 已实现）
 
 - `GET /api/v1/notifications?since=&unread=1` 分页拉取：`unread=1` 只返回未读；行内含 `SnapshotURL`/`Source`/`SourceRef`（稳定承诺字段）与 `ReadAt`（null=未读）。
 - `POST /api/v1/notifications/{id}/read` 标记已读（幂等；未知 id 404）。

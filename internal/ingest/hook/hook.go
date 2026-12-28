@@ -158,6 +158,7 @@ func (h *Handler) barkPath(w http.ResponseWriter, r *http.Request, token string,
 		httpx.Error(w, http.StatusForbidden, "protocol_disabled", "bark protocol not enabled for this token")
 		return
 	}
+	metrics.IngestProtocols.WithLabelValues(protocol.Bark).Inc()
 	ev, err := bark.Parse(bark.Input{Key: token, Segs: segs, Query: r.URL.Query(), Body: body}, h.node, h.now())
 	if err != nil {
 		httpx.Error(w, http.StatusBadRequest, "missing_fields", err.Error())
@@ -228,6 +229,7 @@ func (h *Handler) post(w http.ResponseWriter, r *http.Request, token string, ent
 		return
 	}
 
+	metrics.IngestProtocols.WithLabelValues(proto).Inc()
 	source := h.sourceFor(entry, proto)
 	switch proto {
 	case protocol.Webhook:

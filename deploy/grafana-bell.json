@@ -1,49 +1,235 @@
 {
   "title": "MiBeeBell 蜂铃",
   "uid": "mibee-bell",
-  "tags": ["mibee"],
+  "tags": [
+    "mibee"
+  ],
   "timezone": "browser",
   "refresh": "30s",
-  "time": { "from": "now-6h", "to": "now" },
+  "time": {
+    "from": "now-6h",
+    "to": "now"
+  },
   "panels": [
     {
       "id": 1,
       "title": "事件摄取 (by source)",
       "type": "timeseries",
-      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 0 },
-      "targets": [{ "expr": "sum by (source) (rate(bell_events_ingested_total[5m]))", "legendFormat": "{{source}}" }],
-      "fieldConfig": { "defaults": { "unit": "ops" } }
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 0
+      },
+      "targets": [
+        {
+          "expr": "sum by (source) (rate(bell_events_ingested_total[5m]))",
+          "legendFormat": "{{source}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ops"
+        }
+      }
     },
     {
       "id": 2,
       "title": "通知产生 (by severity)",
       "type": "timeseries",
-      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 0 },
-      "targets": [{ "expr": "sum by (severity) (rate(bell_notifications_total[5m]))", "legendFormat": "{{severity}}" }],
-      "fieldConfig": { "defaults": { "unit": "ops" } }
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 0
+      },
+      "targets": [
+        {
+          "expr": "sum by (severity) (rate(bell_notifications_total[5m]))",
+          "legendFormat": "{{severity}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ops"
+        }
+      }
     },
     {
       "id": 3,
       "title": "渠道投递 (sent vs failed)",
       "type": "timeseries",
-      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 8 },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 8
+      },
       "targets": [
-        { "expr": "sum by (channel) (rate(bell_deliveries_total{status=\"sent\"}[5m]))", "legendFormat": "{{channel}} sent" },
-        { "expr": "sum by (channel) (rate(bell_deliveries_total{status=\"failed\"}[5m]))", "legendFormat": "{{channel}} failed" }
+        {
+          "expr": "sum by (channel) (rate(bell_deliveries_total{status=\"sent\"}[5m]))",
+          "legendFormat": "{{channel}} sent"
+        },
+        {
+          "expr": "sum by (channel) (rate(bell_deliveries_total{status=\"failed\"}[5m]))",
+          "legendFormat": "{{channel}} failed"
+        }
       ],
-      "fieldConfig": { "defaults": { "unit": "ops" } }
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ops"
+        }
+      }
     },
     {
       "id": 4,
       "title": "待升级计时器 / 总线丢弃",
       "type": "stat",
-      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 8 },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 8
+      },
       "targets": [
-        { "expr": "bell_escalation_pending", "legendFormat": "pending escalations" },
-        { "expr": "bell_events_dropped_total_gauge", "legendFormat": "bus dropped" }
+        {
+          "expr": "bell_escalation_pending",
+          "legendFormat": "pending escalations"
+        },
+        {
+          "expr": "bell_events_dropped_total_gauge",
+          "legendFormat": "bus dropped"
+        }
       ]
+    },
+    {
+      "id": 5,
+      "title": "入口协议分布 (rate)",
+      "type": "timeseries",
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 16
+      },
+      "targets": [
+        {
+          "expr": "sum by (protocol) (rate(bell_ingest_protocol_total[5m]))",
+          "legendFormat": "{{protocol}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ops"
+        }
+      }
+    },
+    {
+      "id": 6,
+      "title": "闸门抑制 (by gate stage)",
+      "type": "timeseries",
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 16
+      },
+      "targets": [
+        {
+          "expr": "sum by (stage) (rate(bell_events_dropped_total[5m]))",
+          "legendFormat": "{{stage}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ops"
+        }
+      }
+    },
+    {
+      "id": 7,
+      "title": "闸门抑制率",
+      "type": "stat",
+      "gridPos": {
+        "h": 8,
+        "w": 6,
+        "x": 0,
+        "y": 24
+      },
+      "targets": [
+        {
+          "expr": "sum(rate(bell_events_dropped_total[5m])) / clamp_min(sum(rate(bell_events_ingested_total[5m])), 0.001)",
+          "legendFormat": "suppression"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "yellow",
+                "value": 0.2
+              },
+              {
+                "color": "red",
+                "value": 0.5
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": 8,
+      "title": "订阅扇出 (by outcome)",
+      "type": "timeseries",
+      "gridPos": {
+        "h": 8,
+        "w": 9,
+        "x": 6,
+        "y": 24
+      },
+      "targets": [
+        {
+          "expr": "sum by (outcome) (rate(bell_subscription_fanout_total[5m]))",
+          "legendFormat": "{{outcome}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ops"
+        }
+      }
+    },
+    {
+      "id": 9,
+      "title": "跨站联邦流量 (by site/result)",
+      "type": "timeseries",
+      "gridPos": {
+        "h": 8,
+        "w": 9,
+        "x": 15,
+        "y": 24
+      },
+      "targets": [
+        {
+          "expr": "sum by (site, result) (rate(bell_federation_push_total[5m]))",
+          "legendFormat": "{{site}} {{result}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ops"
+        }
+      }
     }
   ],
   "schemaVersion": 39,
-  "version": 1
+  "version": 2
 }

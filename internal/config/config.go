@@ -8,9 +8,11 @@ import (
 	"fmt"
 	"net/url"
 	"os"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/Mi-Bee-Studio/MiBeeBell/internal/rule"
@@ -267,6 +269,7 @@ type AIDecision struct {
 // AIProvider is one OpenAI-compatible endpoint. api_key accepts an enc:
 // ciphertext (decrypted with the channel crypto.key at startup).
 type AIProvider struct {
+	ID             string `yaml:"id,omitempty"`
 	Name           string `yaml:"name"`
 	BaseURL        string `yaml:"base_url"`
 	APIKey         string `yaml:"api_key"`
@@ -280,6 +283,7 @@ type AIProvider struct {
 // EnrichEndpoint is one external tagging service (ADR-028 runtime HTTP
 // axis): POST the event, expect {"tags":{...},"summary":"..."} back.
 type EnrichEndpoint struct {
+	ID             string            `yaml:"id,omitempty"`
 	Name           string            `yaml:"name"`
 	URL            string            `yaml:"url"`
 	Headers        map[string]string `yaml:"headers"`
@@ -507,47 +511,9 @@ func (c *Config) Validate() error {
 	if err := c.validateFederation(); err != nil {
 		return err
 	}
-	seenAI := make(map[string]bool)
-	for i, p := range c.AI.Providers {
-		if p.Name == "" {
-			return fmt.Errorf("ai.providers[%d].name is required", i)
-		}
-		if seenAI[p.Name] {
-			return fmt.Errorf("ai.providers[%d].name %q duplicates an earlier entry", i, p.Name)
-		}
-		seenAI[p.Name] = true
-		if !strings.HasPrefix(p.BaseURL, "http://") && !strings.HasPrefix(p.BaseURL, "https://") {
-			return fmt.Errorf("ai.providers[%d] %s: base_url must start with http:// or https://, got %q", i, p.Name, p.BaseURL)
-		}
-		if p.TimeoutSeconds < 0 || p.TimeoutSeconds > 30 {
-			return fmt.Errorf("ai.providers[%d] %s: timeout_seconds must be 0 (default 2) .. 30", i, p.Name)
-		}
-	}
-	if c.AI.DailyBudget < 0 || c.AI.DailyBudget > 100000 {
-		return fmt.Errorf("ai.daily_budget must be 0 (off) .. 100000, got %d", c.AI.DailyBudget)
-	}
-	seenEnrich := make(map[string]bool)
-	for i, e := range c.Enrich {
-		if e.Name == "" {
-			return fmt.Errorf("enrich[%d].name is required", i)
-		}
-		if seenEnrich[e.Name] {
-			return fmt.Errorf("enrich[%d].name %q duplicates an earlier entry", i, e.Name)
-		}
-		seenEnrich[e.Name] = true
-		if !strings.HasPrefix(e.URL, "http://") && !strings.HasPrefix(e.URL, "https://") {
-			return fmt.Errorf("enrich[%d] %s: url must start with http:// or https://, got %q", i, e.Name, e.URL)
-		}
-		switch e.Stage {
-		case "", "pre_route", "post_route", "pre_dispatch":
-		default:
-			return fmt.Errorf("enrich[%d] %s: stage must be pre_route|post_route|pre_dispatch, got %q", i, e.Name, e.Stage)
-		}
-		if e.TimeoutSeconds < 0 || e.TimeoutSeconds > 30 {
-			return fmt.Errorf("enrich[%d] %s: timeout_seconds must be 0 (default 10) .. 30", i, e.Name)
-		}
-	}
-	if err := c.AI.validateBreaker(); err != nil {
+	// Single validation set shared by Load/Validate and the settings API
+	// (ValidateAIEnrich) — no drift between hand-edited yaml and the UI (#116).
+	if err := c.validateAIEnrich(); err != nil {
 		return err
 	}
 	if err := c.Otel.validate(); err != nil {
@@ -866,7 +832,17 @@ func (o Otel) validate() error {
 // via node-level replacement — comments and unrelated sections survive.
 // Sections are marshalled from Go values (e.g. config.AI / []EnrichEndpoint).
 // When path does not exist the sections become the whole document.
+var writeSectionsMu sync.Mutex
+
+// WriteSections updates the named top-level sections of the admin config
+// file in place: serialized by a package mutex, written atomically via a
+// same-directory temp file + fsync + rename, and forced to 0600 because the
+// file holds the admin password hash, crypto key and API credentials (#116).
 func WriteSections(path string, sections map[string]any) error {
+	// Serialize read-modify-write across concurrent settings PUTs (#116).
+	writeSectionsMu.Lock()
+	defer writeSectionsMu.Unlock()
+
 	var doc yaml.Node
 	raw, err := os.ReadFile(path) // #nosec G304 -- path is the admin-owned config file the server booted from
 	switch {
@@ -908,13 +884,38 @@ func WriteSections(path string, sections map[string]any) error {
 	if merr != nil {
 		return merr
 	}
-	mode := os.FileMode(0o600)
-	if st, serr := os.Stat(path); serr == nil {
-		mode = st.Mode().Perm()
+	// Atomic write in the same directory: unique temp file (no fixed .tmp
+	// race), fsync before rename, and 0600 because the config holds the
+	// admin password hash, crypto key and API credentials (#116).
+	dir := filepath.Dir(path)
+	tmp, cerr := os.CreateTemp(dir, ".bell-config-*.tmp")
+	if cerr != nil {
+		return cerr
 	}
-	tmp := path + ".tmp"
-	if werr := os.WriteFile(tmp, out, mode); werr != nil {
+	tmpName := tmp.Name()
+	cleanup := func() { _ = os.Remove(tmpName) }
+	if _, werr := tmp.Write(out); werr != nil {
+		_ = tmp.Close()
+		cleanup()
 		return werr
 	}
-	return os.Rename(tmp, path)
+	if cerr := tmp.Chmod(0o600); cerr != nil {
+		_ = tmp.Close()
+		cleanup()
+		return cerr
+	}
+	if serr := tmp.Sync(); serr != nil {
+		_ = tmp.Close()
+		cleanup()
+		return serr
+	}
+	if cerr := tmp.Close(); cerr != nil {
+		cleanup()
+		return cerr
+	}
+	if rerr := os.Rename(tmpName, path); rerr != nil {
+		cleanup()
+		return rerr
+	}
+	return nil
 }

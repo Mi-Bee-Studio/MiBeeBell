@@ -16,8 +16,9 @@ export const live = {
   emit(ev) { for (const fn of subs) fn(ev); },
 };
 
-export function streamURL(token, base = '') {
-  return `${base}api/stream?token=${encodeURIComponent(token)}`;
+export function streamURL(token, base = '', after = 0) {
+  const u = `${base}api/stream?token=${encodeURIComponent(token)}`;
+  return after ? `${u}&last_event_id=${encodeURIComponent(after)}` : u;
 }
 
 // backoffMs: 1s,2s,4s… capped at 30s for attempt n (0-based).
@@ -47,6 +48,7 @@ export function stopLive() {
   stopped = true;
   generation++;
   attempt = 0;
+  live.lastEventId = 0;
   if (retryTimer) { clearTimeout(retryTimer); retryTimer = null; }
   if (es) { es.close(); es = null; }
   if (live.connected) {
@@ -76,7 +78,10 @@ export async function startLive({ fetchToken, createSource, _gen } = {}) {
   if (!alive(gen)) return;
   if (!Ctor) return; // no EventSource available: pages fall back to polling
   if (es) { es.close(); es = null; }
-  const src = new Ctor(streamURL(token));
+  // Initial connect asks the server to skip the replay ring ('latest') so a
+  // fresh page does not re-toast old alerts; reconnects carry the numeric
+  // cursor so only events missed during the outage replay (#120).
+  const src = new Ctor(streamURL(token, '', live.lastEventId || 'latest'));
   es = src;
   // Every handler checks it still owns the bus slot: a superseded source
   // can deliver a queued open/error after its replacement was created.
@@ -91,13 +96,21 @@ export async function startLive({ fetchToken, createSource, _gen } = {}) {
     if (!owned()) return;
     scheduleReconnect({ fetchToken: mkToken, createSource: Ctor, _gen: gen });
   };
-  for (const kind of ['notification', 'delivery', 'escalation']) {
+  const KINDS = [
+    'notification', 'delivery', 'escalation', 'silence', 'config', 'gate',
+    'heartbeat', 'mesh', 'federation', 'ai',
+  ];
+  for (const kind of KINDS) {
     src.addEventListener(kind, (e) => {
       if (!owned()) return;
+      const id = Number(e.lastEventId) || 0;
+      // Replay guard: an event already seen (or older than the cursor) is
+      // dropped so reconnects never re-fire notifications/toasts (#120).
+      if (id && id <= live.lastEventId) return;
       let data = null;
       try { data = JSON.parse(e.data); } catch { data = {}; }
-      if (e.lastEventId) live.lastEventId = Number(e.lastEventId) || 0;
-      live.emit({ kind, data });
+      if (id) live.lastEventId = id;
+      live.emit({ kind, data, id });
     });
   }
 }

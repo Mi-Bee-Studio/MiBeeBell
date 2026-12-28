@@ -58,12 +58,20 @@ type Handler struct {
 
 	mu      sync.Mutex
 	limiter map[string]*bucket
+	// hook observes beat state for SSE (optional).
+	hook func(source, state string)
 }
 
 // New builds the beat Handler over the shared token registry.
 func New(tokens TokenSource, db *store.DB, bus Publisher, node string) *Handler {
 	return &Handler{tokens: tokens, db: db, bus: bus, node: node,
 		now: time.Now, limiter: map[string]*bucket{}}
+}
+
+// WithHook registers a heartbeat state observer (ok|recovered events).
+func (h *Handler) WithHook(fn func(source, state string)) *Handler {
+	h.hook = fn
+	return h
 }
 
 func (h *Handler) allow(key string) bool {
@@ -118,6 +126,13 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		httpx.Error(w, http.StatusInternalServerError, "db", err.Error())
 		return
+	}
+	if h.hook != nil {
+		if recovered {
+			h.hook(tok.DefaultSource, "recovered")
+		} else {
+			h.hook(tok.DefaultSource, "ok")
+		}
 	}
 	if recovered {
 		watch, werr := h.db.GetHeartbeatWatch(ctx, tok.ID)

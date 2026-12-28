@@ -21,12 +21,14 @@
   import {
     buildFlow, scopeFlow, collapseTiers, layoutFlow, pulsesFor, remapId, focusSet,
     shortLabel, createPulseBus, pulseColor, TIERS, pick, ruleId, AI_ID, aiNode, withAINode,
-    noteTone,
+    noteTone, buildRails,
   } from '../lib/flowModel.js';
   import { nodeTipParts } from '../lib/flowView.js';
+  import { sceneFor, pipelineScene, switchyardScene, towerScene, attachRails } from '../lib/flowScene.js';
+  import { toast } from '../lib/toast.js';
   import Icon from './Icon.svelte';
 
-  let { lang = 'zh-CN', notifications = null, scope = 'full' } = $props();
+  let { lang = 'zh-CN', notifications = null, scope = 'full', onopennotif = null } = $props();
 
   // The tier a scoped embed is about — drawn full strength while the
   // other tiers recede into context, and never auto-folded.
@@ -46,9 +48,17 @@
   let focus = $state(null);
   let cw = $state(1000);                               // container width (bind:clientWidth)
   let lastEvent = $state(null);
+  // Renderer mode (#133): 2D is the default lightweight SVG view; 3D is an
+  // explicit opt-in loaded as its own lazy chunk (never in the main bundle).
+  let mode = $state(saved.mode === '3d' ? '3d' : '2d');
+  let Flow3D = $state(null);
+  let flow3dRef = $state(null);
+  let webglFail = $state('');
+  let threeBusy = $state(false);
+  let railSel = $state(null);
 
   function persist() {
-    try { globalThis.localStorage?.setItem(lsKey(), JSON.stringify({ open, collapsed: collapsedUser })); } catch { /* quota */ }
+    try { globalThis.localStorage?.setItem(lsKey(), JSON.stringify({ open, mode, collapsed: collapsedUser })); } catch { /* quota */ }
   }
 
   // ── topology + notification window ──────────────────────────────
@@ -56,19 +66,33 @@
   let channels = $state([]);
   let tokens = $state([]);     // configured ingest entries (Settings ↔ graph truth)
   let stats = $state(null);    // DB-backed full-retained traffic counts
+  let subs = $state([]);       // per-person subscriptions (fan-out rail, #125)
+  let fedSites = $state([]);   // federation M1 member sites
+  let mesh = $state(null);     // mesh HA status
   async function loadTopo() {
-    const [r, c, tk, st] = await Promise.all([
+    const [r, c, tk, st, sb, fs, ms] = await Promise.all([
       api.listRules().catch(() => ({})),
       api.listChannels().catch(() => ({})),
       api.listIngestTokens().catch(() => ({})),
       api.flowStats().catch(() => null),
+      api.listSubscriptions().catch(() => ({})),
+      api.federationSites().catch(() => ({})),
+      api.mesh().catch(() => null),
     ]);
     rules = r.rules ?? [];
     channels = c.channels ?? [];
     tokens = tk.tokens ?? [];
     stats = st;
+    subs = sb.subscriptions ?? [];
+    fedSites = fs.sites ?? [];
+    mesh = ms;
   }
   loadTopo();
+  let cfgTimer = 0;
+  function scheduleTopo() {
+    clearTimeout(cfgTimer);
+    cfgTimer = setTimeout(() => { loadTopo(); loadAI(); }, 150); // topology SSE refresh <1s (#125)
+  }
 
   // Scoped embeds have no list of their own — pull the same recent
   // window the notification center shows, refreshed with the topology.
@@ -90,7 +114,26 @@
     try { ai = await api.aiStatus(); } catch { ai = null; }
   }
   loadAI();
-  const topoTimer = setInterval(() => { loadTopo(); loadAI(); if (!Array.isArray(notifications)) loadNotes(); }, 120000);
+  const topoTimer = setInterval(() => { loadTopo(); loadAI(); loadStats(); if (!Array.isArray(notifications)) loadNotes(); }, 120000);
+
+  // Channel delivery outcome split for the towers view (#133).
+  let dstats = $state([]);
+  async function loadStats() {
+    if (scope !== 'channels') return;
+    try { const r = await api.deliveryStats(24); dstats = r.stats ?? []; } catch { /* height-only fallback */ }
+  }
+  loadStats();
+  const statsByLabel = $derived(Object.fromEntries(
+    dstats.map((s) => [s.Channel, { sent: s.Sent, failed: s.Failed, skipped: s.Skipped }]),
+  ));
+  // Live L0 gate drop counts from SSE gate events (#125).
+  let gateStats = $state({});
+  let lastGate = $state(null);
+  const flowRails = $derived(buildRails({ gateCounts: gateStats, subscriptions: subs, federationSites: fedSites, mesh }));
+  const flowRailsLocalized = $derived({
+    gates: flowRails.gates.map((g) => ({ ...g, label: t(lang, 'gate_' + g.gate) })),
+    fanout: flowRails.fanout.map((f) => ({ ...f, label: t(lang, 'rail_' + f.extra) })),
+  });
 
   const AUTO_FOLD = 7; // tiers larger than this fold until the user says otherwise
   const flow = $derived(scopeFlow(buildFlow({ rules, channels, notifications: notes, tokens, stats }), scope));
@@ -144,6 +187,44 @@
     return aiInfo ? withAINode(base, { ...aiInfo, label: t(lang, 'flowAI') }) : base;
   });
   const keep = $derived(focusSet(view, focus));
+  const sceneName = $derived(sceneFor(scope));
+  const scene3d = $derived.by(() => {
+    const base = sceneName === 'switchyard' ? switchyardScene(layout)
+      : sceneName === 'towers' ? towerScene(layout, statsByLabel)
+      : pipelineScene(layout);
+    return attachRails(base, flowRailsLocalized);
+  });
+  async function setMode(m) {
+    if (m === '3d') {
+      if (layout.nodes.length > 220) { toast.bad(t(lang, 'flow3DTooBig')); return; }
+      if (threeBusy) return;
+      threeBusy = true;
+      try {
+        if (!Flow3D) {
+          const mod = await import('./FlowGraph3D.svelte');
+          Flow3D = mod.default;
+        }
+        mode = '3d'; webglFail = ''; persist();
+      } catch { webglFail = t(lang, 'flowNoWebGL'); mode = '2d'; }
+      finally { threeBusy = false; }
+    } else { mode = '2d'; persist(); }
+  }
+  function on3dFail(msg) {
+    webglFail = msg || t(lang, 'flowNoWebGL');
+    mode = '2d'; persist();
+  }
+  async function drillLatest(node) {
+    if (!onopennotif || !node) return;
+    try {
+      const r = await api.notifications('?limit=50');
+      const list = r.notifications ?? [];
+      let hit = null;
+      if (node.kind === 'source') hit = list.find((x) => String(pick(x, 'Source')) === String(node.label));
+      else if (node.kind === 'rule') hit = list.find((x) => ruleId(Number(pick(x, 'RuleID') ?? 0)) === node.id);
+      if (!hit) hit = list[0];
+      if (hit) onopennotif(pick(hit, 'ID'));
+    } catch { /* ignore */ }
+  }
   const empty = $derived(flow.sources.length + flow.rules.length + flow.channels.length === 0);
   const hasTraffic = $derived(flow.s2r.length > 0);
 
@@ -299,6 +380,22 @@
   let armedAt = 0;
   const offLive = live.subscribe((ev) => {
     if (ev.kind === 'status') { if (ev.connected) { armedAt = Date.now(); loadTopo(); } return; }
+    if (ev.kind === 'config' || ev.kind === 'silence' || ev.kind === 'federation' || ev.kind === 'mesh') { scheduleTopo(); return; }
+    if (ev.kind === 'gate') {
+      const d = ev.data ?? {};
+      const g = String(d.gate || 'routing');
+      gateStats = { ...gateStats, [g]: (gateStats[g] ?? 0) + 1 };
+      lastGate = { gate: g, reason: d.reason || '', outcome: d.outcome || 'dropped', at: Date.now() };
+      liveSeen = true;
+      lastEvent = { kind: 'gate', status: g + (d.reason ? ' · ' + d.reason : ''), tone: 'warn', at: Date.now(), from: d.source || '', to: '' };
+      return;
+    }
+    if (ev.kind === 'heartbeat') {
+      const d = ev.data ?? {};
+      liveSeen = true;
+      lastEvent = { kind: 'heartbeat', status: String(d.source || '') + ' ' + String(d.state || ''), tone: d.state === 'down' ? 'bad' : 'ok', at: Date.now(), from: String(d.source || ''), to: '' };
+      return;
+    }
     if (ev.kind !== 'notification' && ev.kind !== 'delivery' && ev.kind !== 'escalation') return;
     const pulses = pulsesFor(ev, flow.index);
     if (Date.now() - armedAt < 2500) {
@@ -348,6 +445,7 @@
   onDestroy(() => {
     offLive(); offBus();
     clearInterval(topoTimer);
+    clearTimeout(cfgTimer);
     if (raf) cancelAnimationFrame(raf);
     for (const tm of flashTimers.values()) clearTimeout(tm);
   });
@@ -367,10 +465,24 @@
     {#if open && focus}
       <button class="ghost sm" onclick={() => (focus = null)}><Icon name="x" size={13} /> {t(lang, 'flowClearFocus')}</button>
     {/if}
+    {#if open}
+      <div class="seg flow-mode" role="group" aria-label={t(lang, 'flowRenderMode')}>
+        <button class:on={mode === '2d'} onclick={() => setMode('2d')} aria-pressed={mode === '2d'}>2D</button>
+        <button class:on={mode === '3d'} onclick={() => setMode('3d')} disabled={threeBusy} aria-pressed={mode === '3d'}>3D</button>
+      </div>
+      {#if mode === '3d' && Flow3D}
+        <div class="seg flow-cam" role="group" aria-label={t(lang, 'flowCameraPreset')}>
+          <button class="sm" onclick={() => flow3dRef?.setView('panoramic')}>{t(lang, 'flowCamPanoramic')}</button>
+          <button class="sm" onclick={() => flow3dRef?.setView('top')}>{t(lang, 'flowCamTop')}</button>
+          <button class="sm" onclick={() => flow3dRef?.setView('focus')} disabled={!focus && !railSel}>{t(lang, 'flowCamFocus')}</button>
+        </div>
+      {/if}
+    {/if}
   </header>
 
   {#if open}
     <div class="flow-body" id="flow-body">
+      {#if webglFail}<p class="hint" role="status" style="color:var(--warn);margin:0 0 8px">{webglFail}</p>{/if}
       {#if empty}
         <p class="flow-empty muted">{t(lang, 'flowEmpty')}</p>
       {:else}
@@ -395,6 +507,36 @@
           {/each}
         </div>
 
+        <!-- Full-chain rails (#125): L0 gate drops + fan-out paths -->
+        <div class="flow-rails" aria-label={t(lang, 'flowRailsLabel')}>
+          <div class="rail-row gates">
+            <span class="rail-k muted">{t(lang, 'flowGatesRail')}</span>
+            {#each flowRails.gates as g (g.id)}
+              <button class="rail-node {g.gate}" class:on={railSel?.id === g.id}
+                title={`${t(lang, 'gate_' + g.gate)} · ${g.count}`}
+                onclick={() => (railSel = g)}>
+                {t(lang, 'gate_' + g.gate)} <b class="mono">{g.count}</b>
+              </button>
+            {/each}
+          </div>
+          {#if flowRails.fanout.length}
+            <div class="rail-row fanout">
+              <span class="rail-k muted">{t(lang, 'flowFanoutRail')}</span>
+              {#each flowRails.fanout as f (f.id)}
+                <button class="rail-node {f.extra}" class:on={railSel?.id === f.id}
+                  title={`${t(lang, 'rail_' + f.extra)} · ${f.count}`}
+                  onclick={() => (railSel = f)}>
+                  {t(lang, 'rail_' + f.extra)} <b class="mono">{f.count}</b>
+                </button>
+              {/each}
+            </div>
+          {/if}
+        </div>
+
+        {#if mode === '3d' && Flow3D}
+          <Flow3D bind:this={flow3dRef} scene={scene3d} {keep} {bus} {lang} {tierLabel} {subject} focusId={focus}
+            onpick={toggleFocus} onfail={on3dFail} />
+        {:else}
         <div class="flow-svg-wrap">
             <svg class="flow-svg" viewBox="0 {layout.vbY ?? 0} {layout.width} {layout.vbH ?? layout.height}" role="img" aria-label={t(lang, 'flowTitle')}>
               <g class="edges">
@@ -424,6 +566,8 @@
               <g class="particles" bind:this={particleLayer}></g>
               <g class="nodes">
                 {#each layout.nodes as n (n.id)}
+                  <!-- mouse-only visual node: keyboard equivalents are the flow-kbd buttons below (#133 a11y) -->
+                  <!-- svelte-ignore a11y_no_static_element_interactions -->
                   <g
                     class="fnode {n.tier}"
                     class:off={n.enabled === false}
@@ -433,11 +577,7 @@
                     class:dim={keep && !keep.has(n.id)}
                     class:focus={focus === n.id}
                     transform="translate({n.x - n.w / 2},{n.y - n.h / 2})"
-                    role={n.kind === 'ai' ? 'img' : 'button'}
-                    tabindex={n.kind === 'ai' ? -1 : 0}
-                    aria-pressed={focus === n.id}
-                    onclick={() => n.kind !== 'ai' && toggleFocus(n.id)}
-                    onkeydown={(e) => (e.key === 'Enter' || e.key === ' ') && n.kind !== 'ai' && (e.preventDefault(), toggleFocus(n.id))}
+                    onmouseup={() => n.kind !== 'ai' && toggleFocus(n.id)}
                     use:registerNode={n.id}
                   >
                     <title>{nodeTitle(n)}</title>
@@ -457,6 +597,15 @@
               </g>
             </svg>
           </div>
+          <!-- keyboard-equivalent node buttons (#133 a11y) -->
+          <div class="flow-kbd" aria-label={t(lang, 'flowKeyboardNodes')}>
+            {#each layout.nodes.filter((n) => n.kind !== 'ai') as n (n.id)}
+              <button class="sm ghost" aria-pressed={focus === n.id} onclick={() => toggleFocus(n.id)}>
+                {n.label || n.id}<span class="mono"> · {n.count}</span>
+              </button>
+            {/each}
+          </div>
+        {/if}
 
         <footer class="flow-foot muted">
           <span class="lg"><i style="background:{C.info}"></i>{tierLabel('sources')} → <i style="background:var(--accent)"></i>{tierLabel('rules')} → <i style="background:{C.ok}"></i>{tierLabel('channels')}</span>
@@ -470,6 +619,9 @@
             <span class="lg" title={tf(lang, 'flowPrunedTitle', { days: 30 })}>{tf(lang, 'flowPruned', { n: stats.pruned_sources })}</span>
           {/if}
           <span class="spacer"></span>
+          {#if focus && onopennotif}
+            <button class="sm ghost" onclick={() => drillLatest(layout.byId.get(focus))}><Icon name="activity" size={12} /> {t(lang, 'traceOpen')}</button>
+          {/if}
           {#if lastEvent}
             {#key lastEvent.at}
               <span class="mono last"><i class="dot {lastEvent.tone}"></i>{t(lang, 'flowLast')} {new Date(lastEvent.at).toTimeString().slice(0, 8)} · {lastEvent.from}{#if lastEvent.to} → {lastEvent.to}{/if}{#if lastEvent.kind !== 's2r'} · {lastEvent.status}{/if}</span>

@@ -22,3 +22,11 @@ export function nodeTipParts(n, tierLabel = (x) => x) {
     type: n.type ?? '', health: n.health ?? '', agg: false,
   };
 }
+
+// isDragGesture: pointer travel beyond `threshold` px means the user was
+// orbiting the 3D camera, not clicking a node (a click must not fight
+// the drag that follows it).
+export function isDragGesture(from, to, threshold = 6) {
+  if (!from || !to) return false;
+  return Math.hypot(to.x - from.x, to.y - from.y) > threshold;
+}

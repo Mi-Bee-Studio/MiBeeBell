@@ -85,6 +85,7 @@ func (h *Handler) subscriptions(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		h.reload()
+		h.configChanged("subscriptions", "created", s.ID, s.Name)
 		writeJSON(w, http.StatusCreated, maskSubscription(s))
 	default:
 		writeErr(w, http.StatusMethodNotAllowed, "method", "GET/POST only")
@@ -138,6 +139,7 @@ func (h *Handler) subscriptionsByID(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		h.reload()
+		h.configChanged("subscriptions", "updated", s.ID, s.Name)
 		writeJSON(w, http.StatusOK, maskSubscription(s))
 	case http.MethodDelete:
 		if err := h.db.DeleteSubscription(r.Context(), id); err != nil {
@@ -145,6 +147,7 @@ func (h *Handler) subscriptionsByID(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		h.reload()
+		h.configChanged("subscriptions", "deleted", id, "")
 		writeJSON(w, http.StatusOK, map[string]string{"status": "deleted"})
 	default:
 		writeErr(w, http.StatusMethodNotAllowed, "method", "GET/PUT/DELETE only")

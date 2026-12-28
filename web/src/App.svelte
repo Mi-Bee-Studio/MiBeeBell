@@ -6,6 +6,7 @@
   import { toast } from './lib/toast.js';
   import { live, startLive, stopLive } from './lib/live.js';
   import { parseHash, deepLink } from './lib/hashRoute.js';
+  import { canLeave } from './lib/unsaved.js';
   import { notifyPref, setNotifyPref, notifyPermission, requestNotifyPermission, shouldNotify, show } from './lib/desktopNotify.js';
   import BellMark from './components/BellMark.svelte';
   import Icon from './components/Icon.svelte';
@@ -48,6 +49,7 @@
   function nav(r) {
     const { path, params } = parseHash(r);
     const next = normalizeRoute(path);
+    if (next !== route && !canLeave()) return; // unsaved-edit guard (#119)
     deepEvent = params.get('event') || '';
     if (next !== route) { route = next; scrollTop(); }
     location.hash = r;
@@ -56,6 +58,7 @@
     const raw = location.hash.replace('#', '') || '/history';
     const { path, params } = parseHash(raw);
     const next = normalizeRoute(path);
+    if (next !== route && !canLeave()) { location.hash = '#' + route; return; }
     deepEvent = params.get('event') || '';
     if (next !== route) { route = next; scrollTop(); }
     // a normalized path must not drop the query (deep links survive /mesh → /settings)
@@ -189,7 +192,7 @@
           <a
             href={`#${r}`}
             class:active={route === r}
-            onclick={() => nav(r)}
+            onclick={(e) => { e.preventDefault(); nav(r); }}
           >
             <Icon name={ico} size={16} />
             {t(lang, key)}
@@ -246,7 +249,7 @@
     {/if}
     <nav class="bottomnav" aria-label="main">
       {#each NAV as [r, key, ico]}
-        <a href={`#${r}`} class:active={route === r} onclick={() => nav(r)}>
+        <a href={`#${r}`} class:active={route === r} onclick={(e) => { e.preventDefault(); nav(r); }}>
           <span class="ico"><Icon name={ico} size={19} /></span>
           <span>{t(lang, key)}</span>
           {#if r === "/history" && unread > 0}<span class="navdot" title="{unread}"></span>{/if}

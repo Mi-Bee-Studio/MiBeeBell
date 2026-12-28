@@ -479,7 +479,7 @@
     {#if !tokCreated}
       <label class="lbl" for="wz-src" style="margin-top:10px">{t(lang, 'wizTokenSource')}</label>
       <input id="wz-src" bind:value={tokSource} placeholder="mibee-nvr" />
-      <label class="lbl" style="margin-top:10px">{t(lang, 'protocols')}</label>
+      <span class="lbl" style="display:block;margin-top:10px">{t(lang, 'protocols')}</span>
       <div class="pick" role="group" aria-label={t(lang, 'protocols')}>
         {#each MULTI_PROTOCOLS as p (p)}
           <label class="pk" class:on={tokMulti.includes(p)}>
@@ -488,7 +488,7 @@
           </label>
         {/each}
       </div>
-      <label class="lbl" style="margin-top:8px">{t(lang, 'robotProtocols')}</label>
+      <span class="lbl" style="display:block;margin-top:8px">{t(lang, 'robotProtocols')}</span>
       <div class="row" role="radiogroup" aria-label={t(lang, 'robotProtocols')} style="gap:14px;margin:4px 0 0">
         {#each ['', ...ROBOT_PROTOCOLS] as p (p)}
           <label class="lbl" style="margin:0;display:inline-flex;align-items:center;gap:6px;cursor:pointer">

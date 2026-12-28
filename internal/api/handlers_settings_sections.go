@@ -47,6 +47,13 @@ func (h *Handler) settingsTelemetry(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if r.Method == http.MethodGet {
+		h.cfgMu.RLock()
+		defer h.cfgMu.RUnlock()
+	} else {
+		h.cfgMu.Lock()
+		defer h.cfgMu.Unlock()
+	}
+	if r.Method == http.MethodGet {
 		writeJSON(w, http.StatusOK, toTelemetryDTO(h.baseCfg.Otel))
 		return
 	}
@@ -79,6 +86,7 @@ func (h *Handler) settingsTelemetry(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	h.baseCfg.Otel = next
+	h.configChanged("settings", "updated", 0, "otel")
 	writeJSON(w, http.StatusOK, map[string]any{"status": "saved", "restart_required": true})
 }
 
@@ -114,6 +122,13 @@ func (h *Handler) settingsIngest(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, "no_config", "config source not wired")
 		return
 	}
+	if r.Method == http.MethodGet {
+		h.cfgMu.RLock()
+		defer h.cfgMu.RUnlock()
+	} else {
+		h.cfgMu.Lock()
+		defer h.cfgMu.Unlock()
+	}
 	mqtt, tokens := h.diskIngest()
 	if r.Method == http.MethodGet {
 		writeJSON(w, http.StatusOK, ingestDTO{
@@ -133,6 +148,7 @@ func (h *Handler) settingsIngest(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	h.baseCfg.Ingest = next
+	h.configChanged("settings", "updated", 0, "ingest")
 	writeJSON(w, http.StatusOK, map[string]any{"status": "saved", "restart_required": true})
 }
 
@@ -149,6 +165,13 @@ func (h *Handler) settingsRender(w http.ResponseWriter, r *http.Request) {
 	if h.baseCfg == nil || h.cfgPath == "" {
 		writeErr(w, http.StatusInternalServerError, "no_config", "config source not wired")
 		return
+	}
+	if r.Method == http.MethodGet {
+		h.cfgMu.RLock()
+		defer h.cfgMu.RUnlock()
+	} else {
+		h.cfgMu.Lock()
+		defer h.cfgMu.Unlock()
 	}
 	if r.Method == http.MethodGet {
 		writeJSON(w, http.StatusOK, renderDTO{h.baseCfg.Render.DefaultLang, h.baseCfg.Render.Timezone})
@@ -168,6 +191,7 @@ func (h *Handler) settingsRender(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	h.baseCfg.Render = next
+	h.configChanged("settings", "updated", 0, "render")
 	writeJSON(w, http.StatusOK, map[string]any{"status": "saved", "restart_required": true})
 }
 
@@ -186,6 +210,13 @@ func (h *Handler) settingsRetention(w http.ResponseWriter, r *http.Request) {
 	if h.baseCfg == nil || h.cfgPath == "" {
 		writeErr(w, http.StatusInternalServerError, "no_config", "config source not wired")
 		return
+	}
+	if r.Method == http.MethodGet {
+		h.cfgMu.RLock()
+		defer h.cfgMu.RUnlock()
+	} else {
+		h.cfgMu.Lock()
+		defer h.cfgMu.Unlock()
 	}
 	if r.Method == http.MethodGet {
 		rt := h.baseCfg.Storage.Retention
@@ -259,7 +290,9 @@ func (h *Handler) changePassword(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	h.password = hash
+	h.cfgMu.Lock()
 	h.baseCfg.Auth.PasswordHash = hash
+	h.cfgMu.Unlock()
 	if h.auth != nil {
 		h.auth.Reset(hash) // all existing tokens die now
 	}
@@ -286,6 +319,13 @@ func (h *Handler) settingsHealthCheck(w http.ResponseWriter, r *http.Request) {
 	if h.baseCfg == nil || h.cfgPath == "" {
 		writeErr(w, http.StatusInternalServerError, "no_config", "config source not wired")
 		return
+	}
+	if r.Method == http.MethodGet {
+		h.cfgMu.RLock()
+		defer h.cfgMu.RUnlock()
+	} else {
+		h.cfgMu.Lock()
+		defer h.cfgMu.Unlock()
 	}
 	if r.Method == http.MethodGet {
 		hc := h.baseCfg.HealthCheck
@@ -336,6 +376,13 @@ func (h *Handler) settingsDigest(w http.ResponseWriter, r *http.Request) {
 	if h.baseCfg == nil || h.cfgPath == "" {
 		writeErr(w, http.StatusInternalServerError, "no_config", "config source not wired")
 		return
+	}
+	if r.Method == http.MethodGet {
+		h.cfgMu.RLock()
+		defer h.cfgMu.RUnlock()
+	} else {
+		h.cfgMu.Lock()
+		defer h.cfgMu.Unlock()
 	}
 	if r.Method == http.MethodGet {
 		d := h.baseCfg.Digest

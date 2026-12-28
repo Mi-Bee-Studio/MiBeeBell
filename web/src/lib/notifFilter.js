@@ -11,10 +11,11 @@ export function pascal(n, k) {
 
 // filterNotifications({sev, unreadOnly, search}) → the visible list.
 // search is case-insensitive substring over title/source/body/sourceref.
-export function filterNotifications(list, { sev = '', unreadOnly = false, search = '' } = {}) {
+export function filterNotifications(list, { sev = '', unreadOnly = false, search = '', source = '' } = {}) {
   const q = search.trim().toLowerCase();
   return list.filter((n) => {
     if (sev && pascal(n, 'Severity') !== sev) return false;
+    if (source && pascal(n, 'Source') !== source) return false; // exact match, not substring
     if (unreadOnly && pascal(n, 'ReadAt')) return false;
     if (q) {
       const hay = `${pascal(n, 'Title') ?? ''} ${pascal(n, 'Source') ?? ''} ${pascal(n, 'Body') ?? ''} ${pascal(n, 'SourceRef') ?? ''}`.toLowerCase();

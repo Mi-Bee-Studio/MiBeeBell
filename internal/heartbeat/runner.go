@@ -25,12 +25,19 @@ type Runner struct {
 	node  string
 	log   *slog.Logger
 	clock func() time.Time
+	hook  func(source, name, state string) // SSE heartbeat state surface (#125)
 }
 
 // NewRunner wires the watchdog against the store and bus (node stamps the
 // generated events, same convention as the ingest handlers).
 func NewRunner(db *store.DB, bus Publisher, node string, log *slog.Logger) *Runner {
 	return &Runner{db: db, bus: bus, node: node, log: log, clock: time.Now}
+}
+
+// WithHook registers a state observer (timeout raised).
+func (r *Runner) WithHook(fn func(source, name, state string)) *Runner {
+	r.hook = fn
+	return r
 }
 
 // WithClock injects a deterministic clock (tests).
@@ -80,6 +87,9 @@ func (r *Runner) ScanOnce(ctx context.Context) error {
 			continue
 		}
 		metrics.HeartbeatTimeouts.WithLabelValues(w.Source).Inc()
+		if r.hook != nil {
+			r.hook(w.Source, w.Name, "down")
+		}
 		r.log.Warn("heartbeat timeout", "source", w.Source, "timeout_s", w.TimeoutS,
 			"last_beat", time.UnixMilli(w.LastBeatMS).Format(time.RFC3339))
 	}

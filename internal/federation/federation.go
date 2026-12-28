@@ -66,8 +66,9 @@ type Pusher struct {
 	client *http.Client
 	logger *slog.Logger
 
-	mu     sync.Mutex
-	status map[string]*SiteStatus
+	mu       sync.Mutex
+	status   map[string]*SiteStatus
+	onResult func(site, op string, ok bool, errMsg string) // SSE + metrics (#125)
 }
 
 // NewPusher builds a pusher; origin is this aggregator's site name as the
@@ -78,6 +79,12 @@ func NewPusher(origin string, sites []config.FederationSite, logger *slog.Logger
 		client: &http.Client{Timeout: 5 * time.Second},
 		status: make(map[string]*SiteStatus, len(sites)),
 	}
+}
+
+// WithResultHook registers a push outcome observer.
+func (p *Pusher) WithResultHook(fn func(site, op string, ok bool, errMsg string)) *Pusher {
+	p.onResult = fn
+	return p
 }
 
 // Sites returns the configured site registry (name+url as-is).
@@ -98,15 +105,19 @@ func (p *Pusher) Statuses() []SiteStatus {
 	return out
 }
 
-func (p *Pusher) record(name string, ok bool, errMsg string) {
+func (p *Pusher) record(name, op string, ok bool, errMsg string) {
 	p.mu.Lock()
-	defer p.mu.Unlock()
 	cur := p.status[name]
 	if cur == nil {
 		cur = &SiteStatus{Name: name}
 		p.status[name] = cur
 	}
 	cur.LastAt, cur.LastOK, cur.HasPush, cur.Error = time.Now().UnixMilli(), ok, true, errMsg
+	hook := p.onResult
+	p.mu.Unlock()
+	if hook != nil {
+		hook(name, op, ok, errMsg)
+	}
 }
 
 // PushSilence delivers one operation to every site concurrently and returns
@@ -130,24 +141,24 @@ func (p *Pusher) deliver(s config.FederationSite, body []byte, op string) {
 	// the client timeout governs.
 	req, err := http.NewRequestWithContext(context.Background(), http.MethodPost, s.URL+AcceptPath, bytes.NewReader(body))
 	if err != nil {
-		p.record(s.Name, false, err.Error())
+		p.record(s.Name, op, false, err.Error())
 		return
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Authorization", "Bearer "+s.Token)
 	resp, err := p.client.Do(req)
 	if err != nil {
-		p.record(s.Name, false, err.Error())
+		p.record(s.Name, op, false, err.Error())
 		p.logger.Warn("federation: push failed", "site", s.Name, "op", op, "err", err)
 		return
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode/100 != 2 {
-		p.record(s.Name, false, fmt.Sprintf("HTTP %d", resp.StatusCode))
+		p.record(s.Name, op, false, fmt.Sprintf("HTTP %d", resp.StatusCode))
 		p.logger.Warn("federation: push rejected", "site", s.Name, "op", op, "status", resp.StatusCode)
 		return
 	}
-	p.record(s.Name, true, "")
+	p.record(s.Name, op, true, "")
 	p.logger.Info("federation: silence pushed", "site", s.Name, "op", op)
 }
 

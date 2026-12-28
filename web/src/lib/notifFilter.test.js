@@ -47,6 +47,10 @@ describe('filterNotifications', () => {
   it('combines severity + unread + search', () => {
     expect(filterNotifications(LIST, { sev: 'error', unreadOnly: true, search: 'cam' }).map((x) => x.ID)).toEqual([4]);
   });
+  it('exact source filter does not fall back to substring matching', () => {
+    expect(filterNotifications(LIST, { source: 'nvr' }).map((x) => x.ID)).toEqual([1, 3]);
+    expect(filterNotifications(LIST, { source: 'nv' })).toEqual([]);
+  });
   it('yields empty on no match (drives the filtered empty state)', () => {
     expect(filterNotifications(LIST, { search: 'zzz' })).toEqual([]);
   });
