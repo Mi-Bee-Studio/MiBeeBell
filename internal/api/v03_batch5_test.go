@@ -158,10 +158,6 @@ func TestRulesExportImportAndBatchPreview(t *testing.T) {
 	assert.Empty(t, rep["errors"].([]any))
 
 	// dry-run with an update + create + unknown channel
-	mod := strings.Replace(wx.Body.String(), `"Name":"r2"`, `"Name":"r2-renamed"`, 1)
-	mod = strings.Replace(mod, `"Priority":50`, `"Priority":10`, 1)
-	mod = strings.Replace(mod, `{"Name":"r2-renamed"`, `{"Name":"r2-renamed"`, 1)
-	// craft a simpler explicit bundle to avoid brittle string surgery
 	explicit := `{"rules":[
 		{"name":"r1","match":{"source":"nvr","tags":{"zone":"lab"}},"channels":["c1"],"priority":10,"cooldown_seconds":120,"dedup_seconds":60,"persist_filter":1,"notify_resolved":true,"enabled":true},
 		{"name":"r3","match":{"source":"new"},"channels":["c1"],"priority":100,"cooldown_seconds":300,"dedup_seconds":60,"persist_filter":1,"notify_resolved":true,"enabled":true},
