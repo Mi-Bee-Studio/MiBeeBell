@@ -18,12 +18,14 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
+// ChannelDraft is one parsed channel ready for creation/export.
 type ChannelDraft struct {
 	Name   string            `json:"name"`
 	Type   string            `json:"type"`
 	Config map[string]string `json:"config"`
 }
 
+// Report is the readable import output (drafts + unsupported list).
 type Report struct {
 	Format      string         `json:"format"`
 	Channels    []ChannelDraft `json:"channels"`
@@ -100,7 +102,8 @@ func ParseChannelURLs(content []byte) (Report, error) {
 	}
 	var items []item
 	trim := strings.TrimSpace(string(content))
-	if strings.HasPrefix(trim, "{") {
+	switch {
+	case strings.HasPrefix(trim, "{"):
 		var body struct {
 			URLs  []string `json:"urls"`
 			Items []item   `json:"items"`
@@ -112,7 +115,7 @@ func ParseChannelURLs(content []byte) (Report, error) {
 			items = append(items, item{URL: u})
 		}
 		items = append(items, body.Items...)
-	} else if strings.HasPrefix(trim, "[") {
+	case strings.HasPrefix(trim, "["):
 		var raw []any
 		if err := json.Unmarshal(content, &raw); err != nil {
 			return rep, fmt.Errorf("bad channels json: %w", err)
@@ -127,7 +130,7 @@ func ParseChannelURLs(content []byte) (Report, error) {
 				items = append(items, item{URL: u, Name: n})
 			}
 		}
-	} else {
+	default:
 		for _, line := range strings.Split(trim, "\n") {
 			line = strings.TrimSpace(line)
 			if line == "" || strings.HasPrefix(line, "#") {
@@ -339,6 +342,7 @@ func sanitize(s string) string {
 
 // ── Grafana OnCall / Opsgenie JSON ─────────────────────────────────────
 
+// ParseOnCall converts a Grafana OnCall export into channels and rules.
 func ParseOnCall(content []byte) (Report, error) {
 	rep := Report{Format: "oncall", Channels: []ChannelDraft{}, Rules: []rule.Rule{}, Unsupported: []string{}, Warnings: []string{}}
 	var root map[string]any
@@ -420,6 +424,7 @@ func ParseOnCall(content []byte) (Report, error) {
 	return rep, nil
 }
 
+// ParseOpsgenie converts an Opsgenie export into channels and rules.
 func ParseOpsgenie(content []byte) (Report, error) {
 	rep := Report{Format: "opsgenie", Channels: []ChannelDraft{}, Rules: []rule.Rule{}, Unsupported: []string{}, Warnings: []string{}}
 	var root map[string]any

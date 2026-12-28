@@ -19,6 +19,7 @@ import (
 	"time"
 )
 
+// Server is an MCP stdio server bound to the Bell management API.
 type Server struct {
 	BaseURL string
 	Token   string
@@ -27,6 +28,7 @@ type Server struct {
 	Actor   string
 }
 
+// New builds a server against baseURL with the single-admin token.
 func New(baseURL, token string, logger *slog.Logger) *Server {
 	if logger == nil {
 		logger = slog.Default()

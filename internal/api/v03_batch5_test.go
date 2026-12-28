@@ -174,7 +174,7 @@ func TestRulesExportImportAndBatchPreview(t *testing.T) {
 	assert.Contains(t, rep["created"].([]any), "r3")
 	assert.NotEmpty(t, rep["errors"].([]any))
 	// apply it
-	w, rep = doJSON(t, mux, http.MethodPost, "/api/v1/rules/import", tok, explicit)
+	w, _ = doJSON(t, mux, http.MethodPost, "/api/v1/rules/import", tok, explicit)
 	require.Equal(t, http.StatusOK, w.Code)
 	rs, _ := db.ListRules(context.Background())
 	names := map[string]bool{}
@@ -182,7 +182,6 @@ func TestRulesExportImportAndBatchPreview(t *testing.T) {
 		names[r.Name] = true
 	}
 	assert.True(t, names["r1"] && names["r3"])
-	_ = mod
 
 	// batch preview: valid + invalid entry
 	w, pv := doJSON(t, mux, http.MethodPost, "/api/v1/rules/preview", tok, `{"rules":[{"name":"a","match":{"source":"nvr"}},{"name":"bad","match":{"expr":"1 +"}}]}`)

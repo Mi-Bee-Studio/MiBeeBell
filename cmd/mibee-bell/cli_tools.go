@@ -48,7 +48,7 @@ func runNotify(args []string) int {
 	}
 	base, tok := cliServerToken(server, token)
 	payload, _ := json.Marshal(map[string]string{"title": *title, "body": *body, "severity": *severity, "lang": *lang})
-	req, err := http.NewRequest(http.MethodPost, base+"/api/v1/channels/"+url.PathEscape(*channelName)+"/notify", bytes.NewReader(payload))
+	req, err := http.NewRequestWithContext(context.Background(), http.MethodPost, base+"/api/v1/channels/"+url.PathEscape(*channelName)+"/notify", bytes.NewReader(payload))
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "notify:", err)
 		return 1
@@ -107,7 +107,7 @@ func runImport(args []string) int {
 	if *apply {
 		endpoint += "&apply=1"
 	}
-	req, err := http.NewRequest(http.MethodPost, endpoint, bytes.NewReader(raw))
+	req, err := http.NewRequestWithContext(context.Background(), http.MethodPost, endpoint, bytes.NewReader(raw))
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "import:", err)
 		return 1

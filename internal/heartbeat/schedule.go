@@ -281,9 +281,6 @@ func parseOnCalendar(expr string) (*oncalSpec, error) {
 		if !strings.Contains(fields[0], "-") && fields[0] != "*" {
 			return nil, fmt.Errorf("oncalendar date %q", fields[0])
 		}
-		if strings.Contains(fields[0], "-*-") {
-			// *-*-*
-		}
 		fields = fields[1:]
 	}
 	if len(fields) != 1 {
@@ -298,9 +295,7 @@ func parseOnCalendar(expr string) (*oncalSpec, error) {
 			oc.minute = 0
 			return oc, nil
 		}
-		if strings.HasPrefix(rest, ":") {
-			rest = rest[1:]
-		}
+		rest = strings.TrimPrefix(rest, ":")
 		if i := strings.Index(rest, "/"); i >= 0 {
 			n, err := strconv.Atoi(rest[i+1:])
 			if err != nil || n <= 0 {
@@ -391,7 +386,6 @@ func weekdayNum(s string) (int, bool) {
 }
 
 func (o *oncalSpec) timesFor() []int { // seconds of day
-	var out []int
 	hours := o.hours
 	if o.allHours {
 		hours = make([]int, 24)
@@ -409,6 +403,7 @@ func (o *oncalSpec) timesFor() []int { // seconds of day
 			mins = append(mins, m)
 		}
 	}
+	out := make([]int, 0, len(hours)*len(mins))
 	for _, h := range hours {
 		for _, m := range mins {
 			out = append(out, h*3600+m*60+o.second)

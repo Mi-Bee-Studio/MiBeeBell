@@ -61,6 +61,7 @@ type MuteInterval struct {
 	UpdatedAt  time.Time `json:"updated_at"`
 }
 
+// ListInhibitionRules returns all explicit inhibition rules.
 func (d *DB) ListInhibitionRules(ctx context.Context) ([]InhibitionRule, error) {
 	rows, err := d.QueryContext(ctx, `SELECT id, name, source_match_json, triggers_on_json, suppress_match_json, expires_after_s, enabled, created_at, updated_at FROM inhibition_rules ORDER BY id`)
 	if err != nil {
@@ -92,6 +93,7 @@ func (d *DB) ListInhibitionRules(ctx context.Context) ([]InhibitionRule, error) 
 	return out, rows.Err()
 }
 
+// GetInhibitionRule fetches one inhibition rule by id.
 func (d *DB) GetInhibitionRule(ctx context.Context, id int64) (*InhibitionRule, error) {
 	all, err := d.ListInhibitionRules(ctx)
 	if err != nil {
@@ -105,6 +107,7 @@ func (d *DB) GetInhibitionRule(ctx context.Context, id int64) (*InhibitionRule, 
 	return nil, sql.ErrNoRows
 }
 
+// InsertInhibitionRule persists a new inhibition rule.
 func (d *DB) InsertInhibitionRule(ctx context.Context, r *InhibitionRule) error {
 	sm, _ := json.Marshal(r.SourceMatch)
 	tm, _ := json.Marshal(r.TriggersOn)
@@ -124,6 +127,7 @@ func (d *DB) InsertInhibitionRule(ctx context.Context, r *InhibitionRule) error 
 	return nil
 }
 
+// UpdateInhibitionRule updates an existing inhibition rule.
 func (d *DB) UpdateInhibitionRule(ctx context.Context, r *InhibitionRule) error {
 	sm, _ := json.Marshal(r.SourceMatch)
 	tm, _ := json.Marshal(r.TriggersOn)
@@ -139,6 +143,7 @@ func (d *DB) UpdateInhibitionRule(ctx context.Context, r *InhibitionRule) error 
 	return nil
 }
 
+// DeleteInhibitionRule drops a rule and its active state windows.
 func (d *DB) DeleteInhibitionRule(ctx context.Context, id int64) error {
 	_, err := d.ExecContext(ctx, d.Rebind(`DELETE FROM inhibition_state WHERE rule_id = ?`), id)
 	if err != nil {
@@ -225,6 +230,7 @@ func (d *DB) ListInhibitionAudit(ctx context.Context, limit int) ([]InhibitionAu
 
 // ── mute intervals ─────────────────────────────────────────────────────
 
+// ListMuteIntervals returns all named mute time intervals.
 func (d *DB) ListMuteIntervals(ctx context.Context) ([]MuteInterval, error) {
 	rows, err := d.QueryContext(ctx, `SELECT id, name, cron_expr, timezone, exceptions_json, created_at, updated_at FROM mute_intervals ORDER BY id`)
 	if err != nil {
@@ -249,6 +255,7 @@ func (d *DB) ListMuteIntervals(ctx context.Context) ([]MuteInterval, error) {
 	return out, rows.Err()
 }
 
+// GetMuteInterval fetches one named time window by id.
 func (d *DB) GetMuteInterval(ctx context.Context, id int64) (*MuteInterval, error) {
 	all, err := d.ListMuteIntervals(ctx)
 	if err != nil {
@@ -262,6 +269,7 @@ func (d *DB) GetMuteInterval(ctx context.Context, id int64) (*MuteInterval, erro
 	return nil, sql.ErrNoRows
 }
 
+// InsertMuteInterval persists a named mute time interval.
 func (d *DB) InsertMuteInterval(ctx context.Context, m *MuteInterval) error {
 	if m.Exceptions == nil {
 		m.Exceptions = []string{}
@@ -277,6 +285,7 @@ func (d *DB) InsertMuteInterval(ctx context.Context, m *MuteInterval) error {
 	return nil
 }
 
+// UpdateMuteInterval updates a named mute time interval.
 func (d *DB) UpdateMuteInterval(ctx context.Context, m *MuteInterval) error {
 	if m.Exceptions == nil {
 		m.Exceptions = []string{}
@@ -293,6 +302,7 @@ func (d *DB) UpdateMuteInterval(ctx context.Context, m *MuteInterval) error {
 	return nil
 }
 
+// DeleteMuteInterval deletes a named mute time interval.
 func (d *DB) DeleteMuteInterval(ctx context.Context, id int64) error {
 	res, err := d.ExecContext(ctx, d.Rebind(`DELETE FROM mute_intervals WHERE id = ?`), id)
 	if err != nil {

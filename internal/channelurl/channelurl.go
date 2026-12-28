@@ -276,10 +276,10 @@ func Parse(raw string) (Draft, error) {
 			}
 		}
 		if from == "" {
-			return Draft{}, fmt.Errorf("smtp url needs from=... (or user@domain)")
+			return Draft{}, fmt.Errorf("smtp url needs from= (or user@domain)")
 		}
 		if to == "" {
-			return Draft{}, fmt.Errorf("smtp url needs to=...")
+			return Draft{}, fmt.Errorf("smtp url needs to= recipient address")
 		}
 		d.Config["from"] = from
 		d.Config["to"] = to
