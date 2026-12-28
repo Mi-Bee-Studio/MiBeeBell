@@ -1,4 +1,4 @@
-# Multi-team ingest and routing conventions (v1, 2026-11-02)
+# Multi-team access, multi-site federation and routing (v1; not multi-tenancy: single admin, ADR-010/015)
 
 [中文](../multi-tenant.md) | **English**
 
@@ -52,7 +52,7 @@ Essentials: expression rules must **narrow explicitly** (list the teams in `sour
 |---|---|---|
 | `cooldown_seconds` | 300 fine-grained / 600 default | Anchored at the rule level; survives restarts (persisted last_triggered_at) |
 | `dedup_seconds` | 60 | Repeats of one dedup_key inside the window merge into a single ×N notification |
-| `persist_filter` | 1 | **warning and below** must hold for N consecutive points before passing; error/critical bypass this gate. 0 = the default of 3 (short bursts get swallowed) |
+| `persist_filter` | 1 | **warning and below** must hold for N consecutive points before passing; error/critical bypass this gate. Default 1 (notify on first); raise it explicitly for sustained-N debouncing |
 | `notify_resolved` | 1 | firing/resolved with the same dedup_key auto-pair into one closed incident |
 
 ## Naming conventions summary

@@ -40,7 +40,7 @@ func TestRulesRoundtripAndDefaults(t *testing.T) {
 	assert.Equal(t, 900, r.EscalateAfterSeconds)
 	assert.Equal(t, 300, r.CooldownSeconds, "default cooldown")
 	assert.Equal(t, 60, r.DedupSeconds, "default dedup")
-	assert.Equal(t, 3, r.PersistFilter, "default persist filter")
+	assert.Equal(t, 1, r.PersistFilter, "default persist filter (v0.3 unified)")
 	assert.True(t, r.NotifyResolved)
 	assert.True(t, r.Enabled)
 

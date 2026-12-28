@@ -131,8 +131,8 @@ func (r *Runner) CheckOnce(ctx context.Context) error {
 	}
 	now := r.clock()
 	for _, row := range rows {
-		if !row.Enabled {
-			continue
+		if !row.Enabled || row.EffectiveMode() == store.ChannelModeTemplate {
+			continue // template channels have no recipient of their own to probe
 		}
 		was := row.HealthStatus // pre-probe state for flip detection
 		pctx, cancel := context.WithTimeout(ctx, r.timeout)

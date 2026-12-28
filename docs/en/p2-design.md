@@ -2,7 +2,7 @@
 
 [中文](../p2-design.md) | **English**
 
-> Status: **discussion draft** — all three directions are candidate v1.0 big-ticket items (the README roadmap's "per-person routing, multi-Bell federation" plus web-side offline push). This document presents each one's motivation, proposal, and phasing so the owner can decide what to keep and in what order. Every "recommendation" is a discussion baseline, not a decision; each direction ends with the open questions that need an owner ruling.
+> Status: **implemented** — per-person subscriptions M0+M1, federation M0+M1 (cross-site silences) and PWA M0 shipped (v0.2–v0.3); PWA M1 (offline push) is deferred by owner ruling until an HTTPS deployment exists. The original proposal and trade-offs are kept below.
 >
 > The three share one convergence point: **the "person" as the delivery target** (subscriptions = person × dimension of interest × quiet hours; federation = the "person" from the site's viewpoint; PWA push = the person's browser device). Per-person subscription is the foundation — land it first, and the other two directly reap the dividend.
 
@@ -35,7 +35,7 @@ Two integration routes:
 - **Option B (subscription layer; recommended)**: add `subscriptions` (person × selector × preferences), attached at the fan-out point **after every gate has passed and the notification exists**:
 
 ```
-event → rule routing → gates (dedup/cooldown/silence/L0/AI gate) → notification
+event → rule routing → gates (dedup/cooldown/silence/L0) → notification
                                                                   ↓ fan-out at the dispatch layer
                               subscription table: [Alice · expr: zone=lab and severity>=error · ntfy topic]
                                                   [Bob · source=mibee-nvr · severity>=critical · email]

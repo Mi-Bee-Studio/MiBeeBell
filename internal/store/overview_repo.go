@@ -38,7 +38,7 @@ func (d *DB) Overview(ctx context.Context, dayStartMS, nowMS int64) (OverviewSta
 		return st, fmt.Errorf("overview notifications: %w", err)
 	}
 	if err := d.QueryRowContext(ctx, d.Rebind(
-		`SELECT COUNT(1) FROM silences WHERE ends_at > ?`), nowMS).Scan(&st.ActiveSilences); err != nil {
+		`SELECT COUNT(1) FROM silences WHERE cron_expr <> '' OR ends_at > ?`), nowMS).Scan(&st.ActiveSilences); err != nil {
 		return st, fmt.Errorf("overview silences: %w", err)
 	}
 	if err := d.QueryRowContext(ctx, d.Rebind(

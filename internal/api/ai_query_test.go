@@ -151,3 +151,26 @@ func TestAIQueryFollowUpCarriesContext(t *testing.T) {
 	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &r2))
 	assert.False(t, r2.FollowUp)
 }
+
+// #121: total is the full match count, not the 50-row page size.
+func TestAIQueryTotalCountsAllMatches(t *testing.T) {
+	db, mux, token := newQueryAPI(t, func(context.Context, string, []string, *ai.QueryFilter, string) (ai.QueryFilter, error) {
+		return ai.QueryFilter{Severity: "warning"}, nil
+	})
+	ctx := context.Background()
+	now := time.Now()
+	for i := 0; i < 60; i++ {
+		id := "bulk-" + itoa(int64(i))
+		require.NoError(t, db.InsertEvent(ctx, &bellapi.Event{
+			ID: "e" + id, Source: "s", Type: "t", Severity: "warning",
+			Title: "t", Body: "b", DedupKey: "dk" + id, FiredAt: now, CreatedAt: now,
+		}))
+		require.NoError(t, db.InsertNotification(ctx, &store.Notification{
+			ID: id, EventID: "e" + id, Severity: "warning", Title: "t", Body: "b", CreatedAt: now,
+		}))
+	}
+	w, body := doJSON(t, mux, http.MethodPost, "/api/v1/ai/query", token, `{"q":"warnings"}`)
+	require.Equal(t, http.StatusOK, w.Code)
+	assert.Equal(t, float64(60), body["total"], "full match count, not capped at 50")
+	assert.Len(t, body["notifications"].([]any), 50, "page remains capped at 50")
+}

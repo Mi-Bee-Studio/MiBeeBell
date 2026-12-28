@@ -88,6 +88,7 @@ func (h *Handler) aiQuery(w http.ResponseWriter, r *http.Request) {
 	}
 	keyword := strings.ToLower(filter.Keyword)
 	out := make([]store.Notification, 0, 50)
+	total := 0 // full match count, not the page size (#121)
 	for _, n := range rows {
 		if sinceMs > 0 && n.CreatedAt.UnixMilli() < sinceMs {
 			continue
@@ -104,16 +105,16 @@ func (h *Handler) aiQuery(w http.ResponseWriter, r *http.Request) {
 		if keyword != "" && !strings.Contains(strings.ToLower(n.Title+" "+n.Body), keyword) {
 			continue
 		}
-		out = append(out, n)
-		if len(out) >= 50 {
-			break
+		total++
+		if len(out) < 50 {
+			out = append(out, n)
 		}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"conversation_id": convID,
 		"follow_up":       isFollowUp,
 		"filter":          filter,
-		"total":           len(out),
+		"total":           total,
 		"notifications":   out,
 	})
 }

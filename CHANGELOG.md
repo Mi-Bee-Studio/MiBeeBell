@@ -63,6 +63,33 @@ All notable changes to this project are documented here. The format follows
 
 ### Changed
 
+- **AI pipeline intervention removed (v0.3, #123)**: ADR-036 gates
+  (`ai.gates` config, suppress/aggregate/dispatch processors, `ai_gate` SSE
+  events, `bell_ai_gate_total`, settings UI block, flow-graph gate particles
+  and docs) are gone; AI is never a gate — annotations, rewrite, correlate,
+  nl-query and vision-bridge remain. Removed settings keys are ignored.
+- **Channel modes broadcast vs template (#111, v0.3 breaking)**: every
+  channel carries an explicit `mode` (`broadcast` default, `template` for
+  per-person subscription destinations only; migration 015 classifies legacy
+  rows by recipient presence). Broadcast channels validate recipient fields at
+  creation; template channels reject rule/escalate_to/digest/health-check use
+  and `/channels/{name}/test` points to subscription testing; subscription
+  overrides must cover template recipients. Wizard creates broadcast channels
+  only.
+- **Setup guide idempotent + diagnosed (#108)**: wizard updates an existing
+  `setup-default` rule, preselects existing channels, lets the seeded default
+  token drive the self-test via `/reveal`, exposes `/api/v1/setup/status`
+  (server-side completion/dismissal) and `/api/v1/setup/diagnose` (gate +
+  reason for the latest test event), fixes the timeout copy to 25s, adds
+  "Skip this step" and unsaved-input guards on every step.
+- **Defaults & docs single source of truth (#121)**: removed the misleading
+  `dedup_key` silence parameter (explicit `global:true` or match-scoped;
+  old param returns 400 `dedup_key_removed`); `persist_filter` default is 1
+  everywhere; `NotifyResolved` defaults to true but explicit false is honored;
+  `GET /notifications?severity=` implemented; AI query `total` is the full
+  match count; invalid `day_start_ms` returns 400; cron silences count as
+  active in overview; added `docs/reference.md` (+en) and cleaned version /
+  channel count / license / p2-design drift.
 - **Removed the legacy `/api/ingest/webhook/{token}` ingest route** (v0.3
   breaking): every sender now uses `/hook/{token}` with its per-token
   protocol gate (4 MiB body limit, shared limiter). Token protocol sets are

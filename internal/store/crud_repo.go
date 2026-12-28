@@ -50,7 +50,7 @@ func (d *DB) DeleteRule(ctx context.Context, id int64) error {
 // by the API layer).
 func (d *DB) ListChannels(ctx context.Context) ([]Channel, error) {
 	rows, err := d.QueryContext(ctx, d.Rebind(
-		`SELECT id, name, type, config_json, proxy, enabled, health_status FROM channels ORDER BY id`))
+		`SELECT id, name, type, config_json, proxy, enabled, health_status, mode FROM channels ORDER BY id`))
 	if err != nil {
 		return nil, fmt.Errorf("list channels: %w", err)
 	}
@@ -58,7 +58,7 @@ func (d *DB) ListChannels(ctx context.Context) ([]Channel, error) {
 	var out []Channel
 	for rows.Next() {
 		var c Channel
-		if err := rows.Scan(&c.ID, &c.Name, &c.Type, &c.ConfigJSON, &c.Proxy, &c.Enabled, &c.HealthStatus); err != nil {
+		if err := rows.Scan(&c.ID, &c.Name, &c.Type, &c.ConfigJSON, &c.Proxy, &c.Enabled, &c.HealthStatus, &c.Mode); err != nil {
 			return nil, fmt.Errorf("scan channel: %w", err)
 		}
 		out = append(out, c)
@@ -73,8 +73,8 @@ func (d *DB) ListChannels(ctx context.Context) ([]Channel, error) {
 func (d *DB) GetChannel(ctx context.Context, id int64) (Channel, error) {
 	var c Channel
 	err := d.QueryRowContext(ctx, d.Rebind(
-		`SELECT id, name, type, config_json, proxy, enabled, health_status FROM channels WHERE id = ?`), id).
-		Scan(&c.ID, &c.Name, &c.Type, &c.ConfigJSON, &c.Proxy, &c.Enabled, &c.HealthStatus)
+		`SELECT id, name, type, config_json, proxy, enabled, health_status, mode FROM channels WHERE id = ?`), id).
+		Scan(&c.ID, &c.Name, &c.Type, &c.ConfigJSON, &c.Proxy, &c.Enabled, &c.HealthStatus, &c.Mode)
 	if err != nil {
 		return Channel{}, fmt.Errorf("get channel: %w", err)
 	}
@@ -87,9 +87,13 @@ func (d *DB) GetChannel(ctx context.Context, id int64) (Channel, error) {
 // UpdateChannel replaces the mutable fields of a channel.
 func (d *DB) UpdateChannel(ctx context.Context, c *Channel) error {
 	cfgJSON := d.encryptConfig(c.ConfigJSON)
+	mode := c.Mode
+	if mode == "" {
+		mode = ChannelModeBroadcast
+	}
 	res, err := d.ExecContext(ctx, d.Rebind(`UPDATE channels SET
-		name = ?, type = ?, config_json = ?, proxy = ?, enabled = ?, updated_at = ? WHERE id = ?`),
-		c.Name, c.Type, cfgJSON, c.Proxy, b2i(c.Enabled), nowMS(), c.ID)
+		name = ?, type = ?, config_json = ?, proxy = ?, enabled = ?, mode = ?, updated_at = ? WHERE id = ?`),
+		c.Name, c.Type, cfgJSON, c.Proxy, b2i(c.Enabled), mode, nowMS(), c.ID)
 	if err != nil {
 		return fmt.Errorf("update channel: %w", err)
 	}

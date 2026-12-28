@@ -25,16 +25,16 @@ Response semantics: a successful ingest means the event has entered the bus (`20
 | POST | `/api/v1/auth/login` | `{"password":"..."}` → `{"token":JWT,"stream_token":"..."}` (single-admin admin, same model as the rest of the ecosystem) |
 | GET | `/api/v1/events` | `?since=&until=&source=&type=&severity=&dedup_key=&limit=` |
 | GET | `/api/v1/events/{id}` | Single event (includes type/tags — the notification object does not carry these two fields; "Create rule from this" / "Silence this kind" fetches the real event type from it) |
-| GET | `/api/v1/notifications` | `?since=&severity=&limit=`; includes an aggregated delivery-status summary; `?subscription_id=N` filters per person (the notifications that subscriber's ledger mentions — delivered, held and dropped alike, newest first) |
+| GET | `/api/v1/notifications` | `?since=&severity=&unread=1&limit=` (invalid `severity` → 400); includes an aggregated delivery-status summary; `?subscription_id=N` filters per person (the notifications that subscriber's ledger mentions — delivered, held and dropped alike, newest first) |
 | GET | `/api/v1/deliveries?notification_id=` | Delivery audit detail |
 | GET | `/api/v1/deliveries/stats?hours=N` | Per-channel delivery counts `{"stats":[{"Channel","Sent","Failed","Skipped"}]}` (default 24h, cap 30d; delivery-audit rollup) |
-| GET | `/api/v1/overview?day_start_ms=N` | Authoritative full-table counters (today / unread / today-critical / active silences / ingest tokens & configured sources / rules / channels); `day_start_ms` is the client's local midnight in ms. Powers the summary cards and unread badge |
+| GET | `/api/v1/overview?day_start_ms=N` | Authoritative full-table counters (today / unread / critical today / active silences incl. cron windows / ingest tokens & sources / rules / channels); `day_start_ms` is the client-local midnight in unix ms, invalid or negative answers 400, omitted = 0 disables the "today" boundary |
 | GET | `/api/v1/flow/stats` | Full-retained notification traffic aggregates `{"sources":{},"rules":{},"edges":[{"source","rule_id","count"}],"pruned_sources":N}` feeding the data-flow graph. Sources with no traffic in the last **7 days** (default) are folded server-side into `pruned_sources`; `?window_days=0` disables the fold |
 | GET/POST/PUT/DELETE | `/api/v1/rules[/{id}]` | Rule CRUD (`match` includes the optional `expr` condition expression; syntax in [pipeline.md](pipeline.md) §1.1; validated on save, invalid → 400) |
 | POST | `/api/v1/rules/preview` | Rule match preview (dry run, see §2.8) |
-| GET/POST/PUT/DELETE | `/api/v1/channels[/{id}]` | Channel CRUD; credentials masked `***` in responses |
+| GET/POST/PUT/DELETE | `/api/v1/channels[/{id}]` | Channel CRUD; credentials masked `***` in responses. `Mode` = `broadcast` (default; recipient fields required; usable by rules/escalations/digest/health checks) or `template` (per-person subscription template only; recipient fields optional; rejected by rules/escalations/digest, skipped by health checks); `/channels/{name}/test` answers 400 `template_channel` for templates |
 | POST | `/api/v1/channels/{name}/test` | Sends a test notification (renders "MiBeeBell 测试" — Chinese for "MiBeeBell test" — plus the current time) |
-| GET/POST/DELETE | `/api/v1/silences[/{id}]` | Silence windows; POST supports the `{"dedup_key":"...","duration":"1h"}` quick one-click silence, or `{"cron":"23:00-06:00"}` for a **daily time window** (midnight wrapping supported); a federation aggregator may add `"federate":true` to also push the window to its member sites (deletion propagates, federation M1) |
+| GET/POST/DELETE | `/api/v1/silences[/{id}]` | Silence windows; POST scopes with `match` (`duration` may set the window length too), or `{"global":true,"duration":"1h"}` for an **explicit global silence** (empty match; the old `dedup_key` parameter is removed and answers 400 `dedup_key_removed`); `{"cron":"23:00-06:00"}` makes a daily window (wraps midnight); a federation aggregator may add `"federate":true` |
 | GET/POST/PUT/DELETE | `/api/v1/subscriptions[/{id}]` | Per-person subscription CRUD (P2 layer, §2.9): each notification also fans out per person beyond the rule's channels — person x selector x channel recipient overrides x quiet hours |
 | POST | `/api/v1/events/{id}/feedback` | `{"action":"confirm|false_positive|ack"}` (implemented in M8: event → latest-notification resolution, actor optional) |
 | POST | `/api/v1/subscriptions/{id}/test` | Send a test to this subscriber's own address (synchronous, bypasses quiet hours) |
@@ -48,26 +48,32 @@ Response semantics: a successful ingest means the event has entered the bus (`20
 
 ### 2.1 AI settings (GET/PUT `/api/v1/settings/ai`)
 
+Request and response share one snake_case shape (matching `config.ai`):
+
 ```json
 {
   "ai": {
     "daily_budget": 100,
     "cache_ttl_seconds": 600,
+    "breaker_failure_threshold": 3,
+    "breaker_cooldown_seconds": 60,
     "decision": {
       "enabled": true, "embedded": true,
       "name": "", "base_url": "", "model": "",
       "timeout_seconds": 0, "instructions": "", "criteria": {},
       "downgrade_choices": [], "min_confidence": 0.7
     },
+    "rewrite": { "enabled": false, "instructions": "", "styles": [] },
     "providers": [ { "name": "...", "base_url": "...", "api_key": "***", "model": "...", "lang": "", "timeout_seconds": 0 } ]
   },
-  "enrich": null
+  "enrich": [ { "name": "...", "url": "...", "headers": {"Authorization": "***"}, "timeout_seconds": 10, "stage": "pre_dispatch" } ]
 }
 ```
 
-- `decision.embedded: true` = the embedded System One student model (compiled into the binary; default triage questions only — `instructions`/`criteria`/`downgrade_choices` must be empty, otherwise 400); false/omitted takes the `base_url` remote form. See the [decision model doc](decision-model.md) for details.
-- Credential fields (`providers[].api_key`, `enrich[].headers`) always read back as `***`; sending `***` back on PUT = keep the stored value (keep-if-masked, same semantics as channel credentials).
-- Validation failure 400 `{"error":{"code":"invalid"}}`; successful persistence 200 returns the read-side shape.
+- `decision.embedded: true` = the embedded System One student model (compiled into the binary, default triage question only — `instructions`/`criteria`/`downgrade_choices` must be empty or 400); false/absent uses the remote `base_url` form. See [decision-model.md](decision-model.md).
+- Credential fields (`providers[].api_key`, `enrich[].headers`) always read back as `***`; echoing `***` on PUT keeps the stored value (keep-if-masked).
+- Validation failure 400 `{"error":{"code":"invalid"}}`; persisted success 200 with the read shape.
+- v0.3 removed `ai.gates` (ADR-036): unknown fields are ignored and `GET` no longer returns a `gates` section.
 
 ### 2.2 AI runtime status (GET `/api/v1/ai/status`)
 
@@ -91,17 +97,6 @@ ADR-032's "discoverable" face: the live health of every mounted analyzer plus ti
 
 `state` ∈ `ok` | `degraded` (failures seen but the breaker is not open) | `half_open` (probing) | `breaker_open`. **Mounted-but-never-called analyzers are listed from startup too** (an `ok` row with zero stats) — the health card does not wait for the first event to appear.
 Notification objects (`GET /api/v1/notifications` entries) gained `AIStatus` (degradation annotation; empty = healthy) and `TraceID` (OTel pipeline trace, see [observability.md](observability.md)).
-
-When the ADR-036 pipeline gates are enabled, the response additionally carries a `gates` section — the on/off + shadow state and live counters of each intervention point (suppress/aggregate/dispatch):
-
-```json
-"gates": {
-  "suppress": { "enabled": true, "shadow": true, "suppress": 3, "aggregate": 0,
-                "fast_lane": 0, "passed": 41, "shadowed": 44, "errors": 0 }
-}
-```
-
-The same-named metrics `bell_ai_gate_total{action,decision}` (suppressed|aggregated|fast_lane|passed|shadow|error; shadow decisions count too) and `bell_ai_rewrite_total{result}` (text rewrite ok|error) are exported at `/metrics`.
 
 ### 2.2.2 Natural-language query (POST `/api/v1/ai/query`, ai-roadmap nl-query)
 
@@ -252,7 +247,6 @@ GET /api/stream?token=<stream_token>&since=<unix-ms>
   - `notification` — a new notification (with title/body/severity/snapshot_url; any client consumes the same stream)me stream)
   - `delivery` — delivery status change (channel ok/degraded)
   - `silence` / `escalation` — window takes effect / escalation triggered (live UI badges)
-  - `ai_gate` — ADR-036 AI pipeline intervention audit (every suppress/aggregate/dispatch judgment, in shadow or executing; consumed live by the data-flow graph's AI node)
 - Reconnection: the client sends the `Last-Event-ID` **request header** (the server resumes from the notification id); the server keeps an in-memory ring buffer of the last 512 entries. The `since=` query parameter is not implemented.
 - Comment lines on the stream (starting with `:`, auto-ignored by EventSource): one `: connected` line is written the moment the connection is established (so reverse proxies that buffer until the first payload byte — e.g. the NAS desktop gateway — release the response headers immediately, and the client need not wait for the first heartbeat to become "live"); afterwards one `: ping` line every 15 seconds as a keepalive.
 

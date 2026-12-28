@@ -126,7 +126,7 @@ type Rule struct {
 	DedupSeconds         int
 	EscalateAfterSeconds int // 0 = no escalation
 	EscalateTo           []string
-	PersistFilter        int // L0 sustained-N filter; 0 = default 3
+	PersistFilter        int // L0 sustained-N filter; 0 = default 1 (v0.3 unified)
 	NotifyResolved       bool
 	Enabled              bool
 	Priority             int // lower wins; ties break by lower ID

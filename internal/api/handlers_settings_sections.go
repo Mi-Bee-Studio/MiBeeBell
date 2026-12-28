@@ -1,10 +1,12 @@
 package api
 
 import (
+	"fmt"
 	"net/http"
 	"os"
 
 	"github.com/Mi-Bee-Studio/MiBeeBell/internal/config"
+	"github.com/Mi-Bee-Studio/MiBeeBell/internal/store"
 	"gopkg.in/yaml.v3"
 )
 
@@ -355,6 +357,20 @@ func (h *Handler) settingsDigest(w http.ResponseWriter, r *http.Request) {
 	if in.MinCount < 0 || in.MinCount > 1000 {
 		writeErr(w, http.StatusBadRequest, "invalid", "min_count must be 0..1000")
 		return
+	}
+	// digest is a broadcast surface: template channels are subscription-only
+	if chs, err := h.db.ListChannels(r.Context()); err == nil {
+		modeByName := make(map[string]string, len(chs))
+		for _, c := range chs {
+			modeByName[c.Name] = c.EffectiveMode()
+		}
+		for _, name := range in.Channels {
+			if modeByName[name] == store.ChannelModeTemplate {
+				writeErr(w, http.StatusBadRequest, "template_channel",
+					fmt.Sprintf("channel %q is a subscription template and cannot receive the daily digest", name))
+				return
+			}
+		}
 	}
 	next := config.Digest{
 		Enabled: in.Enabled, Hour: in.Hour,

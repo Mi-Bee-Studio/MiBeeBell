@@ -198,10 +198,11 @@ func (h *Handler) validSubscription(w http.ResponseWriter, ctx context.Context, 
 		writeErr(w, http.StatusInternalServerError, "db", err.Error())
 		return false
 	}
-	var chType string
+	var chType, chMode string
 	for _, c := range channels {
 		if c.Name == s.Channel {
 			chType = c.Type
+			chMode = c.EffectiveMode()
 		}
 	}
 	if chType == "" {
@@ -211,6 +212,22 @@ func (h *Handler) validSubscription(w http.ResponseWriter, ctx context.Context, 
 	if err := channel.ValidateOverrides(chType, s.Overrides); err != nil {
 		writeErr(w, http.StatusBadRequest, "bad_overrides", err.Error())
 		return false
+	}
+	// A template channel carries no recipient of its own: every recipient
+	// field must be supplied per subscriber (v0.3 #111). A broadcast channel
+	// may also be used, with optional personal overrides.
+	if chMode == store.ChannelModeTemplate {
+		var missing []string
+		for _, k := range channel.RecipientKeys(chType) {
+			if strings.TrimSpace(s.Overrides[k]) == "" {
+				missing = append(missing, k)
+			}
+		}
+		if len(missing) > 0 {
+			writeErr(w, http.StatusBadRequest, "recipient_required",
+				fmt.Sprintf("template channel %q needs subscriber overrides for: %s", s.Channel, strings.Join(missing, ", ")))
+			return false
+		}
 	}
 	existing, err := h.db.ListSubscriptions(ctx)
 	if err != nil {

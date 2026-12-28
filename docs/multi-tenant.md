@@ -1,8 +1,8 @@
-# 多团队接入与路由规范（v1，2026-11-02）
+# 多团队接入、多站联邦与路由规范（v1；非多租户：单管理员 ADR-010/015）
 
 **中文** | [English](en/multi-tenant.md)
 
-> 一个 Bell 实例服务多个团队：每团队独立摄取 token、独立路由域、可独立通知语言。
+> 一个 Bell 实例服务多个团队（按 `source` 分域）；跨站协作靠 federation（多实例），**不是多账号/多租户系统**（单管理员，ADR-010/015）。
 > 隔离的边界是 `source`——事件、静默、规则匹配、升级链全部按 source 分域。
 
 ## 接入五步（每团队一次）
@@ -52,7 +52,7 @@
 |---|---|---|
 | `cooldown_seconds` | 精细 300 / 默认 600 | rule 级锚点，重启后仍生效（持久 last_triggered_at） |
 | `dedup_seconds` | 60 | 同 dedup_key 窗口内合并为 ×N 一条通知 |
-| `persist_filter` | 1 | **warning 及以下**需要连续 N 点才放行；error/critical 不受此闸。0=按默认 3（短促爆发会被吞） |
+| `persist_filter` | 1 | **warning 及以下**需要连续 N 点才放行；error/critical 不受此闸。默认 1（首条即通知），仅显式调大才做持续 N 点防抖 |
 | `notify_resolved` | 1 | firing/resolved 同 dedup_key 自动配对关单 |
 
 ## 命名规范汇总

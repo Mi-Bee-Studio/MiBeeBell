@@ -162,9 +162,10 @@ func TestSettingsAIBreakerFields(t *testing.T) {
 	assert.Equal(t, http.StatusBadRequest, w2.Code)
 }
 
-func TestSettingsAIGatesAndRewriteRoundTrip(t *testing.T) {
+func TestSettingsAIRewriteRoundTrip(t *testing.T) {
 	mux, token, cfgPath := newSettingsAPI(t)
-	// PUT with gates + rewrite sections
+	// PUT with rewrite + a legacy gates object: v0.3 removed AI pipeline
+	// gates (#123), unknown fields are ignored and never persisted.
 	w, _ := sectionReq(t, mux, token, http.MethodPut, "/api/v1/settings/ai",
 		`{"ai":{"daily_budget":50,
 		  "decision":{"enabled":true,"embedded":true},
@@ -174,22 +175,19 @@ func TestSettingsAIGatesAndRewriteRoundTrip(t *testing.T) {
 		 "enrich":[]}`)
 	require.Equal(t, http.StatusOK, w.Code)
 
-	// persisted to yaml
+	// persisted to yaml — rewrite yes, gates gone
 	raw, err := os.ReadFile(cfgPath)
 	require.NoError(t, err)
-	assert.Contains(t, string(raw), "suppress: true")
-	assert.Contains(t, string(raw), "min_confidence: 0.85")
+	assert.NotContains(t, string(raw), "gates:")
+	assert.NotContains(t, string(raw), "suppress: true")
 	assert.Contains(t, string(raw), "简洁中文，先结论后动作")
 
-	// GET returns the same shape (snake_case wire format)
+	// GET returns the same shape (snake_case wire format) without gates
 	w2, body := sectionReq(t, mux, token, http.MethodGet, "/api/v1/settings/ai", "")
 	require.Equal(t, http.StatusOK, w2.Code)
 	ai := body["ai"].(map[string]any)
-	gates := ai["gates"].(map[string]any)
-	assert.Equal(t, true, gates["enabled"])
-	assert.Equal(t, true, gates["shadow"])
-	assert.Equal(t, true, gates["suppress"])
-	assert.Equal(t, 0.85, gates["min_confidence"])
+	_, hasGates := ai["gates"]
+	assert.False(t, hasGates, "v0.3 has no AI pipeline gates (#123)")
 	rw := ai["rewrite"].(map[string]any)
 	assert.Equal(t, true, rw["enabled"])
 	assert.Contains(t, rw["instructions"], "简洁中文")

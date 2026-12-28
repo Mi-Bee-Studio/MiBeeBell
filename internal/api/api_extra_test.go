@@ -100,7 +100,7 @@ func TestRulesValidationAndChannelsCRUD(t *testing.T) {
 	id := int64(body["channels"].([]any)[0].(map[string]any)["ID"].(float64))
 
 	w, _ = doJSON(t, h, http.MethodPut, "/api/v1/channels/"+itoa(id), token,
-		`{"Name":"api-ch2","Type":"webhook","ConfigJSON":"{}","Enabled":true}`)
+		`{"Name":"api-ch2","Type":"webhook","ConfigJSON":"{\"url\":\"http://127.0.0.1:9/y\"}","Enabled":true}`)
 	require.Equal(t, http.StatusOK, w.Code)
 
 	w, _ = doJSON(t, h, http.MethodDelete, "/api/v1/channels/"+itoa(id), token, "")

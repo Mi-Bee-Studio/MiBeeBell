@@ -7,7 +7,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/Mi-Bee-Studio/MiBeeBell/internal/config"
 	"github.com/Mi-Bee-Studio/MiBeeBell/internal/metrics"
 	"github.com/Mi-Bee-Studio/MiBeeBell/internal/render"
 	"github.com/Mi-Bee-Studio/MiBeeBell/internal/rule"
@@ -43,7 +42,6 @@ type Runner struct {
 	rulesAt   time.Time
 	rulesTTL  time.Duration
 	silences  func(ctx context.Context) ([]store.Silence, error)
-	gates     map[string]*AIGate // ADR-036 AI pipeline interventions (may be inert)
 	preRoute  []string
 	postRoute []string
 	preDispt  []string
@@ -51,6 +49,10 @@ type Runner struct {
 	cooldown  *cooldownGate
 	dedup     *dedupGate
 	budget    time.Duration // per deferred delivery (Config.EventBudget)
+
+	// recent pipeline outcomes (setup self-test diagnosis, #108)
+	outcomeMu sync.Mutex
+	outcomes  []Outcome
 
 	// runMu serializes Handle and deferred deliveries: the gates share the
 	// per-run State (the current rule), so two pipeline runs must never
@@ -72,15 +74,6 @@ type Config struct {
 	PostRoute   []string
 	PreDispatch []string
 	AI          AIConfig
-	// Gates wires the ADR-036 controlled AI pipeline interventions (high
-	// risk, all off by default). GateAnalyzer is the tier-1 decision backend
-	// (embedded model or remote laya-serve) the gates ask; the hub audits
-	// each decision as an ai_gate SSE event. A nil hub keeps decisions in
-	// stats/metrics only.
-	Gates        config.AIGates
-	GateAnalyzer bellapi.Analyzer
-	GateMinConf  float64 // 0 = ADR-036 default 0.8
-	GateHub      GateHub
 	// EventBudget caps one deferred delivery (main passes the same
 	// per-event ceiling the bus sink applies to Handle); 0 = unbounded.
 	EventBudget time.Duration
@@ -131,35 +124,13 @@ func NewRunner(cfg Config) *Runner {
 	procs := map[string]bellapi.Processor{
 		"ewma_tagger":         newEWMATagger(0.3, clock),
 		"silence":             silenceGate,
-		"persist_filter":      newPersistFilter(10*time.Minute, 3, clock),
+		"persist_filter":      newPersistFilter(10*time.Minute, 1, clock),
 		"dedup":               dedupGate,
 		"cooldown":            cooldownGate,
 		"simagg":              newSimAgg(time.Minute, 0.85),
 		"common_cause":        newCommonCause(time.Minute, 3),
 		"dependency_suppress": newDependencySuppress(5 * time.Minute),
 		"enrich":              newEnrichGate(cfg.AI),
-	}
-
-	// ADR-036 AI pipeline gates: registered always (stats surface on
-	// /ai/status) but inert unless ai.gates enables them. Suppress sits on
-	// post_route (after silence/dedup/cooldown); aggregate and dispatch on
-	// pre_dispatch, ahead of the enrich gate.
-	gateHub := cfg.GateHub
-	mkGate := func(action, name string, chain *[]string) *AIGate {
-		gc := cfg.Gates
-		if cfg.GateMinConf > 0 {
-			gc.MinConfidence = cfg.GateMinConf
-		}
-		g := NewAIGate(action, gc, cfg.GateAnalyzer, gateHub)
-		procs[name] = g
-		*chain = append(*chain, name)
-		return g
-	}
-	suppressGate := mkGate("suppress", "ai_gate_suppress", &post)
-	aggregateGate := mkGate("aggregate", "ai_gate_aggregate", &pred)
-	dispatchGate := mkGate("dispatch", "ai_gate_dispatch", &pred)
-	runnerGates := map[string]*AIGate{
-		"suppress": suppressGate, "aggregate": aggregateGate, "dispatch": dispatchGate,
 	}
 
 	for _, p := range procs {
@@ -169,7 +140,7 @@ func NewRunner(cfg Config) *Runner {
 	return &Runner{
 		store: cfg.Store, logger: logger, lang: lang, clock: clock,
 		state: NewState(clock), esc: cfg.Esc, onNotify: cfg.OnNotify,
-		rulesTTL: ttl, silences: silences, gates: runnerGates,
+		rulesTTL: ttl, silences: silences,
 		preRoute: pre, postRoute: post, preDispt: pred,
 		procs: procs, cooldown: cooldownGate, dedup: dedupGate, budget: cfg.EventBudget,
 	}
@@ -185,48 +156,7 @@ func (r *Runner) AIStatus() AIStatusSnapshot {
 	if eg, ok := r.procs["enrich"].(*enrichGate); ok {
 		snap = eg.Status()
 	}
-	if gates := r.GatesStatus(); len(gates) > 0 {
-		snap.Gates = gates // ADR-036 live intervention stats
-	}
 	return snap
-}
-
-// GatesStatus exposes the ADR-036 AI pipeline-gate live counters (shadow
-// and executed decisions alike) for /ai/status and the flow-graph node.
-func (r *Runner) GatesStatus() map[string]GateStatus {
-	out := make(map[string]GateStatus, len(r.gates))
-	for action, g := range r.gates {
-		s := g.Stats()
-		out[action] = GateStatus{
-			Enabled: g.cfg.Enabled && g.armed(action), Shadow: g.cfg.Shadow,
-			Suppress: s.Suppressed, Aggregate: s.Aggregated, FastLane: s.FastLane,
-			Passed: s.Passed, Shadowed: s.Shadowed, Errors: s.Errors,
-		}
-	}
-	return out
-}
-
-// armed reports whether this gate's own switch is on (the master switch is
-// checked in active(); the per-action arm state is what the UI shows).
-func (g *AIGate) armed(action string) bool {
-	switch action {
-	case "suppress":
-		return g.cfg.Suppress
-	case "aggregate":
-		return g.cfg.Aggregate
-	case "dispatch":
-		return g.cfg.Dispatch
-	}
-	return false
-}
-
-// GatesConfig returns the live gate switches (the settings UI and the AI
-// node tooltip show what is actually armed, shadow or executed).
-func (r *Runner) GatesConfig() config.AIGates {
-	if g, ok := r.gates["suppress"]; ok {
-		return g.cfg
-	}
-	return config.AIGates{}
 }
 
 // Handle processes one event. It must not panic: recovery falls back to a
@@ -280,6 +210,7 @@ func (r *Runner) Handle(ctx context.Context, ev *bellapi.Event) {
 	}
 	if rl == nil {
 		span.SetAttributes(attribute.String("bell.rule", "(none)"))
+		r.recordOutcome(ev, Outcome{Outcome: "dropped", Gate: "routing", Reason: "no rule matched"})
 		return // no rule: event stays recorded, no notification (by design)
 	}
 	r.state.SetRule(rl)
@@ -358,6 +289,7 @@ func (r *Runner) runProcessor(ctx context.Context, name string, ev *bellapi.Even
 	if d.Drop {
 		r.logger.Info("event dropped by gate", "gate", name, "reason", d.Reason, "event_id", ev.ID)
 		span.SetAttributes(attribute.Bool("bell.gate.drop", true), attribute.String("bell.gate.reason", d.Reason))
+		r.recordOutcome(ev, Outcome{Outcome: "dropped", Gate: name, Reason: d.Reason})
 	}
 	return d.Drop
 }
@@ -453,6 +385,7 @@ func (r *Runner) resolvedPair(ctx context.Context, ev *bellapi.Event) (*rule.Rul
 // before rule lookup.
 func (r *Runner) handleResolved(ctx context.Context, ev *bellapi.Event, rl *rule.Rule, severity string) {
 	if !rl.NotifyResolved {
+		r.recordOutcome(ev, Outcome{Outcome: "dropped", Gate: "resolved", Reason: "notify_resolved is off for the paired rule"})
 		return
 	}
 	if drop := r.runProcessor(ctx, "silence", ev); drop {
@@ -644,6 +577,11 @@ func (r *Runner) notify(ctx context.Context, ev *bellapi.Event, rl *rule.Rule, e
 			r.logger.Warn("schedule escalation failed", "event_id", ev.ID, "err", err)
 		}
 	}
+	ruleName := ""
+	if rl != nil {
+		ruleName = rl.Name
+	}
+	r.recordOutcome(ev, Outcome{Outcome: "notified", Rule: ruleName, NotificationID: n.ID})
 	if r.onNotify != nil {
 		r.onNotify(ctx, n, ev, rl)
 	}
@@ -666,6 +604,7 @@ func (r *Runner) degradedNotify(ctx context.Context, ev *bellapi.Event) {
 			r.logger.Error("degraded notification insert failed", "err", err)
 		}
 	}
+	r.recordOutcome(ev, Outcome{Outcome: "degraded", Gate: "panic", Reason: "pipeline degraded fallback", NotificationID: n.ID})
 	if r.onNotify != nil {
 		r.onNotify(ctx, n, ev, nil)
 	}

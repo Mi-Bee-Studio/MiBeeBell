@@ -45,7 +45,7 @@
       subs = s.subscriptions ?? [];
       recipientKeys = s.recipient_keys ?? {};
       stats = s.stats ?? {};
-      channels = (c.channels ?? []).map((x) => ({ Name: x.Name, Type: x.Type, Enabled: x.Enabled }));
+      channels = (c.channels ?? []).map((x) => ({ Name: x.Name, Type: x.Type, Enabled: x.Enabled, Mode: x.Mode || 'broadcast' }));
     } catch (e) { toast.bad(e.message); }
     finally { loaded = true; }
   }
@@ -54,6 +54,7 @@
   function channelExists(name) { return channels.some((c) => c.Name === name); }
 
   let fields = $derived(editing ? recipientFieldsFor(typeOf(editing.Channel), recipientKeys) : []);
+  let chMode = $derived(editing ? (channels.find((c) => c.Name === editing.Channel)?.Mode ?? 'broadcast') : 'broadcast');
   let exprBlocked = $derived(editing && exprBlocksSave(exprErr, editing.Match?.expr));
 
   function open(draft) {
@@ -295,14 +296,14 @@
     <select id="sf-ch" bind:value={editing.Channel}>
       <option value="">{t(lang, 'subChannelPick')}</option>
       {#each channels as c (c.Name)}
-        <option value={c.Name}>{c.Name} · {c.Type}{c.Enabled ? '' : ` (${t(lang, 'disabled')})`}</option>
+        <option value={c.Name}>{c.Name} · {c.Type}{c.Mode === 'template' ? ` · ${t(lang, 'channelModeTemplate')}` : ''}{c.Enabled ? '' : ` (${t(lang, 'disabled')})`}</option>
       {/each}
     </select>
     {#if editing.Channel}
       {#if fields.length}
-        <p class="hint">{t(lang, 'subChannelHint')}</p>
+        <p class="hint">{t(lang, chMode === 'template' ? 'subChannelTemplateHint' : 'subChannelHint')}</p>
         {#each fields as f (f.key)}
-          <label class="lbl" for={`sf-ov-${f.key}`}>{lang === 'en-US' ? f.label.en : f.label.zh}</label>
+          <label class="lbl" for={`sf-ov-${f.key}`}>{lang === 'en-US' ? f.label.en : f.label.zh}{#if chMode === 'template'}<span class="req">*</span>{/if}</label>
           <input id={`sf-ov-${f.key}`} type={f.secret ? 'password' : 'text'} autocomplete="off"
             bind:value={editing.Overrides[f.key]} placeholder={f.placeholder} />
           {#if f.masked && editing.Overrides[f.key] === '***'}<p class="hint">{t(lang, 'subMaskedKeep')}</p>{/if}

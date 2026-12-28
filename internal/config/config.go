@@ -211,11 +211,6 @@ type AI struct {
 	CacheTTLSeconds int          `yaml:"cache_ttl_seconds"` // cluster-key cache
 	Decision        AIDecision   `yaml:"decision"`          // System One decision model (local, optional)
 	Providers       []AIProvider `yaml:"providers"`
-	// ADR-036 controlled pipeline gates (HIGH RISK — every switch defaults
-	// to false): let the AI decide whether an event is suppressed /
-	// aggregated / dispatched with priority. shadow=true records decisions
-	// without executing them (observe first, then enable for real).
-	Gates AIGates `yaml:"gates"`
 	// Rewrite (ai-roadmap v0.2.x, annotate tier): a tier-2 LLM rewrites
 	// the rendered title/body for concision. Off by default; the original
 	// notification always stays persisted.
@@ -245,19 +240,6 @@ type AIRewrite struct {
 	// Styles (#68): per-channel tone overrides evaluated at delivery time —
 	// terse for SMS-like channels, verbose for Feishu, etc.
 	Styles []AIRewriteStyle `yaml:"styles"`
-}
-
-// AIGates is the ADR-036 controlled pipeline intervention. Every switch
-// defaults to false; the settings UI marks this section high-risk. With
-// shadow on, decisions are audited (ai_gate SSE + metrics) but never
-// executed — the recommended way to evaluate before real intervention.
-type AIGates struct {
-	Enabled       bool    `yaml:"enabled"`        // master switch; false = gates inert
-	Shadow        bool    `yaml:"shadow"`         // default true: audit only, do not execute
-	Suppress      bool    `yaml:"suppress"`       // AI says false alarm → drop the notification
-	Aggregate     bool    `yaml:"aggregate"`      // AI says same-cause → merge into one
-	Dispatch      bool    `yaml:"dispatch"`       // AI triage → critical fast-lane vs queued
-	MinConfidence float64 `yaml:"min_confidence"` // default 0.8 (higher than enrich 0.7)
 }
 
 // AIDecision mounts a tier-1 System One decision model (e.g. Laya via

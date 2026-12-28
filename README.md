@@ -19,7 +19,7 @@
 
 A lightweight self-hosted alert hub (the notification backbone of the MiBee ecosystem): **events in (generic Webhook / MQTT / Alertmanager-compatible / PagerDuty Events v2-compatible / Grafana native / simple JSON (ntfy·Gotify shape) / Bark-compatible route — seven ingest endpoint types, see the [Ingest Guide](docs/en/ingest-guide.md)) → dedup / cooldown / escalation / silence → notifications out (multi-channel for China and abroad)**.
 
-> Status: the project kicked off on 2026-10-23; **v0.2.1 has been released (2026-12-10, the first public release — see Releases)**.
+> Status: the project kicked off on 2026-10-23; **v0.2.1 was the first public release (2026-12-10)**; **v0.3 is in development (Unreleased, breaking changes — see CHANGELOG)**.
 > Rationale: the 2026-10-22 internet-wide survey and build-it-ourselves assessment.
 
 ## Why MiBeeBell (the survival niche)
@@ -78,10 +78,9 @@ curl http://127.0.0.1:9080/healthz
 - **AI Q&A queries**: query history in the Notification Center with one sentence ("yesterday's critical alerts from the cameras") — the LLM only translates the filter and **never touches alert content**
 - **Root-cause correlation**: recent alerts are clustered into event groups plus a one-line most-likely cause (algorithmic clustering + optional LLM annotation)
 - **Message rewriting**: before delivery, an LLM rewrites the text to be concise and actionable; the original stays in the database forever, and failures fall back to the template
-- **Pipeline intervention (high risk, ADR-036)**: AI takes part in suppress/aggregate/dispatch decisions — all off by default; shadow mode records decisions first without executing, the UI shows a red risk warning per item, fail-open (an AI fault never swallows an alert), and every decision is fully audited (SSE + Prometheus)
 - **Detection-bridging presets**: any HTTP service that speaks the Bell tagging contract (e.g. NVR AI detection) can inject its detection-result tags into notifications
 
-See the [AI capability matrix](docs/en/ai-roadmap.md) and the [ADRs](docs/en/decisions.md) (ADR-031/032/036/037) for details.
+See the [AI capability matrix](docs/en/ai-roadmap.md) and the [ADRs](docs/en/decisions.md) (ADR-031/032/037; ADR-036 AI pipeline intervention is repealed) for details.
 
 ## Quick verification (v0.1 design goal)
 
@@ -109,14 +108,15 @@ Every document exists in English and Chinese: the language switch sits at the to
 - [Data model & configuration](docs/en/data-model.md) (incl. PostgreSQL migration constraints) · [API contract](docs/en/api.md) · [v0.1 task breakdown](docs/en/roadmap-v0.1.md)
 - [Ingest Guide](docs/en/ingest-guide.md) (seven ingest endpoint types + the Bell envelope contract + an adaptation matrix for industry systems)
 - [Observability](docs/en/observability.md) (OTel integration + the AI degradation contract and circuit-breaker runbook)
-- [Decision records (ADR)](docs/en/decisions.md) · [AI capabilities (L0/L1/L2 + controlled intervention)](docs/en/ai-roadmap.md) · [Embedded decision model](docs/en/decision-model.md)
+- [Single source of truth reference (defaults/endpoints/version/license)](docs/en/reference.md)
+- [Decision records (ADR)](docs/en/decisions.md) · [AI capabilities (L0/L1/L2; AI is never a gate)](docs/en/ai-roadmap.md) · [Embedded decision model](docs/en/decision-model.md)
 - [Integration guide: MiBeeNvr](docs/en/integrations/mibeenvr.md) (direct alert ingest + recommended rule pack) · [Multi-team access conventions](docs/en/multi-tenant.md)
 
 ## License
 
-Dual-licensed. Copyright (c) Mi-Bee Studio.
+**AGPL-3.0-only** (see `LICENSE`; ADR-003/011). Copyright (c) Mi-Bee Studio.
 
-- **AGPL-3.0-only** — the default for everyone: use it, modify it, self-host it, redistribute it. Any modification you distribute must stay AGPL-3.0 and open.
-- **Commercial / OEM license** — embedding MiBeeBell (or derivatives) into closed-source firmware, appliances or products is **reserved to the copyright holder** and is not granted by AGPL. Third parties need prior written approval from Mi-Bee Studio — open a GitHub issue labeled `licensing` to start that conversation.
+- Use it, modify it, self-host it and redistribute it under AGPL-3.0-only; any modification you distribute must stay AGPL-3.0 and open.
+- Embedding MiBeeBell (or derivatives) into closed-source firmware, appliances or products is **not granted by AGPL** and requires prior written permission from the copyright holder (open a GitHub issue labeled `licensing`). This is an exception to AGPL, not a second open-source license.
 
 By contributing you agree that your contributions are licensed under AGPL-3.0-only and may additionally be relicensed by the copyright holder under the commercial terms above.

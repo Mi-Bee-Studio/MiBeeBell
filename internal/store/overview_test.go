@@ -185,3 +185,17 @@ func TestMarkAllNotificationsRead(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, int64(0), st.NotificationsUnread)
 }
+
+// #121: cron silences count as active even when their nominal ends_at is in
+// the past (daily window keeps repeating).
+func TestOverviewActiveSilencesIncludesCron(t *testing.T) {
+	db := openTestDB(t)
+	ctx := context.Background()
+	now := time.Now()
+	require.NoError(t, db.InsertSilence(ctx, &Silence{
+		StartsAt: now.Add(-72 * time.Hour), EndsAt: now.Add(-48 * time.Hour), CronExpr: "23:00-06:00",
+	}))
+	st, err := db.Overview(ctx, 0, now.UnixMilli())
+	require.NoError(t, err)
+	assert.Equal(t, int64(1), st.ActiveSilences)
+}

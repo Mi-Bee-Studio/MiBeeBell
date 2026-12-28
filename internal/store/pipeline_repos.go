@@ -119,6 +119,7 @@ func scanNotification(sc interface{ Scan(dest ...any) error }) (*Notification, e
 type NotificationFilter struct {
 	Since      int64
 	Before     int64 // window upper bound (unix ms); 0 = unbounded
+	Severity   string
 	Limit      int
 	UnreadOnly bool
 }
@@ -139,6 +140,10 @@ func (d *DB) ListNotifications(ctx context.Context, f NotificationFilter) ([]Not
 	if f.Before > 0 {
 		conds = append(conds, "created_at < ?")
 		args = append(args, f.Before)
+	}
+	if f.Severity != "" {
+		conds = append(conds, "severity = ?")
+		args = append(args, f.Severity)
 	}
 	if f.UnreadOnly {
 		conds = append(conds, "read_at IS NULL")
@@ -248,10 +253,15 @@ func (d *DB) CountChannels(ctx context.Context) (int64, error) {
 // InsertChannel persists a channel row.
 func (d *DB) InsertChannel(ctx context.Context, c *Channel) error {
 	cfgJSON := d.encryptConfig(c.ConfigJSON)
+	mode := c.Mode
+	if mode == "" {
+		mode = ChannelModeBroadcast
+	}
+	c.Mode = mode
 	err := d.QueryRowContext(ctx, d.Rebind(`INSERT INTO channels
-		(name, type, config_json, proxy, enabled, health_status, created_at, updated_at)
-		VALUES (?,?,?,?,?,?,?,?) RETURNING id`),
-		c.Name, c.Type, cfgJSON, c.Proxy, b2i(c.Enabled), "ok", nowMS(), nowMS()).Scan(&c.ID)
+		(name, type, config_json, proxy, enabled, health_status, mode, created_at, updated_at)
+		VALUES (?,?,?,?,?,?,?,?,?) RETURNING id`),
+		c.Name, c.Type, cfgJSON, c.Proxy, b2i(c.Enabled), "ok", mode, nowMS(), nowMS()).Scan(&c.ID)
 	if err != nil {
 		return fmt.Errorf("insert channel: %w", err)
 	}
@@ -261,7 +271,7 @@ func (d *DB) InsertChannel(ctx context.Context, c *Channel) error {
 // ListEnabledChannels returns enabled channels for dispatch (M4).
 func (d *DB) ListEnabledChannels(ctx context.Context) ([]Channel, error) {
 	rows, err := d.QueryContext(ctx, d.Rebind(
-		`SELECT id, name, type, config_json, proxy, enabled, health_status FROM channels WHERE enabled = 1 ORDER BY id`))
+		`SELECT id, name, type, config_json, proxy, enabled, health_status, mode FROM channels WHERE enabled = 1 ORDER BY id`))
 	if err != nil {
 		return nil, fmt.Errorf("list channels: %w", err)
 	}
@@ -269,7 +279,7 @@ func (d *DB) ListEnabledChannels(ctx context.Context) ([]Channel, error) {
 	var out []Channel
 	for rows.Next() {
 		var c Channel
-		if err := rows.Scan(&c.ID, &c.Name, &c.Type, &c.ConfigJSON, &c.Proxy, &c.Enabled, &c.HealthStatus); err != nil {
+		if err := rows.Scan(&c.ID, &c.Name, &c.Type, &c.ConfigJSON, &c.Proxy, &c.Enabled, &c.HealthStatus, &c.Mode); err != nil {
 			return nil, fmt.Errorf("scan channel: %w", err)
 		}
 		out = append(out, c)

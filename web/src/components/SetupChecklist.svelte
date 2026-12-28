@@ -13,6 +13,9 @@
 
   function go(item) {
     if (item.done) return;
+    // The alert item lives on this page already — its pending action is the
+    // wizard's self-test step, not a no-op route to /history (#108).
+    if (item.key === 'alert') { onopenwizard?.(); return; }
     onnav?.(item.route);
   }
 </script>

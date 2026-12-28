@@ -11,6 +11,12 @@ import {
   wizardChannelBody,
   missingChannelFields,
   wizardTokenBody,
+  checklistFromServer,
+  pickTestToken,
+  findSetupRule,
+  diagnoseText,
+  TEST_TIMEOUT_SECONDS,
+  TEST_POLL_DELAYS,
 } from './setupGuide.js';
 
 describe('checklistFrom', () => {
@@ -91,8 +97,9 @@ describe('wizardRuleBody', () => {
     expect(r.EscalateAfterSeconds).toBe(0);
     expect(r.EscalateTo).toEqual([]);
     // catch-all must persist every event — the sustained-N anti-flap
-    // default (3) would eat one-shot test alerts
+    // default would eat one-shot test alerts
     expect(r.PersistFilter).toBe(1);
+    expect(r.NotifyResolved).toBe(true);
   });
   it('passes through severity floor and cooldown overrides', () => {
     const r = wizardRuleBody({ channels: ['c'], severity: 'warning', cooldown: 60 });
@@ -106,6 +113,7 @@ describe('wizardChannelBody', () => {
     const b = wizardChannelBody({ name: 'my-ntfy', type: 'ntfy', fields: { topic: 'home', server: '', token: '' } });
     expect(b.Name).toBe('my-ntfy');
     expect(b.Type).toBe('ntfy');
+    expect(b.Mode).toBe('broadcast');
     expect(b.Enabled).toBe(true);
     expect(JSON.parse(b.ConfigJSON)).toEqual({ topic: 'home' });
   });
@@ -115,10 +123,14 @@ describe('missingChannelFields', () => {
   const schema = { fields: [
     { key: 'url', required: true },
     { key: 'proxy', required: false },
+    { key: 'chat_id', subLabel: { zh: 'Chat ID', en: 'Chat ID' } },
   ] };
+  it('requires recipient fields (subLabel) on broadcast wizard channels', () => {
+    expect(missingChannelFields(schema, { url: 'https://x', proxy: '', chat_id: ' ' })).toEqual(['chat_id']);
+  });
   it('lists required keys that are empty or whitespace', () => {
-    expect(missingChannelFields(schema, { url: '  ', proxy: '' })).toEqual(['url']);
-    expect(missingChannelFields(schema, { url: 'https://x' })).toEqual([]);
+    expect(missingChannelFields(schema, { url: '  ', proxy: '', chat_id: '42' })).toEqual(['url']);
+    expect(missingChannelFields(schema, { url: 'https://x', chat_id: '42' })).toEqual([]);
     expect(missingChannelFields(null, {})).toEqual([]);
   });
 });
@@ -127,5 +139,35 @@ describe('wizardTokenBody', () => {
   it('defaults the name when only a source is given (backend requires one)', () => {
     expect(wizardTokenBody({ source: 'mibee-nvr' })).toEqual({ name: 'mibee-nvr', default_source: 'mibee-nvr' });
     expect(wizardTokenBody({})).toEqual({ name: 'setup', default_source: '' });
+  });
+});
+
+describe('#108 setup guide helpers', () => {
+  it('derives checklist items from the server-side setup status', () => {
+    expect(checklistFromServer({}).map((i) => i.done)).toEqual([false, false, false, false]);
+    expect(checklistFromServer({ channel: true, rule: true, token: true, notified: true }).every((i) => i.done)).toBe(true);
+  });
+  it('prefers the seeded default token for the existing-token self-test', () => {
+    expect(pickTestToken([])).toBeNull();
+    const toks = [{ id: 1, name: 'other' }, { id: 2, name: 'mibee' }];
+    expect(pickTestToken(toks).id).toBe(2);
+    expect(pickTestToken([{ id: 3, name: 'x', protocols: ['webhook'] }]).id).toBe(3);
+  });
+  it('finds an existing setup-default rule for idempotent re-entry', () => {
+    expect(findSetupRule([])).toBeNull();
+    const r = { Name: 'setup-default', ID: 5 };
+    expect(findSetupRule([{ Name: 'a' }, r]).ID).toBe(5);
+  });
+  it('diagnoses a silenced self-test with the exact gate and reason', () => {
+    const zh = diagnoseText({ found: true, outcome: { outcome: 'dropped', gate: 'silence', reason: 'silence #1' } }, 'zh-CN');
+    expect(zh).toContain('silence');
+    expect(zh).toContain('silence #1');
+    const en = diagnoseText({ found: true, outcome: { outcome: 'dropped', gate: 'cooldown', reason: 'cooldown 5s' } }, 'en-US');
+    expect(en).toContain('cooldown');
+    expect(diagnoseText({ found: false }, 'zh-CN')).toContain('尚未进入管道');
+    expect(diagnoseText({ found: true, outcome: { outcome: 'notified', notification_id: 'n1' } }, 'en-US')).toContain('n1');
+  });
+  it('pins the 25-second self-test waiting window', () => {
+    expect(TEST_POLL_DELAYS.reduce((a, b) => a + b, 0)).toBe(TEST_TIMEOUT_SECONDS * 1000);
   });
 });
