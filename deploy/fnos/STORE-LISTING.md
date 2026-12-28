@@ -32,7 +32,7 @@
 | 主图 | history | 通知中心全景（含实时数据流图） |
 | 2 | flow-graph | 数据流图特写（入口→路由→渠道） |
 | 3 | rules | 路由规则页 |
-| 4 | channels | 通知渠道页（16 类） |
+| 4 | channels | 通知渠道页（18 类） |
 | 5 | subscriptions | 按人订阅页 |
 | 6 | setup | 初始化向导 |
 

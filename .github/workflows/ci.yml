@@ -68,6 +68,12 @@ jobs:
           sh -n deploy/install.sh
           sh deploy/install.sh --print-unit | diff -u deploy/mibee-bell.service -
 
+      # fnOS packaging contract: the install wizard's IPv6 switch must reach
+      # cmd/main (BELL_LISTEN_HOST), defaulting to IPv4-only. The fnOS store
+      # review rejected public IPv6 exposure from Go's ":port" dual-stack bind.
+      - name: Check fnOS IPv6 bind wiring
+        run: bash tests/fnos-listen-bind.sh
+
   # 镜像可构建性：三架构交叉编译构建（不推送）；发版推送见 release job
   docker:
     runs-on: ubuntu-latest

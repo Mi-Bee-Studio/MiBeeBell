@@ -6,11 +6,22 @@
 #           any volume and the content root differs by install method.
 # Data:    ${TRIM_PKGVAR} (e.g. /vol1/@appdata/mibee-bell).
 #
-# First boot generates a minimal config (listen :9080, management password
-# empty = management API/UI not mounted until you run `mibee-bell
-# hash-password` and set auth.password_hash — the ingest endpoints work
-# either way). Edit ${TRIM_PKGVAR}/bell.yaml and restart (stop+start) to
-# customize.
+# First boot generates a minimal config bound to IPv4 only
+# (listen 0.0.0.0:9080). Since v0.2.1 the first-run web setup wizard sets the
+# admin password (CLI alternative: `mibee-bell hash-password`); ingest
+# endpoints work without a password. Edit ${TRIM_PKGVAR}/bell.yaml and
+# restart (stop+start) to customize.
+#
+# Public IPv6 is opt-in (fnOS store review): the install wizard switch
+# wizard_ipv6 defaults to off, and BELL_LISTEN_HOST pins every TCP listener.
+# Go's ":9080" wildcard is dual-stack [::] on Linux, which the store review
+# flagged as public IPv6 exposure; "::" keeps dual-stack when opted in.
+LISTEN_HOST="0.0.0.0"
+LISTEN_ADDR="0.0.0.0:9080"
+case "${wizard_ipv6:-0}" in
+  1|true|TRUE|True|on|yes) LISTEN_HOST="::"; LISTEN_ADDR="[::]:9080" ;;
+esac
+export BELL_LISTEN_HOST="${LISTEN_HOST}"
 
 LOG_FILE="${TRIM_PKGVAR}/info.log"
 PID_FILE="${TRIM_PKGVAR}/app.pid"
@@ -42,7 +53,7 @@ ensure_config() {
         mkdir -p "${TRIM_PKGVAR}"
         cat > "${CONFIG_FILE}" <<EOF
 server:
-  listen: ":9080"
+  listen: "${LISTEN_ADDR}"
   # fnOS unified gateway: desktop-embedded access goes through this socket
   # (login-free, gateway-verified identity); direct :9080 access still
   # requires the management JWT password. It lives at the app content root
@@ -60,7 +71,7 @@ start_process() {
         return 0
     fi
     ensure_config
-    log_msg "Starting mibee-bell ..."
+    log_msg "Starting mibee-bell (listen ${LISTEN_HOST}) ..."
     bash -c "${CMD}" >> ${LOG_FILE} 2>&1 &
     printf "%s" "$!" > ${PID_FILE}
     return 0

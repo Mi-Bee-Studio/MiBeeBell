@@ -1,7 +1,7 @@
 appname               = mibee-bell
 version               = 0.1.0
 display_name          = 蜂铃 MiBeeBell
-desc                  = 轻量自托管告警通知中心：MQTT/Webhook/Alertmanager/Grafana 等 7 类告警入口，智能去抖/聚合/冷却/静默，送达企微/钉钉/飞书/Telegram/邮件等 16 类渠道；与 MiBee NVR 天然集成，可选 AI 分诊自动合并；按人订阅、多实例联邦与集群高可用。单二进制、零云依赖，数据全部留在本机。开源免费（AGPL-3.0）。
+desc                  = 轻量自托管告警通知中心：MQTT 订阅与统一 /hook 入口（Webhook/Alertmanager/PagerDuty/Grafana 等 9 种协议自动识别），智能去抖/聚合/冷却/静默，送达企微/钉钉/飞书/Telegram/邮件等 18 类渠道；与 MiBee NVR 天然集成，可选 AI 分诊自动合并；按人订阅、多实例联邦与集群高可用。单二进制、零云依赖，数据全部留在本机。开源免费（AGPL-3.0）。
 platform              = arm
 source                = thirdparty
 maintainer            = Mi-Bee Studio
