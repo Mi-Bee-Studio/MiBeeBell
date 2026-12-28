@@ -258,9 +258,30 @@
   function hookUrlOf(token) { return `${appBase()}hook/${encodeURIComponent(token)}`; }
   function internalUrlOf(token) { return `${appBase()}api/ingest/webhook/${encodeURIComponent(token)}`; }
   function heartbeatUrlOf(token) { return `${appBase()}api/ingest/heartbeat/${encodeURIComponent(token)}`; }
+  // navigator.clipboard exists only in secure contexts — the typical
+  // self-hosted deployment is plain http, where the optional chain used to
+  // silently no-op while the toast claimed success. Fall back to the legacy
+  // execCommand path (synchronous: it needs the click's user gesture) and
+  // report honestly.
   function copyText(text) {
-    navigator.clipboard?.writeText(text);
-    toast.ok(t(lang, 'copied'));
+    if (navigator.clipboard && window.isSecureContext) {
+      navigator.clipboard.writeText(text).then(
+        () => toast.ok(t(lang, 'copied')),
+        () => toast.bad(t(lang, 'copyFail')),
+      );
+      return;
+    }
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    ta.style.position = 'fixed';
+    ta.style.opacity = '0';
+    document.body.appendChild(ta);
+    ta.select();
+    let ok = false;
+    try { ok = document.execCommand('copy'); } catch { /* deprecated but the only insecure-context path */ }
+    ta.remove();
+    if (ok) toast.ok(t(lang, 'copied'));
+    else toast.bad(t(lang, 'copyFail'));
   }
   // Create-time one-shot reveal: the fresh token + its URLs, shown once.
   // Row-level "show URLs" resolves the full value through the JWT-gated
