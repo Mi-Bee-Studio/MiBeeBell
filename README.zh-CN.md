@@ -43,9 +43,9 @@
 4. **AI 只做增强不做闸门**：L0 纯算法层永远在线；L1/L2 可插拔可关闭；降级丢的是"增强"，不丢事件。
 5. **最小维护面**：不做监控、不做拨测、不做 on-call 排班、不做自研移动客户端。
 
-## 路线图
+## 里程碑（已交付）
 
-| 版本 | 范围 | 验收标准 |
+| 版本 | 交付内容 | 验证方式 |
 |---|---|---|
 | **v0.1** | MQTT + 通用 webhook + Alertmanager 兼容 + Bark 兼容路由摄取；企微/钉钉/飞书/SMTP + Telegram/Slack/Discord 渠道；dedup/cooldown/silence；L0 算法层全量；SQLite 历史 + SSE + 嵌入式 UI（规则/渠道/历史） | 摄像头离线 → 企微/TG 收到且不重复轰炸；树莓派 3B 常驻内存 < 80MB；30 秒 30 条移动侦测 → 1 条聚合通知 |
 | **v0.2** | escalation 升级链；Bark/ntfy/Pushover 渠道；通知中心 API（任意客户端可拉取通知与已读状态）；渠道级出站代理；/metrics | 外部客户端拉取到通知并可标记已读；国内实例经代理发 TG 成功 |
@@ -81,7 +81,7 @@ curl http://127.0.0.1:9080/healthz
 - **管道介入（高危，ADR-036）**：AI 参与抑制/聚合/分发决策——默认全关；观察模式（shadow）先记录不执行，界面逐项红色风险提示，fail-open（AI 故障绝不吞告警），每决策全量审计（SSE + Prometheus）
 - **检测桥接预设**：任何说 Bell 打标契约的 HTTP 服务（如 NVR AI 检测）可把检测结果标签注入通知
 
-详见 [AI 能力路线图](docs/ai-roadmap.md) 与 [ADR](docs/decisions.md)（ADR-031/032/036/037）。
+详见 [AI 能力矩阵](docs/ai-roadmap.md) 与 [ADR](docs/decisions.md)（ADR-031/032/036/037）。
 
 ## 快速验证（v0.1 设计目标）
 
@@ -109,7 +109,7 @@ curl -X POST "http://192.0.2.10:9080/api/ingest/webhook/steward-xxxx" \
 - [数据模型与配置](docs/data-model.md)（含 PostgreSQL 可迁移约束）· [API 契约](docs/api.md) · [v0.1 任务分解](docs/roadmap-v0.1.md)
 - [接入指南](docs/ingest-guide.md)（七类摄取入口 + Bell 信封契约 + 业界系统适配矩阵）
 - [可观测性](docs/observability.md)（OTel 接入 + AI 降级契约与熔断 runbook）
-- [决策记录 ADR](docs/decisions.md) · [AI 增强路线（L0/L1/L2 + 受控介入）](docs/ai-roadmap.md) · [内嵌决策模型](docs/decision-model.md)
+- [决策记录 ADR](docs/decisions.md) · [AI 能力矩阵（L0/L1/L2 + 受控介入）](docs/ai-roadmap.md) · [内嵌决策模型](docs/decision-model.md)
 - [集成指南：MiBeeNvr](docs/integrations/mibeenvr.md)（告警摄取直连 + 推荐规则包）· [多团队接入约定](docs/multi-tenant.md)
 
 ## License

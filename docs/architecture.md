@@ -15,11 +15,9 @@
 flowchart LR
     subgraph ingest[摄取层 每源一个 goroutine 池]
         A1[MQTT 订阅<br/>mibee/health/+ · mibee/event/+]
-        A2[Webhook<br/>POST /api/ingest/webhook/{token}]
-        A3[Alertmanager JSON<br/>POST /api/ingest/alertmanager]
-        A4[Bark 兼容路由<br/>POST /{key}/{title}/{body}]
+        A2[通用入口<br/>POST /hook/{token}<br/>九协议特征识别 · 按令牌协议集门禁<br/>响应按协议回写信封]
     end
-    A1 & A2 & A3 & A4 --> N[规范化 normalize<br/>→ model.Event]
+    A1 & A2 --> N[规范化 normalize<br/>→ model.Event]
     N --> BUS{{事件总线<br/>有界 channel · 满丢最旧<br/>永不阻塞发布者}}
     BUS --> P[管道 worker 池]
     subgraph pipeline[管道四闸 + L0]

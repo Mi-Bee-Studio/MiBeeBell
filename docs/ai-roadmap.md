@@ -1,4 +1,4 @@
-# AI 能力路线图（v0.2 规划，2026-11-04）
+# AI 能力矩阵与安全设计（ADR-036，2026-11-04 裁定）
 
 **中文** | [English](en/ai-roadmap.md)
 
@@ -53,11 +53,12 @@ gate 用独立 DecisionQuestion：criteria 为 `suppress`（明确误报特征�
 `aggregate`（与去重键近邻事件同源）/ `dispatch_now`（需要立即送达），
 MinConfidence 0.8；tier-2 云端仅在 tier-1 置信度不足且预算允许时介入。
 
-## 分期
+## 落地记录
 
 - ~~v0.2.0：gate 框架（suppress/aggregate/dispatch 三介入点 + shadow + 审计 + 可视化 + 设置 UI）~~ ✅
 - ~~v0.2.x：rewrite / correlate / nl-query / vision-bridge~~ ✅ 全部落地
-- 后续候选（未排期）：按标签条件路由的规则表达式、correlate 事件树跨源扩展（网络设备联动）、
-  nl-query 多轮追问、rewrite 按渠道差异化风格。
+- ✅ 按标签条件路由的规则表达式（#31，Match.Expr 布尔语言 + 命中预览）
+- ✅ nl-query 多轮追问与跨源 depends_on 关联（#89）；rewrite 按渠道差异化风格（#88）——
+  原计划的「后续候选」至此全部交付，本文不再保留前瞻条目。
 - 验收口径：全关时行为与 v0.1.2 完全一致（回归钉死）；任一 gate 开启后 shadow 统计可见；
   fail-open 注入演练（杀掉分析器服务，通知照发）——均已实测过（真机 shadow E2E + DNS 故障降级）。

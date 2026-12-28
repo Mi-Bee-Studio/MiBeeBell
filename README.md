@@ -43,9 +43,9 @@ Meanwhile, the space is in a window of turmoil: Opsgenie has announced it shuts 
 4. **AI only augments, never gates**: the pure-algorithm L0 layer is always on; L1/L2 are pluggable and can be turned off; what degradation loses is the "augmentation", never the event.
 5. **Minimal maintenance surface**: no monitoring, no probing, no on-call scheduling, no first-party mobile client.
 
-## Roadmap
+## Milestones (delivered)
 
-| Version | Scope | Acceptance criteria |
+| Version | Delivered | Verified by |
 |---|---|---|
 | **v0.1** | MQTT + generic webhook + Alertmanager-compatible + Bark-compatible-route ingest; WeCom/DingTalk/Feishu/SMTP + Telegram/Slack/Discord channels; dedup/cooldown/silence; the full L0 algorithm layer; SQLite history + SSE + embedded UI (rules/channels/history) | Camera goes offline → WeCom/TG receive it without duplicate spam; Raspberry Pi 3B resident memory < 80MB; 30 motion-detection alerts in 30 seconds → 1 aggregated notification |
 | **v0.2** | escalation chains; Bark/ntfy/Pushover channels; notification center API (any client can pull notifications and read state); per-channel outbound proxy; /metrics | An external client pulls notifications and marks them read; a China-side instance sends to TG successfully via proxy |
@@ -81,7 +81,7 @@ curl http://127.0.0.1:9080/healthz
 - **Pipeline intervention (high risk, ADR-036)**: AI takes part in suppress/aggregate/dispatch decisions — all off by default; shadow mode records decisions first without executing, the UI shows a red risk warning per item, fail-open (an AI fault never swallows an alert), and every decision is fully audited (SSE + Prometheus)
 - **Detection-bridging presets**: any HTTP service that speaks the Bell tagging contract (e.g. NVR AI detection) can inject its detection-result tags into notifications
 
-See the [AI capability roadmap](docs/en/ai-roadmap.md) and the [ADRs](docs/en/decisions.md) (ADR-031/032/036/037) for details.
+See the [AI capability matrix](docs/en/ai-roadmap.md) and the [ADRs](docs/en/decisions.md) (ADR-031/032/036/037) for details.
 
 ## Quick verification (v0.1 design goal)
 
@@ -109,7 +109,7 @@ Every document exists in English and Chinese: the language switch sits at the to
 - [Data model & configuration](docs/en/data-model.md) (incl. PostgreSQL migration constraints) · [API contract](docs/en/api.md) · [v0.1 task breakdown](docs/en/roadmap-v0.1.md)
 - [Ingest Guide](docs/en/ingest-guide.md) (seven ingest endpoint types + the Bell envelope contract + an adaptation matrix for industry systems)
 - [Observability](docs/en/observability.md) (OTel integration + the AI degradation contract and circuit-breaker runbook)
-- [Decision records (ADR)](docs/en/decisions.md) · [AI enhancement roadmap (L0/L1/L2 + controlled intervention)](docs/en/ai-roadmap.md) · [Embedded decision model](docs/en/decision-model.md)
+- [Decision records (ADR)](docs/en/decisions.md) · [AI capabilities (L0/L1/L2 + controlled intervention)](docs/en/ai-roadmap.md) · [Embedded decision model](docs/en/decision-model.md)
 - [Integration guide: MiBeeNvr](docs/en/integrations/mibeenvr.md) (direct alert ingest + recommended rule pack) · [Multi-team access conventions](docs/en/multi-tenant.md)
 
 ## License
