@@ -99,6 +99,8 @@ func (h *Handler) Register(mux *http.ServeMux) {
 	mux.HandleFunc("/api/v1/notifications/", h.authed(h.notificationsByID))
 	mux.HandleFunc("/api/v1/deliveries", h.authed(h.listDeliveries))
 	mux.HandleFunc("/api/v1/deliveries/stats", h.authed(h.deliveryStats))
+	mux.HandleFunc("/api/v1/overview", h.authed(h.overview))
+	mux.HandleFunc("/api/v1/flow/stats", h.authed(h.flowStats))
 	mux.HandleFunc("/api/v1/rules", h.authed(h.rules))
 	mux.HandleFunc("/api/v1/rules/preview", h.authed(h.rulesPreview))
 	mux.HandleFunc("/api/v1/rules/", h.authed(h.rulesByID))
@@ -978,6 +980,19 @@ func parseMS(s string) int64 {
 // (api.md §4): POST /api/v1/notifications/{id}/read.
 func (h *Handler) notificationsByID(w http.ResponseWriter, r *http.Request) {
 	rest := strings.Trim(strings.TrimPrefix(r.URL.Path, "/api/v1/notifications/"), "/")
+	if rest == "read-all" {
+		if r.Method != http.MethodPost {
+			writeErr(w, http.StatusMethodNotAllowed, "method", "POST only")
+			return
+		}
+		n, err := h.db.MarkAllNotificationsRead(r.Context())
+		if err != nil {
+			writeErr(w, http.StatusInternalServerError, "db", err.Error())
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"status": "read", "count": n})
+		return
+	}
 	id, action, _ := strings.Cut(rest, "/")
 	if id == "" {
 		writeErr(w, http.StatusBadRequest, "bad_id", "notification id required")

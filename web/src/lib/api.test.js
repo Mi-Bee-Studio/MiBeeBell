@@ -150,6 +150,34 @@ describe('api paths', () => {
     expect(r.stats).toEqual([]);
   });
 
+  it('overview passes the local day-start boundary', async () => {
+    setToken('TK');
+    mockFetch(async (url) => {
+      expect(url).toBe('api/v1/overview?day_start_ms=12345');
+      return { ok: true, status: 200, json: async () => ({ notifications_unread: 7 }) };
+    });
+    expect((await api.overview(12345)).notifications_unread).toBe(7);
+  });
+
+  it('flowStats GETs the full-retained traffic aggregates', async () => {
+    setToken('TK');
+    mockFetch(async (url) => {
+      expect(url).toBe('api/v1/flow/stats');
+      return { ok: true, status: 200, json: async () => ({ sources: {}, rules: {}, edges: [] }) };
+    });
+    expect((await api.flowStats()).edges).toEqual([]);
+  });
+
+  it('markAllRead POSTs the server-side mark-all endpoint', async () => {
+    setToken('TK');
+    mockFetch(async (url, opts) => {
+      expect(url).toBe('api/v1/notifications/read-all');
+      expect(opts.method).toBe('POST');
+      return { ok: true, status: 200, json: async () => ({ status: 'read', count: 12 }) };
+    });
+    expect((await api.markAllRead()).count).toBe(12);
+  });
+
   it('feedback sends the endpoint action vocabulary, not {useful}', async () => {
     const bodies = [];
     mockFetch(async (url, opts) => {

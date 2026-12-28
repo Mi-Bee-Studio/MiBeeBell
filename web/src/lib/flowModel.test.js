@@ -93,20 +93,20 @@ describe('scopeFlow', () => {
     expect(scopeFlow(f, 'weird')).toBe(f);
   });
 
-  it('rules scope: every rule stays; untargeted channels and rule-less sources drop', () => {
+  it('rules scope: every rule and every configured/observed source stays; untargeted channels drop', () => {
     const v = scopeFlow(f, 'rules');
     expect(v.rules.map((r) => r.id).sort()).toEqual(['rule:1', 'rule:2']);
     expect(v.channels.map((c) => c.id)).toEqual(['ch:c1']);
-    expect(v.sources.map((s) => s.id)).toEqual(['src:nvr', 'src:edge-agent']); // observed + rule selector
+    expect(v.sources.map((s) => s.id)).toEqual(['src:nvr', 'src:orphan', 'src:edge-agent']); // full source tier
     expect(v.s2r).toEqual([{ from: 'src:nvr', to: 'rule:1', count: 1 }]);
     expect(v.r2c.map((e) => `${e.from}→${e.to}`)).toEqual(['rule:1→ch:c1']);
   });
 
-  it('channels scope: every channel stays; unwired rules and selector-only sources drop', () => {
+  it('channels scope: every channel and full source tier stay; unwired rules and selector-only edges drop', () => {
     const v = scopeFlow(f, 'channels');
     expect(v.channels.map((c) => c.id).sort()).toEqual(['ch:c1', 'ch:spare']);
     expect(v.rules.map((r) => r.id)).toEqual(['rule:1']);
-    expect(v.sources.map((s) => s.id)).toEqual(['src:nvr']);
+    expect(v.sources.map((s) => s.id)).toEqual(['src:nvr', 'src:orphan', 'src:edge-agent']);
     expect(v.s2r.every((e) => e.to === 'rule:1')).toBe(true);
   });
 
@@ -117,7 +117,7 @@ describe('scopeFlow', () => {
     expect(vr.sources.map((s) => s.id)).toContain('src:zbx');
     const vc = scopeFlow(flow, 'channels');
     expect(vc.rules.find((r) => r.id === 'rule:9')).toBeUndefined();
-    expect(vc.sources.map((s) => s.id)).toEqual(['src:nvr']);
+    expect(vc.sources.map((s) => s.id)).toEqual(['src:nvr', 'src:orphan', 'src:zbx', 'src:edge-agent']);
   });
 });
 
@@ -342,5 +342,66 @@ describe('layoutFlow', () => {
   it('drops edges whose endpoints are missing', () => {
     const v = { sources: [], rules: [], channels: [], s2r: [{ from: 'src:x', to: 'rule:9', count: 1 }], r2c: [] };
     expect(layoutFlow(v, {}).edges).toHaveLength(0);
+  });
+});
+
+describe('configured ingress sources + DB-backed stats', () => {
+  const TOKENS = [
+    { id: 1, name: 'nvr', default_source: 'mibee-nvr', protocols: ['webhook'] },
+    { id: 2, name: 'nvr-b', default_source: 'mibee-nvr', protocols: ['webhook'] },
+    { id: 3, name: 'blank', default_source: '', protocols: ['webhook'] },
+  ];
+  const STATS = {
+    sources: { 'mibee-nvr': 5, zabbix: 1, custom: 2 },
+    rules: { '1': 5, '7': 1 },
+    edges: [
+      { source: 'mibee-nvr', rule_id: 1, count: 5 },
+      { source: 'zabbix', rule_id: 7, count: 1 },
+    ],
+  };
+
+  it('seeds source nodes from ingest tokens, marking configured vs observed-only', () => {
+    const f = buildFlow({ rules: RULES, channels: CHANNELS, notifications: NOTIFS, tokens: TOKENS, stats: STATS });
+    const nvr = f.sources.find((s) => s.label === 'mibee-nvr');
+    expect(nvr.configured).toBe(true);
+    expect(nvr.tokenCount).toBe(2);
+    expect(nvr.count).toBe(5);
+    const custom = f.sources.find((s) => s.label === 'custom');
+    expect(custom.configured).toBe(true);
+    expect(custom.tokenCount).toBe(1);
+    expect(custom.count).toBe(2);
+    const zbx = f.sources.find((s) => s.label === 'zabbix');
+    expect(zbx.configured).toBe(false);
+    expect(zbx.count).toBe(1);
+    // configured sources come first, plus observed-only zabbix
+    expect(f.sources.map((s) => s.label)).toEqual(['mibee-nvr', 'custom', 'zabbix']);
+  });
+
+  it('uses full-retained DB stats instead of truncating to the notifications window', () => {
+    const f = buildFlow({ rules: RULES, channels: CHANNELS, notifications: [], tokens: TOKENS, stats: STATS });
+    expect(f.sources.find((s) => s.label === 'mibee-nvr').count).toBe(5);
+    expect(f.rules.find((r) => r.id === 'rule:1').count).toBe(5);
+    expect(f.rules.find((r) => r.id === 'rule:7').ghost).toBe(true);
+    expect(f.rules.find((r) => r.id === 'rule:7').count).toBe(1);
+    expect(f.s2r).toContainEqual({ from: 'src:mibee-nvr', to: 'rule:1', count: 5 });
+    expect(f.channels.find((c) => c.id === 'ch:scout').count).toBe(5);
+  });
+
+  it('marks rule-selector-only sources as selected without inventing traffic', () => {
+    const f = buildFlow({ rules: RULES, channels: CHANNELS, notifications: [], tokens: [] });
+    const sel = f.sources.find((s) => s.label === 'mibee-nvr');
+    expect(sel.sel).toBe(true);
+    expect(sel.configured).toBe(false);
+    expect(sel.count).toBe(0);
+  });
+
+  it('keeps the full configured source tier on both scoped pages so counts never diverge', () => {
+    const base = buildFlow({ rules: RULES, channels: CHANNELS, notifications: NOTIFS, tokens: TOKENS, stats: STATS });
+    const vr = scopeFlow(base, 'rules');
+    const vc = scopeFlow(base, 'channels');
+    expect(vr.sources.map((s) => s.id)).toEqual(base.sources.map((s) => s.id));
+    expect(vc.sources.map((s) => s.id)).toEqual(base.sources.map((s) => s.id));
+    expect(vr.sources.filter((s) => s.configured).length).toBe(2);
+    expect(vc.sources.filter((s) => s.configured).length).toBe(2);
   });
 });

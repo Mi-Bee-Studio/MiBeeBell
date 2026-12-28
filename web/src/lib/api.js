@@ -145,6 +145,9 @@ export const api = {
   notifications: (q = '') => request('GET', `/notifications${q}`),
   deliveries: (id) => request('GET', `/deliveries?notification_id=${encodeURIComponent(id)}`),
   deliveryStats: (hours = 24) => request('GET', `/deliveries/stats?hours=${hours}`),
+  // authoritative DB-backed counters (never truncated to a UI page window)
+  overview: (dayStartMS = 0) => request('GET', `/overview?day_start_ms=${dayStartMS}`),
+  flowStats: () => request('GET', '/flow/stats'),
   aiStatus: () => request('GET', '/ai/status'),
   aiQuery: (q) => request('POST', '/ai/query', { q }),
   aiCorrelate: (hours = 24) => request('GET', `/ai/correlate?hours=${hours}`),
@@ -174,6 +177,7 @@ export const api = {
   // station aggregates nobody)
   federationSites: () => request('GET', '/federation/sites'),
   markRead: (id) => request('POST', `/notifications/${encodeURIComponent(id)}/read`, {}),
+  markAllRead: () => request('POST', '/notifications/read-all', {}),
   getAISettings: () => request('GET', '/settings/ai'),
   putAISettings: (body) => request('PUT', '/settings/ai', body),
   getAIStatus: () => request('GET', '/ai/status'),

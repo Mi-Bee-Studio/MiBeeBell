@@ -16,7 +16,7 @@
   // needed; one renderer, one visual language).
   import { onDestroy } from 'svelte';
   import { api } from '../lib/api.js';
-  import { t } from '../lib/i18n.js';
+  import { t, tf } from '../lib/i18n.js';
   import { live } from '../lib/live.js';
   import {
     buildFlow, scopeFlow, collapseTiers, layoutFlow, pulsesFor, remapId, focusSet,
@@ -54,12 +54,19 @@
   // ── topology + notification window ──────────────────────────────
   let rules = $state([]);
   let channels = $state([]);
+  let tokens = $state([]);     // configured ingest entries (Settings ↔ graph truth)
+  let stats = $state(null);    // DB-backed full-retained traffic counts
   async function loadTopo() {
-    try {
-      const [r, c] = await Promise.all([api.listRules(), api.listChannels()]);
-      rules = r.rules ?? [];
-      channels = c.channels ?? [];
-    } catch { /* panel degrades to notification-derived nodes */ }
+    const [r, c, tk, st] = await Promise.all([
+      api.listRules().catch(() => ({})),
+      api.listChannels().catch(() => ({})),
+      api.listIngestTokens().catch(() => ({})),
+      api.flowStats().catch(() => null),
+    ]);
+    rules = r.rules ?? [];
+    channels = c.channels ?? [];
+    tokens = tk.tokens ?? [];
+    stats = st;
   }
   loadTopo();
 
@@ -86,7 +93,15 @@
   const topoTimer = setInterval(() => { loadTopo(); loadAI(); if (!Array.isArray(notifications)) loadNotes(); }, 120000);
 
   const AUTO_FOLD = 7; // tiers larger than this fold until the user says otherwise
-  const flow = $derived(scopeFlow(buildFlow({ rules, channels, notifications: notes }), scope));
+  const flow = $derived(scopeFlow(buildFlow({ rules, channels, notifications: notes, tokens, stats }), scope));
+  // Entry truth: tokens configured in Settings → distinct default sources.
+  // Observed sources without a token (deleted token, legacy event) are kept
+  // visible and explicitly marked unconfigured rather than silently dropped.
+  const configuredSources = $derived(flow.sources.filter((s) => s.configured).length);
+  const unconfiguredSources = $derived(flow.sources.length - configuredSources);
+  const countScope = $derived(stats
+    ? t(lang, 'flowScopeAll')
+    : tf(lang, 'flowScopeWindow', { n: notes.length }));
   const collapsed = $derived.by(() => {
     const out = {};
     for (const tier of TIERS) {
@@ -103,11 +118,21 @@
     if (!id) return;
     liveBump = new Map(liveBump).set(id, (liveBump.get(id) ?? 0) + 1);
   }
-  $effect(() => { notes; liveBump = new Map(); });
+  $effect(() => { notes; stats; liveBump = new Map(); });
   const flowLive = $derived.by(() => {
     if (!liveBump.size) return flow;
-    const mix = (list) => list.map((n) => ({ ...n, count: n.count + (liveBump.get(n.id) ?? 0) }));
-    return { ...flow, sources: mix(flow.sources), rules: mix(flow.rules), channels: mix(flow.channels) };
+    // A folded aggregate must sum every member's live bumps, not look up
+    // its own (never-bumped) aggregate id.
+    const sum = (tier) => flow[tier].reduce((acc, n) => acc + (liveBump.get(n.id) ?? 0), 0);
+    const mix = (list, tier) => list.map((n) => ({
+      ...n, count: n.count + (n.agg ? sum(tier) : (liveBump.get(n.id) ?? 0)),
+    }));
+    return {
+      ...flow,
+      sources: mix(flow.sources, 'sources'),
+      rules: mix(flow.rules, 'rules'),
+      channels: mix(flow.channels, 'channels'),
+    };
   });
   const view = $derived(collapseTiers(flowLive, collapsed));
   const narrow = $derived(cw < 640);
@@ -141,7 +166,9 @@
   // to drift between the two renderers).
   function nodeTitle(n) {
     if (n.kind === 'ai') {
-      const bits = [n.label, n.budget > 0 ? `${t(lang, 'flowAIBudget')} ${n.used}/${n.budget}` : `${n.used}`];
+      const bits = [n.label, n.budget > 0
+        ? `${t(lang, 'flowAIBudget')} ${n.used}/${n.budget}`
+        : `${n.used} · ${t(lang, 'aiTier2Off')}`];
       if (n.health === 'bad') bits.push(t(lang, 'flowAIDegraded'));
       const an = (n.analyzers ?? []).map((a) => `t${a.tier} ${a.name}·${a.state}`).join(' ');
       if (an) bits.push(an);
@@ -155,7 +182,12 @@
     }
     const p = nodeTipParts(n, tierLabel);
     if (!p) return '';
-    const bits = [p.label, `${p.count}`];
+    const bits = [p.label, `${p.count}`, countScope];
+    if (!n.agg && n.kind === 'source') {
+      if (n.configured) bits.push(tf(lang, 'flowConfigured', { n: n.tokenCount ?? 1 }));
+      else if (n.sel && !n.count) bits.push(t(lang, 'flowSelectorOnly'));
+      else bits.push(t(lang, 'flowUnconfigured'));
+    }
     if (p.state === 'ghost') bits.push(t(lang, 'flowGhost'));
     else if (p.state === 'disabled') bits.push(t(lang, 'disabled'));
     if (p.type) bits.push(p.type);
@@ -273,7 +305,7 @@
   let armedAt = 0;
   let gateShadowCount = 0; // session-local shadow decision ticker (footer hint)
   const offLive = live.subscribe((ev) => {
-    if (ev.kind === 'status') { if (ev.connected) armedAt = Date.now(); return; }
+    if (ev.kind === 'status') { if (ev.connected) { armedAt = Date.now(); loadTopo(); } return; }
     // ADR-036 gate decisions: every audit (shadow included) pulses the AI
     // node and ticks the footer ticker — the intervention is observable.
     if (ev.kind === 'ai_gate') {
@@ -368,6 +400,12 @@
               <span class="sw"></span>
               <span class="nm">{tierLabel(tier)}</span>
               <span class="n mono">{flow[tier].length}</span>
+              {#if tier === 'sources'}
+                <span class="chip sm entry" title={tf(lang, 'flowIngressSummary', {
+                  tokens: tokens.length, sources: configuredSources,
+                  total: flow.sources.length, extra: unconfiguredSources,
+                })}>{tf(lang, 'flowEntryCount', { n: configuredSources })}</span>
+              {/if}
               {#if flow[tier].length > 1}
                 <button class="ghost sm" onclick={() => toggleTier(tier)} title={t(lang, collapsed[tier] ? 'flowExpandTier' : 'flowCollapseTier')}>
                   <Icon name={collapsed[tier] ? 'maximize' : 'minimize'} size={13} />
@@ -411,6 +449,7 @@
                     class:off={n.enabled === false}
                     class:ghost={n.ghost}
                     class:agg={n.agg}
+                    class:unconfigured={!n.agg && n.kind === 'source' && !n.configured}
                     class:dim={keep && !keep.has(n.id)}
                     class:focus={focus === n.id}
                     transform="translate({n.x - n.w / 2},{n.y - n.h / 2})"
@@ -443,6 +482,10 @@
           <span class="lg"><i style="background:{C.info}"></i>{tierLabel('sources')} → <i style="background:var(--accent)"></i>{tierLabel('rules')} → <i style="background:{C.ok}"></i>{tierLabel('channels')}</span>
           <span class="lg"><i class="line"></i>{t(lang, 'flowLegendPlain')} · <i class="line dashed"></i>{t(lang, 'flowLegendEsc')}</span>
           <span class="lg"><i style="background:{C.bad}"></i>{t(lang, 'failed')}</span>
+          <span class="lg ingress" title={countScope}>{tf(lang, 'flowIngressSummary', {
+            tokens: tokens.length, sources: configuredSources,
+            total: flow.sources.length, extra: unconfiguredSources,
+          })}</span>
           <span class="spacer"></span>
           {#if lastEvent}
             {#key lastEvent.at}
