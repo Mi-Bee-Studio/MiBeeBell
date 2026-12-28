@@ -9,6 +9,7 @@
   import { api } from '../lib/api.js';
   import { t, tf } from '../lib/i18n.js';
   import { relTime } from '../lib/time.js';
+  import { live } from '../lib/live.js';
   import Icon from './Icon.svelte';
 
   let { lang = 'zh-CN', onfiltersource = null } = $props();
@@ -24,7 +25,12 @@
   }
   load();
   const timer = setInterval(load, 60_000);
-  onDestroy(() => clearInterval(timer));
+  // SSE-driven refresh (#132): federation push results + config changes
+  // refresh the site rows immediately instead of waiting for the 60s poll.
+  const offLive = live.subscribe((ev) => {
+    if (ev.kind === 'federation' || ev.kind === 'config' || (ev.kind === 'status' && ev.connected)) load();
+  });
+  onDestroy(() => { clearInterval(timer); offLive(); });
 
   function pushClass(s) {
     const p = s.push;

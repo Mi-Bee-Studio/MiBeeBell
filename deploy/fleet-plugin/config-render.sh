@@ -36,7 +36,8 @@ fi
 } > "$CONF"
 
 if [ -n "$ADMIN_PASSWORD" ]; then
-  HASH="$("$BIN" hash-password --password "$ADMIN_PASSWORD" | sed -n 's/.*"password_hash":"\([^"]*\)".*/\1/p')"
+  # Password goes over stdin only — never as a process-list-visible argument (#122).
+  HASH="$(printf '%s\n' "$ADMIN_PASSWORD" | "$BIN" hash-password 2>/dev/null | sed -n 's/.*"password_hash":"\([^"]*\)".*/\1/p')"
   [ -n "$HASH" ] || { echo "config-render: hash-password produced no hash" >&2; exit 1; }
   printf 'auth:\n  password_hash: "%s"\n' "$HASH" >> "$CONF"
 fi

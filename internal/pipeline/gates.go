@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/Mi-Bee-Studio/MiBeeBell/internal/metrics"
+	"github.com/Mi-Bee-Studio/MiBeeBell/internal/muteinterval"
 	"github.com/Mi-Bee-Studio/MiBeeBell/internal/rule"
 	"github.com/Mi-Bee-Studio/MiBeeBell/internal/store"
 	"github.com/Mi-Bee-Studio/MiBeeBell/pkg/bellapi"
@@ -22,6 +23,7 @@ import (
 // The gate fails open: on lookup error the event passes.
 type silenceGate struct {
 	source func(ctx context.Context) ([]store.Silence, error)
+	db     *store.DB // optional: resolves bonus `@name` mute intervals (#130)
 	logger *slog.Logger
 	clock  func() time.Time
 }
@@ -49,8 +51,19 @@ func (g *silenceGate) Process(ctx context.Context, ev *bellapi.Event, _ bellapi.
 		return bellapi.Decision{}, nil
 	}
 	now := g.clock()
+	var intervals []store.MuteInterval
+	if g.db != nil {
+		for _, s := range list {
+			if strings.HasPrefix(s.CronExpr, "@") {
+				if ivs, ierr := g.db.ListMuteIntervals(ctx); ierr == nil {
+					intervals = ivs
+				}
+				break
+			}
+		}
+	}
 	for _, s := range list {
-		if !activeWindow(s, now) {
+		if !g.active(s, now, intervals) {
 			continue
 		}
 		if s.Match.Matches(ev) {
@@ -58,6 +71,21 @@ func (g *silenceGate) Process(ctx context.Context, ev *bellapi.Event, _ bellapi.
 		}
 	}
 	return bellapi.Decision{}, nil
+}
+
+// active resolves `@name` named mute intervals (#130) or the legacy
+// absolute/daily window.
+func (g *silenceGate) active(s store.Silence, now time.Time, intervals []store.MuteInterval) bool {
+	if strings.HasPrefix(s.CronExpr, "@") {
+		name := strings.TrimPrefix(s.CronExpr, "@")
+		for _, iv := range intervals {
+			if iv.Name == name {
+				return muteinterval.Active(iv.CronExpr, iv.Timezone, iv.Exceptions, now)
+			}
+		}
+		return false
+	}
+	return activeWindow(s, now)
 }
 
 // activeWindow reports whether a silence covers now: an absolute

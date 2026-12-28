@@ -115,6 +115,15 @@ func (h *Handler) Register(mux *http.ServeMux) {
 	mux.HandleFunc("/api/v1/flow/stats", h.authed(h.flowStats))
 	mux.HandleFunc("/api/v1/rules", h.authed(h.rules))
 	mux.HandleFunc("/api/v1/rules/preview", h.authed(h.rulesPreview))
+	mux.HandleFunc("/api/v1/rules/export", h.authed(h.rulesExport))
+	mux.HandleFunc("/api/v1/rules/import", h.authed(h.rulesImport))
+	mux.HandleFunc("/api/v1/import", h.authed(h.importAny))
+	mux.HandleFunc("/api/v1/channels/import", h.authed(h.channelsImport))
+	mux.HandleFunc("/api/v1/channels/export", h.authed(h.channelsExport))
+	mux.HandleFunc("/api/v1/inhibitions", h.authed(h.inhibitions))
+	mux.HandleFunc("/api/v1/inhibitions/", h.authed(h.inhibitions))
+	mux.HandleFunc("/api/v1/mute-intervals", h.authed(h.muteIntervals))
+	mux.HandleFunc("/api/v1/mute-intervals/", h.authed(h.muteIntervals))
 	mux.HandleFunc("/api/v1/rules/", h.authed(h.rulesByID))
 	mux.HandleFunc("/api/v1/channels", h.authed(h.channels))
 	mux.HandleFunc("/api/v1/channels/", h.authed(h.channelsByID))
@@ -192,6 +201,17 @@ func writeMatchErr(w http.ResponseWriter, err error) {
 
 func (h *Handler) authed(next func(http.ResponseWriter, *http.Request)) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
+		// #132 B extension seam: authenticated callers carry an auditable
+		// Principal in context (single-admin full scope in v0.3; CLI/MCP may
+		// supply an actor label). Authorization behaviour is unchanged.
+		principal := auth.AdminPrincipal()
+		if actor := strings.TrimSpace(r.Header.Get("X-Bell-Actor")); actor != "" {
+			principal.Name = actor
+		}
+		if scope := strings.TrimSpace(r.Header.Get("X-Bell-Scope")); scope != "" {
+			principal.Scope = scope
+		}
+		r = r.WithContext(auth.WithPrincipal(r.Context(), principal))
 		// fnOS gateway path: identity headers are only trusted on the
 		// Unix-socket listener (GatewayAuthMiddleware mount point), where
 		// the gateway has already validated the fnOS desktop session. A
@@ -790,6 +810,10 @@ func (h *Handler) channelsByID(w http.ResponseWriter, r *http.Request) {
 		h.channelTest(w, r, nameOrID)
 		return
 	}
+	if action == "notify" {
+		h.channelNotify(w, r, nameOrID)
+		return
+	}
 	id, _ := strconv.ParseInt(nameOrID, 10, 64)
 	if id == 0 {
 		writeErr(w, http.StatusBadRequest, "bad_id", "numeric id required")
@@ -952,7 +976,7 @@ func (h *Handler) silences(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		now := time.Now()
-		s := &store.Silence{Match: req.Match, StartsAt: now, Comment: req.Comment, CreatedBy: "admin"}
+		s := &store.Silence{Match: req.Match, StartsAt: now, Comment: req.Comment, CreatedBy: auth.FromContext(r.Context()).Name}
 		if req.Global {
 			s.Match = rule.Match{} // explicit catch-all
 			if req.Comment == "" {
@@ -976,7 +1000,7 @@ func (h *Handler) silences(w http.ResponseWriter, r *http.Request) {
 			s.EndsAt = now.Add(time.Hour)
 		}
 		if req.Cron != "" {
-			if err := parseDailyWindowAPI(req.Cron); err != nil {
+			if err := h.validateCronExpr(r.Context(), req.Cron); err != nil {
 				writeErr(w, http.StatusBadRequest, "bad_cron", err.Error())
 				return
 			}
@@ -1160,8 +1184,8 @@ func (h *Handler) publish(kind string, payload any) {
 	}
 }
 
-// configChanged broadcasts a configuration mutation so the live topology
-// graph refreshes immediately instead of waiting for its 120s poll (#125).
+// configChanged broadcasts a configuration mutation so live topology
+// consumers refresh immediately instead of waiting for the 120s poll (#125/#130).
 func (h *Handler) configChanged(section, action string, id int64, name string) {
 	h.publish("config", map[string]any{
 		"section": section, "action": action, "id": id, "name": name, "at": time.Now().UnixMilli(),
@@ -1286,4 +1310,23 @@ func (h *Handler) session(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"via": "jwt", "admin": true})
+}
+
+// validateCronExpr accepts either a daily HH:MM-HH:MM window or a named
+// mute interval reference `@name` (#130).
+func (h *Handler) validateCronExpr(ctx context.Context, cron string) error {
+	if strings.HasPrefix(cron, "@") {
+		name := strings.TrimPrefix(cron, "@")
+		ivs, err := h.db.ListMuteIntervals(ctx)
+		if err != nil {
+			return err
+		}
+		for _, iv := range ivs {
+			if iv.Name == name {
+				return nil
+			}
+		}
+		return fmt.Errorf("unknown mute interval %q", name)
+	}
+	return parseDailyWindowAPI(cron)
 }

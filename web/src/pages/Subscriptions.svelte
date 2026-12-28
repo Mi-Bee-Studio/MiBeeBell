@@ -75,7 +75,6 @@
   $effect(() => {
     if (!editing) return;
     const match = matchFromEditor({ ...editing.Match, tagsText: editing.TagsText });
-    delete match.severity_gte;
     clearTimeout(hitTimer);
     if (!match.source && !match.type && !Object.keys(match.tags).length && !match.expr.trim()) {
       hits = null;

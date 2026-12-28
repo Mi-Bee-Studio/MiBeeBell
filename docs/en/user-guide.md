@@ -244,7 +244,11 @@ The source tier also folds/cleans itself dynamically: sources with no traffic fo
 
 ![Channels page flow: source fold and ingress summary](images/channels-flow-fold.webp)
 
-### 3.5 Settings
+### 3.5 Deployment ladder, inhibition and federation
+
+- **Personal**: single binary + SQLite + single admin, zero-config. **SME**: one instance with multiple sources, per-person subscriptions, explicit inhibition rules (`/api/v1/inhibitions`: a host-down trigger suppresses its same-source symptoms; suppressed events stay in events + audit and release on recovery), named mute intervals (`/api/v1/mute-intervals`, referenced as `@name` from silences and subscription quiet hours). **Enterprise multi-site**: per-department instances + aggregator station over federation M0/M1 with autonomous members — see [multi-tenant.md](multi-tenant.md) and [scalability.md](scalability.md).
+
+### 3.6 Settings
 
 The settings page has four tabs:
 

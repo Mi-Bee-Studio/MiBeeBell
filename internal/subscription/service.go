@@ -95,6 +95,40 @@ func (s *Service) Subscriptions() []store.Subscription {
 	return append([]store.Subscription(nil), s.subs...)
 }
 
+// resolveQuiet resolves `@name` quiet-hour references to a named mute
+// interval (#130): the interval's window/timezone/exceptions become the
+// effective quiet window for this evaluation. Broken references fail open
+// (never swallow alerts).
+func (s *Service) resolveQuiet(ctx context.Context, sub store.Subscription) (store.Subscription, time.Time) {
+	now := s.clock()
+	if strings.HasPrefix(sub.QuietHours, "@") {
+		name := strings.TrimPrefix(sub.QuietHours, "@")
+		if s.db != nil {
+			if iv, err := s.db.FindMuteIntervalByName(ctx, name); err == nil && iv != nil {
+				sub.QuietHours = iv.CronExpr
+				loc := s.loc
+				if iv.Timezone != "" {
+					if l, lerr := time.LoadLocation(iv.Timezone); lerr == nil {
+						loc = l
+					}
+				}
+				now = now.In(loc)
+				day := now.Format("2006-01-02")
+				for _, ex := range iv.Exceptions {
+					if ex == day {
+						sub.QuietHours = "" // exception date: no quiet window today
+						break
+					}
+				}
+				return sub, now
+			}
+		}
+		sub.QuietHours = "" // unknown interval: fail open
+		return sub, now.In(s.loc)
+	}
+	return sub, now.In(s.loc)
+}
+
 // Expand decides every subscription's share of a notification, records the
 // decisions in the fan-out ledger, and returns the destinations to deliver
 // to now (held and dropped ones are not returned). It never blocks on
@@ -108,7 +142,6 @@ func (s *Service) Expand(ctx context.Context, n *store.Notification, ev *bellapi
 	if len(subs) == 0 {
 		return nil
 	}
-	now := s.clock().In(s.loc)
 	var (
 		alarm   *bellapi.Event
 		fetched bool
@@ -127,7 +160,8 @@ func (s *Service) Expand(ctx context.Context, n *store.Notification, ev *bellapi
 		return alarm
 	}
 	var out []dispatch.Target
-	for _, sub := range subs {
+	for _, sub0 := range subs {
+		sub, now := s.resolveQuiet(ctx, sub0)
 		outcome := Decide(sub, n, ev, now, firing)
 		if outcome == "" {
 			continue
@@ -206,7 +240,10 @@ func (s *Service) Flush(ctx context.Context) error {
 		case !ok || !sub.Enabled:
 			s.discard(ctx, id, held, "subscription gone or disabled")
 			continue
-		case InQuietHours(sub.QuietHours, now.In(s.loc)):
+		case func() bool {
+			resolved, rnow := s.resolveQuiet(ctx, sub)
+			return InQuietHours(resolved.QuietHours, rnow)
+		}():
 			continue // still quiet
 		}
 		msg := BuildSummary(sub, held, s.lang, s.loc)

@@ -1,8 +1,8 @@
-# 多团队接入、多站联邦与路由规范（v1；非多租户：单管理员 ADR-010/015）
+# 多实例与联邦协作规范（v0.3 A 方案：单管理员 + 多实例/联邦 M1）
 
 **中文** | [English](en/multi-tenant.md)
 
-> 一个 Bell 实例服务多个团队（按 `source` 分域）；跨站协作靠 federation（多实例），**不是多账号/多租户系统**（单管理员，ADR-010/015）。
+> v0.3 裁定（#132）：**A 起步**——维持单管理员单实例，以多实例 + 联邦 M1 按部门/站点隔离；**B 轻量 RBAC** 作为企业版扩展位预留（v0.3 不实现权限）。一个实例仍可按 `source` 服务多团队（下文保留）。
 > 隔离的边界是 `source`——事件、静默、规则匹配、升级链全部按 source 分域。
 
 ## 接入五步（每团队一次）
@@ -139,3 +139,44 @@ federation:
 静默管理的「跨站下发」开关（聚合站才显示）：
 
 ![跨站下发](images/silence-federate.webp)
+
+## 多实例与联邦 M1 部署指南（#132 A 方案）
+
+### 拓扑：两部门实例 + 一聚合站
+
+```
+        ┌──────────── 聚合站 bell-hq（单管理员 admin）────────────┐
+        │ federation.sites: [dept-a, dept-b]  ← M1 静默下发        │
+        │ sources: bell-dept-a / bell-dept-b ← M0 bell-forward 事件 │
+        └──────────────▲──────────────────────────▲────────────────┘
+                       │ HTTPS POST /hook/<token> │
+        ┌──────────────┴────────────┐  ┌──────────┴────────────────┐
+        │ 部门实例 bell-dept-a        │  │ 部门实例 bell-dept-b         │
+        │ 独立 SQLite / mesh / 管理员 │  │ 独立 SQLite / mesh / 管理员  │
+        │ federation.accept.enabled  │  │ federation.accept.enabled   │
+        │   token + allowed_origins  │  │   token + allowed_origins   │
+        └────────────────────────────┘  └─────────────────────────────┘
+```
+
+步骤：
+1. **成员站配置**：每部门一台独立 Bell（独立 `storage.path`，可选同域 mesh），设置 `federation.origin: dept-a` 与 `federation.accept:
+   {enabled: true, token: <站间共享密钥>, allowed_origins: [hq], allow_recurring: false, max_duration_s: 86400}`；`allow_recurring` 只在确有每日静默需求时显式打开（#118 防 cron 爆炸）。
+2. **聚合站配置**：`federation.origin: hq`，`federation.sites:
+   [{name: dept-a, url: https://bell-dept-a.internal, token: <同站间密钥>}, ...]`；每个成员站建一个 `bell-forward` 渠道（type=bell-forward, config={url: 成员站 /hook/<令牌>, site: dept-a}）把事件转发到聚合站，聚合站按 `bell-dept-a` 来源建路由/订阅。
+3. **跨站静默**：在聚合站创建静默时勾选「联邦下发」；M1 以 `POST /api/ingest/federation/silence` 下发，成员站只接受 `allowed_origins` 且非本源的删除/更新被 403（#118）；`GET /api/v1/federation/sites` 与界面 FederationCard 显示每站最近下发状态/错误与 24h 转发活跃度（SSE `federation` 实时刷新）。
+4. **隔离边界**：每个成员站完全自治（自己的规则/渠道/历史/静默/管理员），聚合站无法修改成员站本地配置，只能经 M1 下发带 origin 戳记的静默窗口；信任边界 = 每站 token + origin 白名单 + 时长上限。
+5. **验收**：两部门站各发事件 → 聚合站 `bell-dept-a/b` 来源可见；聚合站下发跨站静默 → 仅目标 origin 成员站生效并出现在静默列表；删除非本源静默返回 403；`/federation/sites` 状态随推送实时更新。
+
+### 分级部署路线（个人 → 中小企业 → 企业多站点）
+
+| 阶段 | 拓扑 | 建议 |
+|---|---|---|
+| 个人 / 家庭实验室 | 单二进制 + SQLite + 单管理员 | 默认配置零依赖；按需开 mesh 双机热备 |
+| 中小企业 | 单实例多 source + 订阅扇出 + 规则/静默 | 多团队按 source 隔离（本文前半），单管理员 |
+| 企业多站点 | 每部门独立实例 + 聚合站 M0/M1 + 共享状态路线（见 scalability.md） | 按部门/站点自治、统一聚合视图；RBAC 留扩展位 |
+
+### B：轻量 RBAC 扩展位（不实现权限逻辑）
+
+- 认证层产出 `auth.Principal{Name, Scope}` 并放入请求 context（`internal/auth/principal.go`）；`Handler.authed` 当前恒为 `{admin, full}`，CLI/MCP 可附带 `X-Bell-Actor` 审计标签；未来 RBAC 只需替换 Principal 来源与校验，不改 handler 签名。
+- 审计与台账预留 actor/scope：`silences.created_by` 取 Principal.Name；投递/订阅台账随通知/订阅关联可追溯；MCP/CLI 工具调用写结构化审计日志 `mcp tool call`（含 actor/scope/tool/args）。
+- 数据模型不给未来引入冲突的永久单值假设；单管理员流程继续保持零配置可用。

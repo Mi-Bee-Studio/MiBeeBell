@@ -125,3 +125,26 @@ enrich:
 
 - 所有注册项必须在 `/api/v1/extensions` 可枚举（渠道/处理器/分析器三类 + 版本 + 来源内置/第三方），UI 扩展页可见——可审计的灵活性。
 - 第三方扩展不进本仓库主干（生态内维护 own repo）；本仓库只保证接口稳定：`Channel`/`Processor`/`Analyzer` 三个接口自 v0.1 起视为**对外稳定契约**（go.mod module path 已定，第三方可 `import .../internal/...`？——**否**，internal 禁止外部 import；故接口包放 `pkg/bellapi/`，v0.1 定型）。
+
+## 7. 新增协议接入清单（v0.3，#124）
+
+入口统一走 `/hook/{token}` 九协议特征识别；新增协议不改旧端点、不引入私有多语义：
+
+1. **解码器包**：新增 `internal/ingest/<proto>/`：`Decode(raw, source, node, now)` → `*bellapi.Event`；错误用协议自有响应信封（或 `httpx.Error` 规范错误）。
+2. **协议枚举**：在 `internal/ingest/protocol` 增加常量并加入 `All()` / `Dedup()` 白名单；令牌的 `protocols` 集合立即生效（未知值被丢弃，空集合 fail-closed）。
+3. **响应信封**：在 `internal/ingest/hook` 的回复映射里补该协议成功/错误信封（`writeProto`/`rejectDisabled`），保持发送方既有错误处理。
+4. **特征检测**：`hook.detect` 增加无歧义特征分支；若存在不可消歧同形载荷，必须显式标注 `verdict.fallback` 并在 `compat.ambiguous` 标签/事件上暴露，不得静默默认。
+5. **令牌门禁与指标**：沿用 `entry.Accepts(proto)` 与 `metrics.IngestRejected{reason}`，新增成功计数 `metrics.IngestProtocols{protocol}` 自动生效。
+6. **测试**：协议解码器单测（正常/缺字段/非法 JSON/恢复事件）、`hook_test.go` 特征识别 + 协议禁用 403 + 歧义边界、API 令牌创建/DTO 协议集测试；`docs/ingest-guide.md` 增表格一行 + 示例。
+7. **文档**：更新本文件、`docs/ingest-guide.md`、`docs/api.md`、`docs/reference.md` 与 CHANGELOG；不得重新引入已删除的旧 `/api/ingest/webhook` 私有入口（#110）。
+
+## 8. 新增渠道接入清单（v0.3，#124）
+
+出口走 Channel 插件 + `broadcast|template` 双模式（#111）：
+
+1. **适配器**：新增 `internal/channel/<name>.go` 实现 `bellapi.Channel`（`Name/Send/RateLimit`），`init()` 中 `Register(type, factory)`；凭证/收件人字段名通过 `mustCfg/recipientKeys` 声明，`Send` 保持哑（重试/限速/审计由 dispatch 负责）。
+2. **模式语义**：广播渠道收件人必填；订阅模板渠道收件人字段可空、运行期由订阅 Overrides 注入；模板渠道禁止被规则/`escalate_to`/日报/健康巡检引用（API 与运行时双校验）。
+3. **前端 Schema**：在 `web/src/lib/channelSchema.js` 增加 `fields`（key/type/required/subLabel/label/placeholder），Channels 页表单、必填校验与 JSON 编辑自动复用；如需跳转/配置说明补 i18n 中英。
+4. **通用 URL**：在 `internal/channelurl` 增加 Apprise/Shoutrrr → 新类型的映射 + `Format` 导出，并补单测；带凭证的字段加入导出掩码列表。
+5. **一致性测试**：`internal/channel` conformance 测试（注册名唯一、`mustCfg` 与 schema 一致、recipientKeys 对齐、失败错误分类 4xx/5xx）、`channelSchema.test.js` 对齐测试、`/channels/{name}/test` 与 `/notify` API 测试。
+6. **文档**：`docs/channels.md`（配置字段、模式、限额、平台政策注意）、`docs/api.md`、`docs/reference.md`、`docs/user-guide.md` 中英、CHANGELOG；平台政策变化只替换单适配器。

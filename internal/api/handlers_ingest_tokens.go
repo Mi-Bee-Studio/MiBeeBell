@@ -7,7 +7,9 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
+	"github.com/Mi-Bee-Studio/MiBeeBell/internal/heartbeat"
 	"github.com/Mi-Bee-Studio/MiBeeBell/internal/ingest/protocol"
 	"github.com/Mi-Bee-Studio/MiBeeBell/internal/ingest/webhook"
 	"github.com/Mi-Bee-Studio/MiBeeBell/internal/store"
@@ -64,6 +66,11 @@ type ingestTokenDTO struct {
 		State       string `json:"state"`
 		LastBeatMS  int64  `json:"last_beat_ms"`
 		AlertedAtMS int64  `json:"alerted_at_ms"`
+		Schedule    string `json:"schedule,omitempty"`
+		Timezone    string `json:"timezone,omitempty"`
+		GraceS      int    `json:"grace_period_s"`
+		MissedN     int    `json:"missed_n"`
+		SourceRef   string `json:"expected_source_ref,omitempty"`
 	} `json:"heartbeat"`
 }
 
@@ -101,6 +108,11 @@ func (h *Handler) ingestTokensList(w http.ResponseWriter, r *http.Request) {
 	for _, t := range rows {
 		dto := ingestTokenDTO{ID: t.ID, Name: t.Name, Token: maskToken(t.Token), DefaultSource: t.DefaultSource, Protocols: t.Protocols, HasBotSecret: t.BotSecret != ""}
 		dto.Heartbeat.TimeoutS = t.HeartbeatTimeoutS
+		dto.Heartbeat.Schedule = t.HeartbeatSchedule
+		dto.Heartbeat.Timezone = t.HeartbeatTimezone
+		dto.Heartbeat.GraceS = t.HeartbeatGraceS
+		dto.Heartbeat.MissedN = t.HeartbeatMissedN
+		dto.Heartbeat.SourceRef = t.HeartbeatSourceRef
 		if w, ok := byID[t.ID]; ok {
 			dto.Heartbeat.State = string(w.State)
 			dto.Heartbeat.LastBeatMS = w.LastBeatMS
@@ -122,16 +134,71 @@ func clampHeartbeatTimeout(v int) (int, bool) {
 	return v, true
 }
 
+// buildHeartbeatConfig validates the #128 schedule fields and packs them
+// for storage. Empty schedule keeps the legacy timeout_s interval.
+func buildHeartbeatConfig(timeout int, schedule, tz string, grace, missed int, sourceRef string) (store.HeartbeatConfig, error) {
+	t, ok := clampHeartbeatTimeout(timeout)
+	if !ok {
+		return store.HeartbeatConfig{}, errBadTimeout
+	}
+	schedule = strings.TrimSpace(schedule)
+	tz = strings.TrimSpace(tz)
+	if tz != "" {
+		if _, err := time.LoadLocation(tz); err != nil {
+			return store.HeartbeatConfig{}, errBadTimezone
+		}
+	}
+	if _, err := heartbeat.ParseSchedule(schedule, tz, t); err != nil {
+		return store.HeartbeatConfig{}, err
+	}
+	if grace < 0 || grace > 86400 {
+		return store.HeartbeatConfig{}, errBadGrace
+	}
+	if missed <= 0 {
+		missed = 1
+	}
+	if missed > 100 {
+		return store.HeartbeatConfig{}, errBadMissed
+	}
+	sourceRef = strings.TrimSpace(sourceRef)
+	if len(sourceRef) > 200 {
+		return store.HeartbeatConfig{}, errBadSourceRef
+	}
+	return store.HeartbeatConfig{TimeoutS: t, Schedule: schedule, Timezone: tz, GraceS: grace, SourceRef: sourceRef, MissedN: missed}, nil
+}
+
+var (
+	errBadTimeout   = &heartbeatConfigErr{"heartbeat_timeout_s must be 0..604800 seconds"}
+	errBadTimezone  = &heartbeatConfigErr{"heartbeat_timezone must be a valid IANA timezone (e.g. Asia/Shanghai)"}
+	errBadGrace     = &heartbeatConfigErr{"heartbeat_grace_s must be 0..86400 seconds"}
+	errBadMissed    = &heartbeatConfigErr{"heartbeat_missed_n must be 1..100"}
+	errBadSourceRef = &heartbeatConfigErr{"heartbeat_source_ref must be <= 200 characters"}
+)
+
+type heartbeatConfigErr struct{ msg string }
+
+func (e *heartbeatConfigErr) Error() string { return e.msg }
+
 func (h *Handler) ingestTokensCreate(w http.ResponseWriter, r *http.Request) {
 	if !h.requireIngestTokens(w) {
 		return
 	}
 	var req struct {
-		Name              string   `json:"name"`
-		Token             string   `json:"token"` // empty = generate a secure random one
-		DefaultSource     string   `json:"default_source"`
-		Protocols         []string `json:"protocols"` // empty = default webhook only (MiBee internal envelope)
-		HeartbeatTimeoutS int      `json:"heartbeat_timeout_s"`
+		Name               string   `json:"name"`
+		Token              string   `json:"token"` // empty = generate a secure random one
+		DefaultSource      string   `json:"default_source"`
+		Protocols          []string `json:"protocols"` // empty = default webhook only (MiBee internal envelope)
+		HeartbeatTimeoutS  int      `json:"heartbeat_timeout_s"`
+		HeartbeatSchedule  string   `json:"heartbeat_schedule"`
+		HeartbeatTimezone  string   `json:"heartbeat_timezone"`
+		HeartbeatGraceS    int      `json:"heartbeat_grace_s"`
+		HeartbeatMissedN   int      `json:"heartbeat_missed_n"`
+		HeartbeatSourceRef string   `json:"heartbeat_source_ref"`
+		Schedule           string   `json:"schedule"`
+		Timezone           string   `json:"timezone"`
+		GracePeriodS       int      `json:"grace_period_s"`
+		MissedN            int      `json:"missed_n"`
+		ExpectedSourceRef  string   `json:"expected_source_ref"`
 		// BotSecret (#86): optional platform-signature secret for the compat
 		// robot routes; write-only, responses expose has_bot_secret only.
 		BotSecret string `json:"bot_secret"`
@@ -145,10 +212,25 @@ func (h *Handler) ingestTokensCreate(w http.ResponseWriter, r *http.Request) {
 	if len(protocols) == 0 {
 		protocols = []string{protocol.Webhook}
 	}
-	timeout, ok := clampHeartbeatTimeout(req.HeartbeatTimeoutS)
-	if !ok {
-		writeErr(w, http.StatusBadRequest, "bad_timeout",
-			"heartbeat_timeout_s must be 0..604800 seconds")
+	sched, tz, grace, missed, srcRef := req.HeartbeatSchedule, req.HeartbeatTimezone, req.HeartbeatGraceS, req.HeartbeatMissedN, req.HeartbeatSourceRef
+	if sched == "" {
+		sched = req.Schedule
+	}
+	if tz == "" {
+		tz = req.Timezone
+	}
+	if grace == 0 {
+		grace = req.GracePeriodS
+	}
+	if missed == 0 {
+		missed = req.MissedN
+	}
+	if srcRef == "" {
+		srcRef = req.ExpectedSourceRef
+	}
+	hb, herr := buildHeartbeatConfig(req.HeartbeatTimeoutS, sched, tz, grace, missed, srcRef)
+	if herr != nil {
+		writeErr(w, http.StatusBadRequest, "bad_heartbeat", herr.Error())
 		return
 	}
 	if req.Token == "" {
@@ -168,7 +250,8 @@ func (h *Handler) ingestTokensCreate(w http.ResponseWriter, r *http.Request) {
 			req.Name = "custom"
 		}
 	}
-	t := &store.IngestToken{Name: req.Name, Token: req.Token, DefaultSource: req.DefaultSource, Protocols: protocols, BotSecret: strings.TrimSpace(req.BotSecret), HeartbeatTimeoutS: timeout}
+	t := &store.IngestToken{Name: req.Name, Token: req.Token, DefaultSource: req.DefaultSource, Protocols: protocols, BotSecret: strings.TrimSpace(req.BotSecret),
+		HeartbeatTimeoutS: hb.TimeoutS, HeartbeatSchedule: hb.Schedule, HeartbeatTimezone: hb.Timezone, HeartbeatGraceS: hb.GraceS, HeartbeatSourceRef: hb.SourceRef, HeartbeatMissedN: hb.MissedN}
 	if err := h.db.InsertIngestToken(r.Context(), t); err != nil {
 		writeErr(w, http.StatusConflict, "duplicate", err.Error())
 		return
@@ -221,21 +304,62 @@ func (h *Handler) ingestTokensUpdate(w http.ResponseWriter, r *http.Request, idS
 		// set) from an explicit [] (narrow to nothing / lock the token out).
 		Protocols         *[]string `json:"protocols"`
 		HeartbeatTimeoutS int       `json:"heartbeat_timeout_s"`
+		// #128 optional schedule fields: omitted = keep stored value so older
+		// clients saving a token do not wipe its schedule.
+		HeartbeatSchedule  *string `json:"heartbeat_schedule"`
+		HeartbeatTimezone  *string `json:"heartbeat_timezone"`
+		HeartbeatGraceS    *int    `json:"heartbeat_grace_s"`
+		HeartbeatMissedN   *int    `json:"heartbeat_missed_n"`
+		HeartbeatSourceRef *string `json:"heartbeat_source_ref"`
+		Schedule           *string `json:"schedule"`
+		Timezone           *string `json:"timezone"`
+		GracePeriodS       *int    `json:"grace_period_s"`
+		MissedN            *int    `json:"missed_n"`
+		ExpectedSourceRef  *string `json:"expected_source_ref"`
 		// BotSecret (#86): absent string clears it (full-object PUT semantics).
 		BotSecret string `json:"bot_secret"`
 	}
 	if !decodeBody(w, r, &req) {
 		return
 	}
-	timeout, ok := clampHeartbeatTimeout(req.HeartbeatTimeoutS)
-	if !ok {
-		writeErr(w, http.StatusBadRequest, "bad_timeout",
-			"heartbeat_timeout_s must be 0..604800 seconds")
-		return
-	}
 	row, err := h.db.GetIngestToken(r.Context(), id)
 	if err != nil {
 		writeErr(w, http.StatusNotFound, "not_found", err.Error())
+		return
+	}
+	sched, tz, grace, missed, srcRef := row.HeartbeatSchedule, row.HeartbeatTimezone, row.HeartbeatGraceS, row.HeartbeatMissedN, row.HeartbeatSourceRef
+	if req.HeartbeatSchedule != nil {
+		sched = *req.HeartbeatSchedule
+	}
+	if req.HeartbeatTimezone != nil {
+		tz = *req.HeartbeatTimezone
+	}
+	if req.HeartbeatGraceS != nil {
+		grace = *req.HeartbeatGraceS
+	}
+	if req.HeartbeatMissedN != nil {
+		missed = *req.HeartbeatMissedN
+	}
+	if req.HeartbeatSourceRef != nil {
+		srcRef = *req.HeartbeatSourceRef
+	} else if req.ExpectedSourceRef != nil {
+		srcRef = *req.ExpectedSourceRef
+	}
+	if req.Schedule != nil {
+		sched = *req.Schedule
+	}
+	if req.Timezone != nil {
+		tz = *req.Timezone
+	}
+	if req.GracePeriodS != nil {
+		grace = *req.GracePeriodS
+	}
+	if req.MissedN != nil {
+		missed = *req.MissedN
+	}
+	hb, herr := buildHeartbeatConfig(req.HeartbeatTimeoutS, sched, tz, grace, missed, srcRef)
+	if herr != nil {
+		writeErr(w, http.StatusBadRequest, "bad_heartbeat", herr.Error())
 		return
 	}
 	protocols := row.Protocols
@@ -245,7 +369,7 @@ func (h *Handler) ingestTokensUpdate(w http.ResponseWriter, r *http.Request, idS
 		protocols = protocol.Dedup(*req.Protocols)
 	}
 	if err := h.db.UpdateIngestToken(r.Context(), id,
-		strings.TrimSpace(req.Name), strings.TrimSpace(req.DefaultSource), strings.TrimSpace(req.BotSecret), protocols, timeout); err != nil {
+		strings.TrimSpace(req.Name), strings.TrimSpace(req.DefaultSource), strings.TrimSpace(req.BotSecret), protocols, hb); err != nil {
 		writeErr(w, http.StatusInternalServerError, "db", err.Error())
 		return
 	}

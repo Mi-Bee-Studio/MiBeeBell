@@ -13,4 +13,4 @@ $packageArgs = @{
 Get-ChocolateyWebFile @packageArgs
 
 Install-BinFile -Name 'mibee-bell' -Path "$toolsDir\mibee-bell.exe"
-Write-Host "MiBeeBell installed. Start it with: mibee-bell serve --config <bell.yaml>"
+Write-Host "MiBeeBell installed. Start it with: mibee-bell --config <bell.yaml>"

@@ -270,7 +270,27 @@ if systemd_up; then
 			if ! has curl && has wget && wget -q -O /dev/null "http://127.0.0.1:${port_now:-$port}/healthz"; then ok=1; break; fi
 			sleep 1
 		done
-		[ "$ok" -eq 1 ] || say "warning: no answer on port ${port_now:-$port} yet — check: journalctl -u $service -n 50"
+		if [ "$ok" -ne 1 ]; then
+			if [ "$upgraded" -eq 1 ] && [ -f "$dir/mibee-bell.bak" ]; then
+				say "health check failed on port ${port_now:-$port} — rolling back to previous binary"
+				systemctl stop "$service" >/dev/null 2>&1 || true
+				cp -p "$dir/mibee-bell.bak" "$dir/mibee-bell"
+				chown "$user:$user" "$dir/mibee-bell" 2>/dev/null || true
+				systemctl start "$service" >/dev/null 2>&1 || true
+				ok2=0
+				for _ in 1 2 3 4 5 6 7 8 9 10; do
+					if has curl && curl -fs -o /dev/null "http://127.0.0.1:${port_now:-$port}/healthz"; then ok2=1; break; fi
+					if ! has curl && has wget && wget -q -O /dev/null "http://127.0.0.1:${port_now:-$port}/healthz"; then ok2=1; break; fi
+					sleep 1
+				done
+				if [ "$ok2" -eq 1 ]; then
+					die "upgrade failed: new binary never became healthy; rolled back to previous binary (config/data untouched)"
+				else
+					die "upgrade failed and rollback did not answer healthz either — check: journalctl -u $service -n 50"
+				fi
+			fi
+			say "warning: no answer on port ${port_now:-$port} yet — check: journalctl -u $service -n 50"
+		fi
 	fi
 else
 	say "systemd not found — start it yourself:"

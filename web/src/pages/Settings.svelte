@@ -350,7 +350,7 @@
   const MULTI_PROTOCOLS = ['webhook', 'alertmanager', 'grafana', 'pagerduty', 'simple', 'bark', 'feishu'];
   const ROBOT_PROTOCOLS = ['wecom', 'dingtalk'];
   function openToken() {
-    editToken = { name: '', default_source: '', token: '', protocols: ['webhook'], heartbeat_timeout_s: 0, bot_secret: '', has_bot_secret: false, clear_bot_secret: false };
+    editToken = { name: '', default_source: '', token: '', protocols: ['webhook'], heartbeat_timeout_s: 0, heartbeat_schedule: '', heartbeat_timezone: '', heartbeat_grace_s: 0, heartbeat_missed_n: 1, heartbeat_source_ref: '', bot_secret: '', has_bot_secret: false, clear_bot_secret: false };
     modalSnap = sortedStringify(editToken);
   }
   // edit an existing token's metadata (name / source / protocols / bot
@@ -365,6 +365,11 @@
       id: tk.id, name: tk.name, default_source: tk.default_source || '',
       token: '', protocols: tokenProtocols(tk),
       heartbeat_timeout_s: tk.heartbeat?.timeout_s ?? 0,
+      heartbeat_schedule: tk.heartbeat?.schedule ?? '',
+      heartbeat_timezone: tk.heartbeat?.timezone ?? '',
+      heartbeat_grace_s: tk.heartbeat?.grace_period_s ?? 0,
+      heartbeat_missed_n: tk.heartbeat?.missed_n ?? 1,
+      heartbeat_source_ref: tk.heartbeat?.expected_source_ref ?? '',
       bot_secret: '', has_bot_secret: !!tk.has_bot_secret, clear_bot_secret: false,
     };
     // a legacy dual-enabled wecom+dingtalk row displays as wecom (the
@@ -456,8 +461,9 @@
   // heartbeat chip state for a token row ("" = not monitored)
   function hbState(tk) {
     const hb = tk.heartbeat;
-    if (!hb || !hb.timeout_s) return '';
+    if (!hb || (!hb.timeout_s && !hb.schedule)) return '';
     if (hb.state === 'alerted') return 'alerted';
+    if (hb.state === 'late') return 'late';
     if (!hb.last_beat_ms) return 'never';
     return 'ok';
   }
@@ -487,6 +493,11 @@
         name: editToken.name, default_source: editToken.default_source,
         protocols: editToken.protocols,
         heartbeat_timeout_s: Number(editToken.heartbeat_timeout_s) || 0,
+        heartbeat_schedule: editToken.heartbeat_schedule || '',
+        heartbeat_timezone: editToken.heartbeat_timezone || '',
+        heartbeat_grace_s: Number(editToken.heartbeat_grace_s) || 0,
+        heartbeat_missed_n: Number(editToken.heartbeat_missed_n) || 1,
+        heartbeat_source_ref: editToken.heartbeat_source_ref || '',
       };
       if (editToken.id) {
         // bot_secret rides along only when the user typed a replacement or
@@ -862,7 +873,7 @@
             {#if hbState(tk)}
               <span class="chip hbc-{hbState(tk)}" title="{t(lang, 'lastBeatAt')}: {tk.heartbeat.last_beat_ms ? new Date(tk.heartbeat.last_beat_ms).toLocaleString() : t(lang, 'hbNever')}">
                 <Icon name="activity" size={11} />
-                {t(lang, hbState(tk) === 'alerted' ? 'hbAlerted' : hbState(tk) === 'never' ? 'hbNever' : 'hbOk')} · {tk.heartbeat.timeout_s}s
+                {t(lang, hbState(tk) === 'alerted' ? 'hbAlerted' : hbState(tk) === 'late' ? 'hbLate' : hbState(tk) === 'never' ? 'hbNever' : 'hbOk')} · {tk.heartbeat.schedule || (tk.heartbeat.timeout_s + 's')}
               </span>
             {/if}
             <div class="right">
@@ -1130,6 +1141,27 @@
     <label class="lbl" for="tok-hb">{t(lang, 'tokenHeartbeat')}</label>
     <input id="tok-hb" type="number" min="0" max="604800" bind:value={editToken.heartbeat_timeout_s} placeholder="0" />
     <p class="hint">{t(lang, 'tokenHeartbeatHint')}</p>
+    <div class="field-grid">
+      <div>
+        <label class="lbl" for="hb-schedule">{t(lang, 'heartbeatSchedule')}</label>
+        <input id="hb-schedule" class="mono" bind:value={editToken.heartbeat_schedule} placeholder="cron:0 9 * * * / oncalendar:*-*-* 09:00:00" />
+      </div>
+      <div>
+        <label class="lbl" for="hb-tz">{t(lang, 'heartbeatTimezone')}</label>
+        <input id="hb-tz" class="mono" bind:value={editToken.heartbeat_timezone} placeholder="Asia/Shanghai" />
+      </div>
+      <div>
+        <label class="lbl" for="hb-grace">{t(lang, 'heartbeatGrace')}</label>
+        <input id="hb-grace" type="number" min="0" max="86400" bind:value={editToken.heartbeat_grace_s} />
+      </div>
+      <div>
+        <label class="lbl" for="hb-missed">{t(lang, 'heartbeatMissed')}</label>
+        <input id="hb-missed" type="number" min="1" max="100" bind:value={editToken.heartbeat_missed_n} />
+      </div>
+    </div>
+    <label class="lbl" for="hb-src">{t(lang, 'heartbeatSourceRef')}</label>
+    <input id="hb-src" class="mono" bind:value={editToken.heartbeat_source_ref} placeholder={t(lang, 'heartbeatSourceRefPh')} />
+    <p class="hint">{t(lang, 'heartbeatScheduleHint')}</p>
     <label class="lbl" for="tok-secret">{t(lang, 'botSecret')}</label>
     {#if editToken.id && editToken.has_bot_secret && !editToken.bot_secret}
       <input id="tok-secret" class="mono" bind:value={editToken.bot_secret} placeholder={t(lang, 'botSecretKeepPh')} autocomplete="off" />

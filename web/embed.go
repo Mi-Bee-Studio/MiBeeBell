@@ -48,11 +48,14 @@ func Handler() http.Handler {
 			return
 		}
 		if _, err := fs.Stat(sub, p); err == nil {
-			// Hashed assets are immutable — cache hard. index.html must
-			// never be cached (mobile-app webviews kept stale documents
-			// referencing assets that no longer exist = blank window; same
-			// lesson as the NVR's SPA-freshness incident).
-			w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+			// Only content-hashed /assets/ are immutable. Root PWA files
+			// (sw.js, manifest, favicon) change with releases and must never
+			// be pinned for a year (#122).
+			if strings.HasPrefix(r.URL.Path, "/assets/") {
+				w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+			} else {
+				w.Header().Set("Cache-Control", "no-cache, must-revalidate")
+			}
 			fileServer.ServeHTTP(w, r)
 			return
 		}

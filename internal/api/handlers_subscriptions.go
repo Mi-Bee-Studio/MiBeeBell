@@ -184,7 +184,13 @@ func (h *Handler) validSubscription(w http.ResponseWriter, ctx context.Context, 
 		return false
 	}
 	if s.QuietHours != "" {
-		if _, _, err := subscription.ParseQuietHours(s.QuietHours); err != nil {
+		if strings.HasPrefix(s.QuietHours, "@") {
+			iv, err := h.db.FindMuteIntervalByName(ctx, strings.TrimPrefix(s.QuietHours, "@"))
+			if err != nil || iv == nil {
+				writeErr(w, http.StatusBadRequest, "bad_quiet_hours", "unknown mute interval "+s.QuietHours)
+				return false
+			}
+		} else if _, _, err := subscription.ParseQuietHours(s.QuietHours); err != nil {
 			writeErr(w, http.StatusBadRequest, "bad_quiet_hours", err.Error())
 			return false
 		}

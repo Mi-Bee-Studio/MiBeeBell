@@ -87,6 +87,14 @@ func run(args []string) int {
 			return runEncryptConfig(args[1:])
 		case "service":
 			return runService(args[1:])
+		case "notify":
+			return runNotify(args[1:])
+		case "import":
+			return runImport(args[1:])
+		case "check-config":
+			return runCheckConfig(args[1:])
+		case "mcp":
+			return runMCP(args[1:])
 		}
 	}
 	return runServe(args)

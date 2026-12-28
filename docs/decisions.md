@@ -57,3 +57,8 @@
 | ADR-035 | **设置中心全量 Web 化（运维项不落 SSH）**：`/api/v1/settings/{telemetry,ingest,render,retention}` 四节（snake_case DTO——config 结构体只有 yaml tag，直接吃 JSON 会静默丢下划线键）+ AI 节并入熔断钮；ingest 节改写前从**磁盘**重读 mqtt/webhook_tokens 随行保真（防进程外手改被清）；所有节落盘即回 `restart_required:true`（组装型配置重启生效是明示语义非缺陷）；唯一热项=改密码 `POST /api/v1/auth/password`（验旧bcrypt→落盘→auth.Manager 热轮换签名钥→**全部旧会话即刻失效强制重登**）；header 类凭证读侧掩码/写侧 keep-if-masked 与渠道一致 | [api.md](api.md) §2.4–2.7 |
 | ADR-036 | ~~**受控 AI 管道介入（原修正 ADR-009/031「永不闸门」边界，owner 2026-11-04 裁定）**~~ → **已废止（v0.3，owner 2026-12-28 选 B，实现 #123）**：退回「AI 永不闸门」——AI 只做注解/重写/关联/查询辅助，永不抑制、合并、改优先级或静默事件；原三闸代码、`ai.gates` 配置、`ai_gate` SSE、`bell_ai_gate_total` 指标与设置页高危分区全部移除；enrich 注解与 ADR-031/032/037 保留 | [ai-roadmap.md](ai-roadmap.md) |
 | ADR-037 | **AI 注解层四扩展（rewrite/correlate/nl-query/vision-bridge，owner 2026-11-04 "都做"裁定）**：全部保持 ADR-009 注解语义——不拦截、失败降级、默认关（只读查询除外）。①rewrite：`ai.rewrite` LLM 投递前只改标题/正文，严重度/快照/ID 不动，原文永久在库，失败回退模板（`bell_ai_rewrite_total`）；②correlate：`GET /ai/correlate` 纯算法簇（时间邻近+来源/引用/去重键前缀关系）+可选 LLM 一句话注解（只喂元数据与标题，失败保算法摘要）；③nl-query：`POST /ai/query` LLM 只把问题翻译成结构化过滤器（逐项钳制），执行在 Go 侧——**模型永不接触告警内容**；④vision-bridge：http_enrich 预设机制（`enrichPresets` 纯数据，测试钉死无主机/凭证硬编码），契约文档 integrations/vision.md，NVR 侧端点由集成方实现 | [ai-roadmap.md](ai-roadmap.md) · [api.md](api.md) §2.2.x |
+
+## v0.3 补记（2026-12-28，#132）
+
+- **ADR-010 / ADR-015**：v0.3 采用 **A 方案**——维持单管理员、多实例 + 联邦 M1 按站点隔离；**B 轻量 RBAC 仅预留扩展位**（`auth.Principal{Name,Scope}` context 与 actor 审计字段，不在 v0.3 实现权限）。
+- 不做排班/拨测/状态页/自研移动端；通过 `/hook`、升级订阅、ntfy/Bark 生态集成。

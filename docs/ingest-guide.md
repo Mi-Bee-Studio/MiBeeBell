@@ -117,3 +117,11 @@ curl -H "Authorization: Bearer $TOKEN" "http://192.0.2.10:9080/api/v1/events?sou
 - `config.yaml` 的 `ingest.{alertmanager,pagerduty,simple,grafana,bark_compat}` 开关键失效（忽略不报错）
 - Bark 存量脚本：`api.day.app/<key>/...` → `http://<bell>/hook/<令牌>/...`
 - 令牌协议集：升级时存量令牌自动回填为全协议（行为不变）；新令牌默认只启用 `webhook`
+
+## 七、扩展入口（新增协议接入清单）
+
+新增协议的完整清单见 [extensibility.md §7](extensibility.md#7-新增协议接入清单v03issue124)：解码器 → protocol 枚举 → 响应信封 → 特征检测（歧义必须显式 fallback）→ 令牌协议集门禁 → 指标与测试 → 文档；巡检/心跳/静默等配套入口共用 `/hook/{token}` 与 `/api/ingest/heartbeat/{token}`，不新增私有旧端点。
+
+## 八、心跳计划（#128）
+
+`/api/ingest/heartbeat/{token}` 除固定超时 `heartbeat_timeout_s` 外，令牌可配置 `heartbeat_schedule`（`cron:0 9 * * *`、`oncalendar:*-*-* 09:00:00`、`daily`/`hourly`/`weekly`、`interval:30m`）、`heartbeat_timezone`、`heartbeat_grace_s`、`heartbeat_missed_n`、`heartbeat_source_ref`。首次心跳前保持 unknown 不告警；状态机 unknown→healthy→late→down→recovered，超时与恢复共用 `{source}/heartbeat.timeout` dedup_key；宽限期/错过 N 次容忍抖动；总线满时先确认入队再改状态，不脱节。

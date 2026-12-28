@@ -133,3 +133,10 @@ var FederationPushes = promauto.NewCounterVec(prometheus.CounterOpts{
 	Name: "bell_federation_push_total",
 	Help: "Federation M1 silence pushes by site and result (ok|error).",
 }, []string{"site", "result"})
+
+// HeartbeatState exposes the heartbeat state machine phase per source
+// (#128): unknown | healthy | late | down (one-hot gauges).
+var HeartbeatState = promauto.NewGaugeVec(prometheus.GaugeOpts{
+	Name: "bell_heartbeat_state",
+	Help: "Current dead-man switch phase per source (unknown|healthy|late|down).",
+}, []string{"source", "state"})

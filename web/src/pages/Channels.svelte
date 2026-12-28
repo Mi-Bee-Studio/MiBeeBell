@@ -21,6 +21,47 @@
   let saving = $state(false);
   let testing = $state('');      // channel name being tested
   let testResult = $state({});   // name -> 'ok' | 'fail:msg'
+  // Universal URL import/export (#129): Apprise/Shoutrrr/bell:// → channels.
+  let importOpen = $state(false);
+  let importText = $state('');
+  let importBusy = $state(false);
+  let importReport = $state(null);
+  async function previewImport() {
+    const urls = importText.split('\n').map((s) => s.trim()).filter(Boolean);
+    if (!urls.length) { toast.bad(t(lang, 'channelImportNothing')); return; }
+    importBusy = true;
+    try { importReport = await api.importChannelURLs({ urls, dry_run: true }); }
+    catch (e) { toast.bad(e.message); }
+    finally { importBusy = false; }
+  }
+  async function applyImport() {
+    const urls = importText.split('\n').map((s) => s.trim()).filter(Boolean);
+    if (!urls.length) return;
+    importBusy = true;
+    try {
+      const r = await api.importChannelURLs({ urls, dry_run: false });
+      importReport = r;
+      toast.ok(t(lang, 'channelSaved'));
+      await load();
+      if ((r.created ?? []).length) { importOpen = false; importReport = null; importText = ''; }
+    } catch (e) { toast.bad(e.message); }
+    finally { importBusy = false; }
+  }
+  async function exportUrls() {
+    try {
+      const r = await api.exportChannelURLs(true);
+      const text = (r.urls ?? []).join('\n');
+      if (navigator.clipboard && globalThis.isSecureContext) await navigator.clipboard.writeText(text);
+      else {
+        const ta = document.createElement('textarea');
+        ta.value = text; ta.style.position = 'fixed'; ta.style.opacity = '0';
+        document.body.appendChild(ta); ta.select();
+        try { document.execCommand('copy'); } catch { /* insecure fallback */ }
+        ta.remove();
+      }
+      toast.ok(t(lang, 'channelExportDone'));
+    } catch (e) { toast.bad(e.message); }
+  }
 
   const TYPES = Object.keys(channelSchemas);
 
@@ -191,7 +232,11 @@
     <h1><Icon name="antenna" size={19} /> {t(lang, 'navChannels')}</h1>
     <div class="sub">{channels.length} {t(lang, 'channelCountUnit')}</div>
   </div>
-  <button class="primary" onclick={() => (picking = true)}><Icon name="plus" size={14} /> {t(lang, 'newChannel')}</button>
+  <div class="row" style="gap:8px">
+    <button onclick={exportUrls} title={t(lang, 'channelExportTitle')}><Icon name="link" size={14} /> {t(lang, 'channelExport')}</button>
+    <button onclick={() => (importOpen = true)}><Icon name="inbox" size={14} /> {t(lang, 'channelImport')}</button>
+    <button class="primary" onclick={() => (picking = true)}><Icon name="plus" size={14} /> {t(lang, 'newChannel')}</button>
+  </div>
 </div>
 
 <FlowGraph {lang} scope="channels" />
@@ -253,6 +298,39 @@
       </div>
     {/each}
   </div>
+{/if}
+
+{#if importOpen}
+  <Modal title={t(lang, 'channelImportTitle')} onclose={() => { importOpen = false; importReport = null; }} {lang}>
+    <p class="hint">{t(lang, 'channelImportHint')}</p>
+    <textarea class="code" rows="6" bind:value={importText} placeholder="discord://webhook_id/webhook_token&#10;ntfy://ntfy.example.com/ops&#10;smtp://user:pass@mail.example.com:587?from=a@b&to=c@d"></textarea>
+    <div class="row" style="margin-top:10px">
+      <button onclick={previewImport} disabled={importBusy}>{importBusy ? t(lang, 'loading') : t(lang, 'channelImportPreview')}</button>
+      {#if importReport?.channels?.length}
+        <button class="primary" onclick={applyImport} disabled={importBusy}>{t(lang, 'channelImportApply')}</button>
+      {/if}
+    </div>
+    {#if importReport}
+      <div style="margin-top:12px">
+        <div class="lbl">{t(lang, 'channelImportPreviewTitle')}</div>
+        {#if (importReport.channels ?? []).length}
+          {#each importReport.channels as d (d.name)}
+            <div class="row" style="gap:6px;margin:4px 0;font-size:12px">
+              <span class="chip accent">{d.name}</span><span class="chip mono">{d.type}</span>
+            </div>
+          {/each}
+        {:else}<p class="muted" style="font-size:12px">{t(lang, 'channelImportNothing')}</p>{/if}
+        {#if (importReport.warnings ?? []).length}
+          <div class="lbl" style="margin-top:8px">{t(lang, 'channelImportWarnings')}</div>
+          {#each importReport.warnings as w}<p class="hint" style="margin:2px 0">{w}</p>{/each}
+        {/if}
+        {#if (importReport.unsupported ?? []).length}
+          <div class="lbl" style="margin-top:8px;color:var(--warn)">{t(lang, 'channelImportUnsupported')}</div>
+          {#each importReport.unsupported as u}<p class="hint" style="margin:2px 0;color:var(--warn)">{u}</p>{/each}
+        {/if}
+      </div>
+    {/if}
+  </Modal>
 {/if}
 
 {#if picking}

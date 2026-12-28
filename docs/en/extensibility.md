@@ -126,3 +126,19 @@ enrich:
 
 - Every registered item must be enumerable at `/api/v1/extensions` (the three kinds — channel/processor/analyzer — plus version and origin, built-in/third-party), visible on the UI extensions page — auditable flexibility.
 - Third-party extensions do not enter this repository's mainline (the ecosystem maintains them in their own repos); this repository guarantees only interface stability: the three interfaces `Channel`/`Processor`/`Analyzer` are treated from v0.1 on as **externally stable contracts** (the go.mod module path is settled; can third parties `import .../internal/...`? — **no**, internal rejects external imports; hence the interface package lives at `pkg/bellapi/`, finalized in v0.1).
+
+## 7. New protocol checklist (v0.3, #124)
+
+1. Add `internal/ingest/<proto>` decoder returning `*bellapi.Event` with its protocol-native error envelope.
+2. Add the protocol constant to `internal/ingest/protocol` (accepted set; token `protocols` stays explicit, empty = fail-closed).
+3. Map success/error envelopes in `internal/ingest/hook` and add a `detect` branch; any irreducible ambiguity must use `verdict.fallback` + `compat.ambiguous` tag (never silent default).
+4. Reuse `entry.Accepts` gate, rejection metrics and `bell_ingest_protocol_total{protocol}`.
+5. Add decoder + hook detection/disabled/ambiguity + API token tests, and update `docs/ingest-guide.md`, `docs/api.md`, `docs/reference.md` and CHANGELOG. Never reintroduce the removed private webhook endpoint (#110).
+
+## 8. New channel checklist (v0.3, #124)
+
+1. Add `internal/channel/<name>.go` implementing `bellapi.Channel` and `Register`; declare mustCfg/recipientKeys; keep `Send` dumb (retry/rate-limit/audit live in dispatch).
+2. Respect `broadcast|template` modes: broadcast requires recipients; template is subscription-only and rejected by rules/escalation/digest/health-check.
+3. Add `channelSchema.js` fields (form editor/validation/JSON mode reuse it) + i18n labels.
+4. Add Apprise/Shoutrrr/bell:// mapping in `internal/channelurl` and mark credential fields for masked export.
+5. Add conformance + schema alignment + test/notify API tests; update channels/API/reference/user-guide docs (zh/en) and CHANGELOG.
