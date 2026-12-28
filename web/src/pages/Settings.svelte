@@ -225,6 +225,11 @@
       heartbeat_timeout_s: tk.heartbeat?.timeout_s ?? 0,
       bot_secret: '', has_bot_secret: !!tk.has_bot_secret, clear_bot_secret: false,
     };
+    // a legacy dual-enabled wecom+dingtalk row displays as wecom (the
+    // hook's default resolution) — converge the in-memory set to match,
+    // so a passive save doesn't keep the impossible double enablement.
+    // Legacy nil rows (hand-edited, "every protocol") stay untouched.
+    if (tk.protocols?.length) setRobotPick(robotPick());
     modalSnap = sortedStringify(editToken);
   }
   // legacy rows (pre-migration-014) store no protocol set = everything on
