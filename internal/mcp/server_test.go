@@ -80,3 +80,71 @@ func TestMCPProtocolAndAuditedTools(t *testing.T) {
 	assert.Equal(t, "2024-11-05", rpc.Result["protocolVersion"])
 	_ = io.EOF
 }
+
+func TestMCPAllToolsAndErrors(t *testing.T) {
+	var paths []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		paths = append(paths, r.Method+" "+r.URL.Path)
+		if r.URL.Path == "/api/v1/notifications/bad/trace" {
+			http.Error(w, "nope", http.StatusNotFound)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"ok":true}`))
+	}))
+	defer srv.Close()
+	m := New(srv.URL, "t", slog.New(slog.NewTextHandler(io.Discard, nil)))
+	ctx := context.Background()
+
+	// notification without id → nil response; ping with id; unknown method
+	assert.Nil(t, m.Handle(ctx, rpcRequest{JSONRPC: "2.0", Method: "notifications/initialized"}))
+	r := m.Handle(ctx, rpcRequest{JSONRPC: "2.0", ID: "p", Method: "ping"})
+	require.NotNil(t, r)
+	r = m.Handle(ctx, rpcRequest{JSONRPC: "2.0", ID: 9, Method: "nope"})
+	require.NotNil(t, r.Error)
+	r = m.Handle(ctx, rpcRequest{JSONRPC: "2.0", ID: 10, Method: "tools/call", Params: json.RawMessage("{bad")})
+	require.NotNil(t, r.Error)
+
+	call := func(name string, args map[string]any) (string, bool) {
+		params, _ := json.Marshal(map[string]any{"name": name, "arguments": args})
+		resp := m.Handle(ctx, rpcRequest{JSONRPC: "2.0", ID: 1, Method: "tools/call", Params: params})
+		res := resp.Result.(map[string]any)
+		if res["isError"] == true {
+			return res["content"].([]map[string]any)[0]["text"].(string), true
+		}
+		return res["content"].([]map[string]any)[0]["text"].(string), false
+	}
+	for _, tc := range []struct {
+		name string
+		args map[string]any
+	}{
+		{"list_channels", nil}, {"list_rules", nil}, {"list_silences", nil}, {"get_overview", nil}, {"export_rules", nil},
+		{"list_notifications", map[string]any{"limit": 999}},
+		{"get_notification_trace", map[string]any{"notification_id": "n1"}},
+		{"preview_rule", map[string]any{"match": map[string]any{"source": "s"}}},
+		{"test_channel", map[string]any{"name": "ch"}},
+		{"create_silence", map[string]any{"global": true, "duration": "1h"}},
+	} {
+		out, isErr := call(tc.name, tc.args)
+		assert.False(t, isErr, tc.name+": "+out)
+		assert.NotEmpty(t, out)
+	}
+	assert.NotEmpty(t, paths)
+	// error paths: missing args / unknown tool / api error
+	for _, tc := range []struct {
+		name string
+		args map[string]any
+	}{
+		{"get_notification_trace", map[string]any{}},
+		{"preview_rule", map[string]any{}},
+		{"test_channel", map[string]any{}},
+		{"get_notification_trace", map[string]any{"notification_id": "bad"}},
+		{"unknown", nil},
+	} {
+		if _, isErr := call(tc.name, tc.args); !isErr {
+			t.Fatalf("%s expected error", tc.name)
+		}
+	}
+	// Serve invalid JSON → error
+	assert.Error(t, m.Serve(ctx, strings.NewReader("{bad"), io.Discard))
+}

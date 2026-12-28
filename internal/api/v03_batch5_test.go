@@ -286,3 +286,90 @@ escalation: none
 // helper referenced by tests: ensure os import used (cli file check) — compile guard.
 var _ = os.Getenv
 var _ = time.Now
+
+// Additional branch coverage for import/dry-run and single-resource routes.
+func TestBatch5ExtraBranches(t *testing.T) {
+	_, mux, tok := newRouteAuthAPI(t)
+	// channels import dry-run via JSON body; JSON items list
+	w, _ := doJSON(t, mux, http.MethodPost, "/api/v1/channels/import", tok, `{"urls":["ntfy://ntfy.example/ops"],"items":[{"url":"bell://webhook?url=http%3A%2F%2F127.0.0.1%3A1%2Fx","name":"hook"}],"dry_run":true}`)
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	var rep map[string]any
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &rep))
+	assert.Equal(t, true, rep["dry_run"])
+	assert.Empty(t, rep["created"].([]any))
+
+	// apply via /api/v1/import channels format
+	w = httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/import?format=channels&apply=1", strings.NewReader("discord://id/tok\n"))
+	req.Header.Set("Authorization", "Bearer "+tok)
+	mux.ServeHTTP(w, req)
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &rep))
+	assert.Len(t, rep["created_channels"].([]any), 1)
+
+	// channels/import dry_run via query
+	w = httptest.NewRecorder()
+	req = httptest.NewRequest(http.MethodPost, "/api/v1/channels/import?dry_run=1", strings.NewReader("ntfy://n.example/ops\n"))
+	req.Header.Set("Authorization", "Bearer "+tok)
+	mux.ServeHTTP(w, req)
+	require.Equal(t, http.StatusOK, w.Code)
+
+	// rules YAML import (dry run) + export yaml
+	yamlRules := "version: 1\nrules:\n  - name: yamlrule\n    match:\n      source: nvr\n    channels: [discord_webhook-import-1]\n"
+	w = httptest.NewRecorder()
+	req = httptest.NewRequest(http.MethodPost, "/api/v1/rules/import?dry_run=1", strings.NewReader(yamlRules))
+	req.Header.Set("Authorization", "Bearer "+tok)
+	mux.ServeHTTP(w, req)
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &rep))
+	assert.Contains(t, rep["created"].([]any), "yamlrule")
+	w = httptest.NewRecorder()
+	req = httptest.NewRequest(http.MethodPost, "/api/v1/rules/import", strings.NewReader(yamlRules))
+	req.Header.Set("Authorization", "Bearer "+tok)
+	mux.ServeHTTP(w, req)
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	we := httptest.NewRecorder()
+	reqe := httptest.NewRequest(http.MethodGet, "/api/v1/rules/export?format=yaml", nil)
+	reqe.Header.Set("Authorization", "Bearer "+tok)
+	mux.ServeHTTP(we, reqe)
+	require.Equal(t, http.StatusOK, we.Code)
+	assert.Contains(t, we.Body.String(), "yamlrule")
+
+	// single-resource routes & errors
+	w, iv := doJSON(t, mux, http.MethodPost, "/api/v1/mute-intervals", tok, `{"name":"m1","cron_expr":"01:00-02:00"}`)
+	require.Equal(t, http.StatusCreated, w.Code)
+	id := int64(iv["id"].(float64))
+	w, _ = doJSON(t, mux, http.MethodGet, "/api/v1/mute-intervals/"+itoa(id), tok, "")
+	require.Equal(t, http.StatusOK, w.Code)
+	w, _ = doJSON(t, mux, http.MethodPut, "/api/v1/mute-intervals/"+itoa(id), tok, `{"name":"m1","cron_expr":"bad"}`)
+	assert.Equal(t, http.StatusBadRequest, w.Code)
+	w, _ = doJSON(t, mux, http.MethodGet, "/api/v1/mute-intervals/9999", tok, "")
+	assert.Equal(t, http.StatusNotFound, w.Code)
+	w, _ = doJSON(t, mux, http.MethodPut, "/api/v1/mute-intervals/9999", tok, `{"name":"x","cron_expr":"01:00-02:00"}`)
+	assert.Equal(t, http.StatusNotFound, w.Code)
+
+	w, inh := doJSON(t, mux, http.MethodPost, "/api/v1/inhibitions", tok, `{"name":"i1","source_match":{"source":"h"},"triggers_on":{"type":"down"},"suppress_match":{"type":"disk"}}`)
+	require.Equal(t, http.StatusCreated, w.Code)
+	iid := int64(inh["id"].(float64))
+	w, _ = doJSON(t, mux, http.MethodGet, "/api/v1/inhibitions/"+itoa(iid), tok, "")
+	require.Equal(t, http.StatusOK, w.Code)
+	w, _ = doJSON(t, mux, http.MethodPut, "/api/v1/inhibitions/"+itoa(iid), tok, `{"name":"i1","triggers_on":{},"suppress_match":{"type":"x"}}`)
+	assert.Equal(t, http.StatusBadRequest, w.Code)
+	w, _ = doJSON(t, mux, http.MethodGet, "/api/v1/inhibitions/9999", tok, "")
+	assert.Equal(t, http.StatusNotFound, w.Code)
+	// wrong methods / bad ids
+	w, _ = doJSON(t, mux, http.MethodPost, "/api/v1/inhibitions/audit", tok, `{}`)
+	assert.Equal(t, http.StatusMethodNotAllowed, w.Code)
+	w, _ = doJSON(t, mux, http.MethodGet, "/api/v1/inhibitions/abc", tok, "")
+	assert.Equal(t, http.StatusBadRequest, w.Code)
+	w, _ = doJSON(t, mux, http.MethodGet, "/api/v1/mute-intervals/abc", tok, "")
+	assert.Equal(t, http.StatusBadRequest, w.Code)
+	w, _ = doJSON(t, mux, http.MethodPost, "/api/v1/mute-intervals", tok, `{"name":"bad name","cron_expr":"01:00-02:00"}`)
+	assert.Equal(t, http.StatusBadRequest, w.Code)
+	// rules preview GET / bad body
+	w, _ = doJSON(t, mux, http.MethodGet, "/api/v1/rules/preview", tok, "")
+	assert.Equal(t, http.StatusMethodNotAllowed, w.Code)
+	// channels export / notify on template/missing
+	w, _ = doJSON(t, mux, http.MethodPost, "/api/v1/channels/missing/notify", tok, `{"title":"x"}`)
+	assert.Equal(t, http.StatusNotFound, w.Code)
+}

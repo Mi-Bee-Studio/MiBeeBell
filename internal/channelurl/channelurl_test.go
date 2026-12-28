@@ -57,3 +57,60 @@ func TestBellRoundTripAndUnsupported(t *testing.T) {
 		}
 	}
 }
+
+func TestParseCoverageBranches(t *testing.T) {
+	ok := []struct{ raw, typ string }{
+		{"bell://webhook?url=http%3A%2F%2Fx", "webhook"},
+		{"json://hooks.example/bell?secret=s", "webhook"},
+		{"form://hooks.example/bell", "webhook"},
+		{"generic+http://h/p", "webhook"},
+		{"generic+https://h/p", "webhook"},
+		{"discord://id@host/tok", "discord_webhook"},
+		{"discord://host/tok", "discord_webhook"},
+		{"slack://tokenA@host/tokenB/tokenC", "slack_webhook"},
+		{"telegram://bot@telegram?chats=123", "telegram"},
+		{"tgram://b/9", "telegram"},
+		{"nginx://ignored", ""},
+		{"ntfys://ntfy.example/topic", "ntfy"},
+		{"ntfy://user:pass@ntfy.example/topic", "ntfy"},
+		{"ntfy://topic@ntfy.example", "ntfy"},
+		{"bark://host/key/grp", "bark"},
+		{"bark://key@api.day.app?group=g", "bark"},
+		{"pushover://tok:user@h", "pushover"},
+		{"smtps://u:p@mail.example:465?from=a@b&to=c@d", "smtp"},
+		{"smtp://user@mail.example?from=a@b&to=c@d", "smtp"},
+		{"feishu://https://open.feishu.cn/open-apis/bot/v2/hook/tok", "feishu_robot"},
+		{"lark://tok?secret=s", "feishu_robot"},
+		{"wecom://h/key", "wecom_robot"},
+		{"dingtalk://tok", "dingtalk_robot"},
+		{"line://tok@h?to=U1", "line"},
+		{"line://h", "line"},
+		{"twilio://sid:sec@+1/+2", "twilio"},
+		{"pagerduty://rk", "pagerduty"},
+		{"opsgenie://key", "opsgenie"},
+		{"webhook://hooks.example/bell?secret=abc", "webhook"},
+		{"webhook://h/x", "webhook"},
+	}
+	for _, c := range ok {
+		d, err := Parse(c.raw)
+		if c.typ == "" {
+			assert.Error(t, err, c.raw)
+			continue
+		}
+		if assert.NoError(t, err, c.raw) {
+			assert.Equal(t, c.typ, d.Type, c.raw)
+		}
+	}
+	bad := []string{
+		"bell://", "bell://webhook", "discord://only", "slack://a/b", "tgram://", "ntfy://hostonly",
+		"bark://", "pushover://tokonly", "smtp://h?to=c@d", "smtp://h?from=a@b", "smtp://",
+		"feishu://", "wecom://", "dingtalk://", "line://", "twilio://sid:sec@only",
+		"mailto://a@b.example", "pagerduty://", "opsgenie://", "gotify://h/tok", "matrix://u:p@h/r", "unknown://x",
+	}
+	for _, b := range bad {
+		_, err := Parse(b)
+		assert.Error(t, err, b)
+	}
+	out := Format("webhook", map[string]string{"url": "http://x", "secret": "s"}, map[string]bool{"secret": true})
+	assert.Contains(t, out, "secret=%2A%2A%2A")
+}

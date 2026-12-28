@@ -71,11 +71,7 @@ func BundleOf(rules []rule.Rule) Bundle {
 func Parse(content []byte) ([]rule.Rule, error) {
 	var bundle Bundle
 	if err := yaml.Unmarshal(content, &bundle); err == nil && len(bundle.Rules) > 0 {
-		out := make([]rule.Rule, 0, len(bundle.Rules))
-		for _, wr := range bundle.Rules {
-			out = append(out, FromWire(wr))
-		}
-		return out, nil
+		return wireOrLegacy(bundle.Rules, content), nil
 	}
 	var arr []Wire
 	if err := yaml.Unmarshal(content, &arr); err != nil {
@@ -89,9 +85,26 @@ func Parse(content []byte) ([]rule.Rule, error) {
 		}
 		return []rule.Rule{}, nil
 	}
-	out := make([]rule.Rule, 0, len(arr))
-	for _, wr := range arr {
-		out = append(out, FromWire(wr))
+	return wireOrLegacy(arr, content), nil
+}
+
+// wireOrLegacy converts wire rules; if every wire rule came out nameless the
+// input used the legacy PascalCase rule.Rule JSON shape — decode it directly.
+func wireOrLegacy(in []Wire, content []byte) []rule.Rule {
+	out := make([]rule.Rule, 0, len(in))
+	named := false
+	for _, wr := range in {
+		r := FromWire(wr)
+		if r.Name != "" {
+			named = true
+		}
+		out = append(out, r)
 	}
-	return out, nil
+	if !named {
+		var raw []rule.Rule
+		if jerr := json.Unmarshal(content, &raw); jerr == nil && len(raw) > 0 {
+			return raw
+		}
+	}
+	return out
 }

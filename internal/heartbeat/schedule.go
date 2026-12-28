@@ -2,6 +2,7 @@ package heartbeat
 
 import (
 	"fmt"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -174,6 +175,9 @@ func parseCronField(field string, min, max int, names map[string]int) ([64]bool,
 			return 0, fmt.Errorf("bad value %q", s)
 		}
 		if n < min || n > max {
+			if names != nil && max == 6 && n == 7 {
+				return 7, nil // cron Sunday alias
+			}
 			return 0, fmt.Errorf("value %d out of range %d..%d", n, min, max)
 		}
 		return n, nil
@@ -221,6 +225,10 @@ func parseCronField(field string, min, max int, names map[string]int) ([64]bool,
 			}
 		}
 		for v := lo; v <= hi; v += step {
+			if v == 7 && names != nil && max == 6 {
+				out[0] = true
+				continue
+			}
 			out[v] = true
 		}
 	}
@@ -260,6 +268,7 @@ type oncalSpec struct {
 	minuteStep int
 	second     int
 	allHours   bool
+	explicit   []int // explicit seconds-of-day list (e.g. 09:00:00,18:30:00)
 }
 
 func parseOnCalendar(expr string) (*oncalSpec, error) {
@@ -287,6 +296,16 @@ func parseOnCalendar(expr string) (*oncalSpec, error) {
 		return nil, fmt.Errorf("oncalendar %q: unsupported shape", expr)
 	}
 	tf := fields[0]
+	if strings.Contains(tf, ",") {
+		for _, part := range strings.Split(tf, ",") {
+			sub, serr := parseOnCalendar(strings.TrimSpace(part))
+			if serr != nil {
+				return nil, serr
+			}
+			oc.explicit = append(oc.explicit, sub.timesFor()...)
+		}
+		return oc, nil
+	}
 	if tf == "*" || strings.HasPrefix(tf, "*:") {
 		// every hour (optionally minute/step) e.g. *:00/15 or *:MM
 		oc.allHours = true
@@ -386,6 +405,10 @@ func weekdayNum(s string) (int, bool) {
 }
 
 func (o *oncalSpec) timesFor() []int { // seconds of day
+	if len(o.explicit) > 0 {
+		sort.Ints(o.explicit)
+		return o.explicit
+	}
 	hours := o.hours
 	if o.allHours {
 		hours = make([]int, 24)
@@ -409,6 +432,7 @@ func (o *oncalSpec) timesFor() []int { // seconds of day
 			out = append(out, h*3600+m*60+o.second)
 		}
 	}
+	sort.Ints(out)
 	return out
 }
 

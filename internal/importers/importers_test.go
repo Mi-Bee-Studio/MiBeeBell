@@ -119,3 +119,89 @@ func TestParseRulesAndUnknown(t *testing.T) {
 	_, err = Parse([]byte("x"), "nope")
 	assert.Error(t, err)
 }
+
+func TestImporterCoverageBranches(t *testing.T) {
+	assert.Equal(t, "channels", Detect([]byte("ntfy://h/t")))
+	assert.Equal(t, "rules", Detect([]byte(`{"rules":[]}`)))
+	assert.Equal(t, "opsgenie", Detect([]byte(`{"escalationPolicies":[]}`)))
+	assert.Equal(t, "oncall", Detect([]byte(`{"escalation_chains":[]}`)))
+	assert.Equal(t, "channels", Detect([]byte(`{"urls":["x"]}`)))
+	assert.Equal(t, "unknown", Detect([]byte("hello")))
+
+	// JSON channels variants
+	rep, err := ParseChannelURLs([]byte(`{"urls":["ntfy://h/t"],"items":[{"url":"bell://webhook?url=http%3A%2F%2Fx","name":"hook"}]}`))
+	require.NoError(t, err)
+	assert.Len(t, rep.Channels, 2)
+	rep, err = ParseChannelURLs([]byte(`["webhook://h/x",{"url":"bell://webhook?url=http%3A%2F%2Fy","name":"n"}]`))
+	require.NoError(t, err)
+	assert.Len(t, rep.Channels, 2)
+	rep, err = ParseChannelURLs([]byte("  "))
+	require.NoError(t, err)
+	assert.Empty(t, rep.Channels)
+	_, err = ParseChannelURLs([]byte("{bad"))
+	assert.Error(t, err)
+	_, err = ParseChannelURLs([]byte("[bad"))
+	assert.Error(t, err)
+
+	// rules via rulepack
+	rep, err = Parse([]byte(`{"version":1,"rules":[{"name":"r1","match":{"source":"s"},"channels":["c"]}]}`), "rules")
+	require.NoError(t, err)
+	require.Len(t, rep.Rules, 1)
+	rep, err = ParseRules([]byte("[]"))
+	require.NoError(t, err)
+	assert.NotEmpty(t, rep.Unsupported)
+	_, err = ParseRules([]byte("::bad: ["))
+	assert.Error(t, err)
+	_, err = Parse([]byte("x"), "nope")
+	assert.Error(t, err)
+
+	// alertmanager edge cases
+	rep, err = ParseAlertmanager([]byte("receivers: []\n"))
+	require.NoError(t, err)
+	assert.NotEmpty(t, rep.Unsupported)
+	_, err = ParseAlertmanager([]byte("::bad: ["))
+	assert.Error(t, err)
+	am := []byte(`
+global:
+  smtp:
+    smarthost: smtp.example:25
+    from: a@b
+route:
+  receiver: default
+  routes:
+    - receiver: ops
+      match_re:
+        host: "^(web|db)$"
+receivers:
+  - name: ops
+`)
+	rep, err = ParseAlertmanager(am)
+	require.NoError(t, err)
+	assert.NotEmpty(t, rep.Warnings)
+	joined := ""
+	for _, u := range rep.Unsupported {
+		joined += u
+	}
+	assert.Contains(t, joined, "match_re")
+
+	// oncall variants
+	_, err = ParseOnCall([]byte("{bad"))
+	assert.Error(t, err)
+	oncall := []byte(`{"integrations":[{"name":"i","type":"discord","url":"https://discord.com/api/webhooks/1/2"},{"type":"telegram","bot_token":"t"},{"type":"feishu","webhook_url":"https://open.feishu.cn/open-apis/bot/v2/hook/x"},{"type":"wechat","url":"k"},{"type":"ding","url":"t"},{"type":"email","url":"smtp://u:p@h?from=a@b&to=c@d"}],"escalation_policies":[{"name":"p","steps":[{"delay":2,"notify_to_users_queue":["u1"],"after":3}]}],"routes":[{"name":"r","match":{"zone":"lab"},"channel":"i"},{"name":"badroute"}],"extra":1}`)
+	rep, err = ParseOnCall(oncall)
+	require.NoError(t, err)
+	assert.NotEmpty(t, rep.Channels)
+	assert.NotEmpty(t, rep.Rules)
+	assert.NotEmpty(t, rep.Unsupported)
+
+	// opsgenie variants
+	_, err = ParseOpsgenie([]byte("{bad"))
+	assert.Error(t, err)
+	og := []byte(`{"integrations":{"slack-main":{},"webhook-x":{}},"escalation_policies":[{"name":"p","rules":[{"delayMinutes":4,"channel":"slack-main"}]}],"alertFilters":[{"name":"f","conditions":{"team":"sre"}}],"teams":[{"name":"sre"}],"other":1}`)
+	rep, err = ParseOpsgenie(og)
+	require.NoError(t, err)
+	assert.Len(t, rep.Channels, 2)
+	assert.NotEmpty(t, rep.Rules)
+	_, err = Parse([]byte("x"), "oncall")
+	assert.Error(t, err)
+}

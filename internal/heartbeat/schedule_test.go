@@ -69,3 +69,67 @@ func TestMissedNAndOnCalendar(t *testing.T) {
 	_, err = ParseSchedule("cron:0 9 * * *", "Mars/Olympus", 0)
 	assert.Error(t, err)
 }
+
+func TestScheduleCoverage(t *testing.T) {
+	// ParseSchedule variants
+	loc := time.UTC
+	for _, spec := range []string{"", "interval:90s", "interval:120", "cron:*/15 9-17 * jan-mar mon-fri", "0 0 * * 7", "oncalendar:*-*-* 09:00", "OnCalendar=Mon..Fri *-*-* 09:00:00,18:30:00", "hourly", "daily", "weekly", "*-*-* 09:00"} {
+		s, err := ParseSchedule(spec, "UTC", 300)
+		if spec == "" || spec == "interval:90s" || spec == "interval:120" {
+			require.NoError(t, err, spec)
+			assert.Equal(t, "interval", s.Kind)
+		} else if err != nil {
+			// bare "*-*-* 09:00" may be rejected if no colon-space? ensure handled
+			t.Fatalf("spec %q: %v", spec, err)
+		}
+	}
+	if s, err := ParseSchedule("", "", 0); err != nil || s != nil {
+		t.Fatalf("empty disabled schedule should be nil: %v %v", s, err)
+	}
+	for _, bad := range []string{"interval:0s", "interval:abc", "cron:bad", "cron:60 0 * * *", "cron:0 24 * * *", "cron:0 9 * 13 *", "cron:0 9 * * 8", "cron:0 9 * *", "oncalendar:99:00", "oncalendar:24:00", "oncalendar:09:99", "oncalendar:09:00:99", "oncalendar:Mon..Bad *-*-* 09:00", "oncalendar:*-*-* 09:00 extra", "oncalendar:", "bogus"} {
+		if _, err := ParseSchedule(bad, "", 0); err == nil {
+			t.Fatalf("expected error for %q", bad)
+		}
+	}
+	if _, err := ParseSchedule("cron:0 9 * * *", "Not/AZone", 0); err == nil {
+		t.Fatal("bad tz should error")
+	}
+
+	// cron matching: steps, ranges, names, dom/dow OR
+	c, err := ParseSchedule("cron:*/30 9-10 * * mon-fri", "UTC", 0)
+	require.NoError(t, err)
+	// 2026-12-28 is Monday
+	base := time.Date(2026, 12, 28, 9, 1, 0, 0, loc)
+	assert.Equal(t, time.Date(2026, 12, 28, 9, 30, 0, 0, loc), c.Next(base))
+	assert.Equal(t, time.Date(2026, 12, 28, 10, 0, 0, 0, loc), c.Next(time.Date(2026, 12, 28, 9, 45, 0, 0, loc)))
+	// restricted dom OR dow
+	c2, err := ParseSchedule("cron:0 0 15 * mon", "UTC", 0)
+	require.NoError(t, err)
+	assert.Equal(t, time.Date(2026, 12, 28, 0, 0, 0, 0, loc), c2.Next(time.Date(2026, 12, 27, 12, 0, 0, 0, loc)))
+
+	// oncalendar: hourly every 15 minutes step & days
+	oc, err := ParseSchedule("oncalendar:*-*-* *:00/15", "UTC", 0)
+	require.NoError(t, err)
+	assert.Equal(t, time.Date(2026, 12, 28, 9, 15, 0, 0, loc), oc.Next(time.Date(2026, 12, 28, 9, 1, 0, 0, loc)))
+	oc2, err := ParseSchedule("oncalendar:*-*-* 23:30,00:30", "UTC", 0)
+	require.NoError(t, err)
+	assert.Equal(t, time.Date(2026, 12, 29, 0, 30, 0, 0, loc), oc2.Next(time.Date(2026, 12, 28, 23, 45, 0, 0, loc)))
+
+	// Evaluate variants
+	w := store.HeartbeatWatch{TimeoutS: 300, LastBeatMS: base.UnixMilli(), State: store.HeartbeatOK}
+	assert.Equal(t, "healthy", Evaluate(w, base.Add(time.Minute)).Phase)
+	badSched := w
+	badSched.Schedule = "bogus"
+	badSched.TimeoutS = 0
+	assert.Equal(t, "unknown", Evaluate(badSched, base.Add(time.Hour)).Phase)
+	badSched.TimeoutS = 60
+	assert.Equal(t, "down", Evaluate(badSched, base.Add(2*time.Minute)).Phase)
+	// cron with missed N=2: late after first missed, down after second
+	wc := store.HeartbeatWatch{Source: "s", Schedule: "cron:0 9 * * *", Timezone: "UTC", GraceS: 0, MissedN: 2, LastBeatMS: time.Date(2026, 12, 28, 9, 0, 0, 0, loc).UnixMilli(), State: store.HeartbeatOK}
+	assert.Equal(t, "late", Evaluate(wc, time.Date(2026, 12, 29, 9, 1, 0, 0, loc)).Phase)
+	assert.Equal(t, "down", Evaluate(wc, time.Date(2026, 12, 30, 9, 1, 0, 0, loc)).Phase)
+	// oncalendar next not found (impossible) → healthy safe
+	gone := &Schedule{Kind: "oncalendar", Loc: loc, oncal: &oncalSpec{weekdays: map[int]bool{}, hours: []int{0}}}
+	assert.True(t, gone.Next(base).IsZero())
+	assert.True(t, (*Schedule)(nil).Next(base).IsZero())
+}
