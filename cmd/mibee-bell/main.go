@@ -69,7 +69,7 @@ var version = "dev"
 // host (notably the fnOS default 0.0.0.0) must stay AF_INET instead of Go's
 // implicit dual-stack [::] wildcard (fnOS store review: public IPv6 exposure).
 func listenTCP(addr string) (net.Listener, error) {
-	return net.Listen(config.ListenNetwork(addr), addr)
+	return new(net.ListenConfig).Listen(context.Background(), config.ListenNetwork(addr), addr)
 }
 
 func main() {
