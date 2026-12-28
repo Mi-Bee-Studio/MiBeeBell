@@ -112,6 +112,7 @@ federation:
     token: "<共享令牌>"        # 聚合站出示
     allowed_origins: [center] # 只接受这些站下发（按聚合站 origin 名）
     max_duration_hours: 24    # 下发窗口的时长上限（爆炸半径限位）
+    allow_recurring: false    # 默认禁止下发每日 cron 周期窗口（无终止时间会绕过时长上限）；需要时显式开启
 ```
 
 **聚合站（推送侧）**——`bell.yaml`：

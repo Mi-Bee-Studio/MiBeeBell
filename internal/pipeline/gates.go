@@ -128,14 +128,11 @@ type dedupGate struct {
 	counts map[string]int
 }
 
-func newDedupGate(db *store.DB, window time.Duration, clock func() time.Time) *dedupGate {
-	if window <= 0 {
-		window = time.Minute
-	}
+func newDedupGate(db *store.DB, clock func() time.Time) *dedupGate {
 	if clock == nil {
 		clock = time.Now
 	}
-	return &dedupGate{window: window, db: db, clock: clock, seen: map[string]time.Time{}, counts: map[string]int{}}
+	return &dedupGate{window: time.Minute, db: db, clock: clock, seen: map[string]time.Time{}, counts: map[string]int{}}
 }
 
 func (g *dedupGate) Name() string         { return "dedup" }
@@ -162,6 +159,7 @@ func (g *dedupGate) Process(ctx context.Context, ev *bellapi.Event, st bellapi.P
 		count := g.counts[key]
 		g.seen[key] = now
 		g.mu.Unlock()
+		ev.DedupCount = count // merged count travels with the event into rendering (#114)
 		if g.db != nil {
 			if err := g.db.UpdateEventDedupCount(ctx, key, count); err != nil {
 				return bellapi.Decision{}, fmt.Errorf("dedup count writeback: %w", err)
@@ -172,6 +170,9 @@ func (g *dedupGate) Process(ctx context.Context, ev *bellapi.Event, st bellapi.P
 	g.seen[key] = now
 	g.counts[key] = 1
 	g.mu.Unlock()
+	if ev.DedupCount <= 0 {
+		ev.DedupCount = 1
+	}
 	return bellapi.Decision{}, nil
 }
 

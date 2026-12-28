@@ -62,7 +62,7 @@ func fwdMsg(sev string) bellapi.RenderedMessage {
 func TestBellForwardEnvelope(t *testing.T) {
 	srv := newFwdServer(t, http.StatusOK)
 	ch, err := Build("bell-forward", map[string]string{
-		"url": srv.URL + "/api/ingest/webhook/tok", "site": "home",
+		"url": srv.URL + "/hook/tok", "site": "home",
 	})
 	require.NoError(t, err)
 

@@ -45,6 +45,37 @@ func (d *DB) LatestNotificationForEvent(ctx context.Context, eventID string) (*N
 	return scanNotification(row)
 }
 
+// FiringPair identifies the alarm a recovery closes: the newest firing
+// (non-recovery) notification of a dedup key, with its rule id and the
+// original event's severity (not the post-escalation bumped notification
+// severity). nil when the key never notified or the event was pruned.
+type FiringPair struct {
+	NotificationID string
+	RuleID         int64
+	Severity       string
+}
+
+// LastFiringPair resolves the pairing record for a recovery by dedup_key.
+func (d *DB) LastFiringPair(ctx context.Context, dedupKey string) (*FiringPair, error) {
+	var (
+		p      FiringPair
+		ruleID sql.NullInt64
+	)
+	err := d.QueryRowContext(ctx, d.Rebind(`
+		SELECT n.id, n.rule_id, e.severity FROM notifications n
+		JOIN events e ON e.id = n.event_id
+		WHERE e.dedup_key = ? AND n.resolved = 0
+		ORDER BY n.created_at DESC, n.id DESC LIMIT 1`), dedupKey).Scan(&p.NotificationID, &ruleID, &p.Severity)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("last firing pair: %w", err)
+	}
+	p.RuleID = ruleID.Int64
+	return &p, nil
+}
+
 // LastFiringEscalated reports whether the newest firing (non-recovery)
 // notification of a dedup key was escalated — i.e. whether the episode a
 // resolve is closing paged the rule's escalate_to channels, which must

@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/Mi-Bee-Studio/MiBeeBell/internal/config"
+	"github.com/Mi-Bee-Studio/MiBeeBell/internal/eventbus"
 	"github.com/Mi-Bee-Studio/MiBeeBell/internal/ingest/webhook"
 	"github.com/Mi-Bee-Studio/MiBeeBell/internal/store"
 	"github.com/Mi-Bee-Studio/MiBeeBell/pkg/bellapi"
@@ -94,4 +95,33 @@ func TestBeatRateLimit(t *testing.T) {
 		}
 	}
 	assert.True(t, limited, "30 突发后应限流")
+}
+
+// #115: when the bus refuses the paired resolved event, the beat endpoint
+// restores the alerted state and answers 503 so the next beat retries —
+// the all-clear is never lost while the state says ok.
+func TestBeatRecoveryFullBusRestoresAlerted(t *testing.T) {
+	db, err := store.Open(config.Storage{Driver: "sqlite", Path: t.TempDir() + "/hb.db"})
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = db.Close() })
+	ctx := context.Background()
+	require.NoError(t, db.Migrate(ctx))
+	reg := webhook.NewRegistry()
+	tok := &store.IngestToken{Name: "nvr", Token: "tok-beat-000001", DefaultSource: "mibee-nvr", HeartbeatTimeoutS: 300}
+	require.NoError(t, db.InsertIngestToken(ctx, tok))
+	reg.Add(tok.Token, tok.DefaultSource)
+
+	bus := eventbus.New(1)
+	require.True(t, bus.TryPublish(&bellapi.Event{ID: "filler"}))
+	h := New(reg, db, bus, "node-1")
+
+	_, err = db.TouchHeartbeat(ctx, tok.ID)
+	require.NoError(t, err)
+	require.NoError(t, db.SetHeartbeatState(ctx, tok.ID, store.HeartbeatAlerted))
+
+	rr := post(h, "/api/ingest/heartbeat/tok-beat-000001")
+	require.Equal(t, http.StatusServiceUnavailable, rr.Code)
+	w, err := db.GetHeartbeatWatch(ctx, tok.ID)
+	require.NoError(t, err)
+	assert.Equal(t, store.HeartbeatAlerted, w.State, "refused resolved event keeps alerted state for retry")
 }

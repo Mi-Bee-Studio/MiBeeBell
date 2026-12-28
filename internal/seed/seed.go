@@ -69,7 +69,11 @@ func Run(ctx context.Context, db *store.DB, cfg config.Config, logger *slog.Logg
 			if name == "" {
 				name = "custom"
 			}
-			t := &store.IngestToken{Name: name, Token: wt.Token, DefaultSource: wt.DefaultSource}
+			protocols := protocol.Dedup(wt.Protocols)
+			if len(protocols) == 0 {
+				protocols = []string{protocol.Webhook}
+			}
+			t := &store.IngestToken{Name: name, Token: wt.Token, DefaultSource: wt.DefaultSource, Protocols: protocols}
 			if err := db.InsertIngestToken(ctx, t); err != nil {
 				return err
 			}

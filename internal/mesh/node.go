@@ -121,9 +121,7 @@ func (d *delegate) NotifyMsg(b []byte) {
 			s.ID = 0 // let local DB assign
 			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			defer cancel()
-			if err := d.n.cfg.DB.InsertSilence(ctx, &s); err != nil {
-				d.n.logger.Warn("mesh: silence upsert failed", "err", err)
-			}
+			d.n.upsertSilence(ctx, s)
 		}
 	case "silence-delete":
 		if m.Key != "" && d.n.cfg.DB != nil {
@@ -312,12 +310,24 @@ func (n *Node) Members() []string {
 
 // ── claim protocol (mesh.md §2) ─────────────────────────────────────────
 
+// pruneClaimsLocked drops expired leases so the claims map never grows
+// without bound (caller holds n.mu).
+func (n *Node) pruneClaimsLocked(now time.Time) {
+	for k, c := range n.claims {
+		if !now.Before(c.until) {
+			delete(n.claims, k)
+		}
+	}
+}
+
 // CanDeliver reports whether this node may deliver for the dedup key:
 // true when we hold the lease, it is free, or it expired (takeover).
+// Read-only probe; delivery paths should use the atomic TryClaim.
 func (n *Node) CanDeliver(key string) bool {
 	now := n.clock()
 	n.mu.Lock()
 	defer n.mu.Unlock()
+	n.pruneClaimsLocked(now)
 	c, ok := n.claims[key]
 	if !ok || c.holder == n.cfg.NodeName || !now.Before(c.until) {
 		return true
@@ -325,8 +335,33 @@ func (n *Node) CanDeliver(key string) bool {
 	return false
 }
 
-// Claim takes the lease for a key and tells the peers.
+// TryClaim atomically checks whether this node may deliver for key and, if
+// so, takes the lease (and broadcasts it) in one locked step — closing the
+// check-then-claim window where two nodes/workers could both send (#115).
+func (n *Node) TryClaim(key string) bool {
+	if key == "" {
+		return true
+	}
+	now := n.clock()
+	n.mu.Lock()
+	n.pruneClaimsLocked(now)
+	if c, ok := n.claims[key]; ok && c.holder != n.cfg.NodeName {
+		n.mu.Unlock()
+		return false
+	}
+	until := now.Add(n.cfg.ClaimLease)
+	n.claims[key] = claim{holder: n.cfg.NodeName, until: until}
+	n.mu.Unlock()
+	n.broadcast(msg{T: "claim", Key: key, Node: n.cfg.NodeName, Until: until.UnixMilli()})
+	return true
+}
+
+// Claim takes the lease for a key and tells the peers (unconditional; kept
+// for callers/tests that explicitly renew).
 func (n *Node) Claim(key string) {
+	if key == "" {
+		return
+	}
 	until := n.clock().Add(n.cfg.ClaimLease)
 	n.applyClaim(key, n.cfg.NodeName, until)
 	n.broadcast(msg{T: "claim", Key: key, Node: n.cfg.NodeName, Until: until.UnixMilli()})
@@ -337,6 +372,7 @@ func (n *Node) HolderOf(key string) string {
 	now := n.clock()
 	n.mu.Lock()
 	defer n.mu.Unlock()
+	n.pruneClaimsLocked(now)
 	c, ok := n.claims[key]
 	if !ok || !now.Before(c.until) {
 		return ""
@@ -355,12 +391,8 @@ type Status struct {
 func (n *Node) Status() Status {
 	now := n.clock()
 	n.mu.Lock()
-	live := 0
-	for _, c := range n.claims {
-		if now.Before(c.until) {
-			live++
-		}
-	}
+	n.pruneClaimsLocked(now)
+	live := len(n.claims)
 	n.mu.Unlock()
 	return Status{Node: n.cfg.NodeName, Members: n.Members(), Claims: live}
 }
@@ -370,6 +402,7 @@ func (n *Node) applyClaim(key, holder string, until time.Time) {
 		return
 	}
 	n.mu.Lock()
+	n.pruneClaimsLocked(n.clock())
 	// a later expiry always wins; equal expiry keeps first writer
 	if c, ok := n.claims[key]; ok && c.until.After(until) {
 		n.mu.Unlock()
@@ -377,6 +410,26 @@ func (n *Node) applyClaim(key, holder string, until time.Time) {
 	}
 	n.claims[key] = claim{holder: holder, until: until}
 	n.mu.Unlock()
+}
+
+// upsertSilence inserts a synced silence unless an identical one (same
+// content key) already exists locally — mesh retries/resends must not
+// multiply rows.
+func (n *Node) upsertSilence(ctx context.Context, s store.Silence) {
+	key := silenceKey(s)
+	list, err := n.cfg.DB.ListSilences(ctx)
+	if err != nil {
+		n.logger.Warn("mesh: silence upsert lookup failed", "err", err)
+		return
+	}
+	for _, cur := range list {
+		if silenceKey(cur) == key {
+			return // already present
+		}
+	}
+	if err := n.cfg.DB.InsertSilence(ctx, &s); err != nil {
+		n.logger.Warn("mesh: silence upsert failed", "err", err)
+	}
 }
 
 // ── messaging ───────────────────────────────────────────────────────────

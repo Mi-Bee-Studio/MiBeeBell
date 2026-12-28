@@ -63,6 +63,16 @@ All notable changes to this project are documented here. The format follows
 
 ### Changed
 
+- **Removed the legacy `/api/ingest/webhook/{token}` ingest route** (v0.3
+  breaking): every sender now uses `/hook/{token}` with its per-token
+  protocol gate (4 MiB body limit, shared limiter). Token protocol sets are
+  explicit — an empty set accepts nothing (no "all protocols" default);
+  PUT distinguishes an omitted key (keep) from an explicit `[]` (lock out).
+  Recovery events are paired by `dedup_key` and clean up escalations/dedup
+  before rule matching; alert payloads with a `bot_secret` token reject
+  unsigned shared WeCom/DingTalk shapes. Quiet-hours summaries and the
+  subscription ledger now ride the dispatcher (`queued` → `sent`/`failed`).
+
 - **Removed the five unauthenticated global ingest endpoints and the
   three fixed robot routes** (v0.3 breaking):
   `POST /api/ingest/{alertmanager,pagerduty,simple,grafana}`, the

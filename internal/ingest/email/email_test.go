@@ -15,6 +15,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/Mi-Bee-Studio/MiBeeBell/internal/config"
+	"github.com/Mi-Bee-Studio/MiBeeBell/internal/eventbus"
 	"github.com/Mi-Bee-Studio/MiBeeBell/internal/secret"
 	"github.com/Mi-Bee-Studio/MiBeeBell/pkg/bellapi"
 )
@@ -383,4 +384,19 @@ func TestHandleMailEmptySubject(t *testing.T) {
 	p.handleMail(m)
 	require.Equal(t, 1, bus.events)
 	assert.Equal(t, "(no subject)", bus.last.Title)
+}
+
+// #115: a bounded bus that refuses the event must leave the mail unseen so
+// the next poll retries — mail loss is never the failure mode.
+func TestPollFromFullBusLeavesMailUnseen(t *testing.T) {
+	bus := eventbus.New(1)
+	require.True(t, bus.TryPublish(&bellapi.Event{ID: "filler"}))
+	p, err := New(config.EmailIngest{Host: "h", Username: "u", Password: "p"}, nil, bus, nil)
+	require.NoError(t, err)
+	src := &fakeSource{
+		set:  testSeqSet(t, 1, 1),
+		msgs: []*imapclient.FetchMessageBuffer{testMail(1, "alert@src.com", "disk full", "<m1@src.com>")},
+	}
+	require.NoError(t, p.pollFrom(src))
+	assert.Empty(t, src.seenSets, "refused event → mail stays unseen, never marked Seen")
 }

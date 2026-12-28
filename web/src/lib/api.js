@@ -99,7 +99,7 @@ export function appBase(loc = globalThis.location) {
 // Push one event through the public token-authenticated ingest endpoint
 // (used by the setup wizard's end-to-end test alert).
 export async function ingestWebhook(token, body) {
-  const resp = await fetch(`${appBase()}api/ingest/webhook/${encodeURIComponent(token)}`, {
+  const resp = await fetch(`${appBase()}hook/${encodeURIComponent(token)}`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body),

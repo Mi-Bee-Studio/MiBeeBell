@@ -7,7 +7,7 @@
 // Media type setup (Administration → Media types → Webhook, or import
 // mibeebell_mediatype.yaml):
 //   Script parameters:
-//     1 {ALERT.SENDTO}      → Bell URL, e.g. http://192.0.2.10:9080/api/ingest/webhook/<token>
+//     1 {ALERT.SENDTO}      → Bell URL, e.g. http://192.0.2.10:9080/hook/<token>
 //     2 {EVENT.ID}          → used as source_ref / dedup pairing
 //     3 {TRIGGER.ID}        → stable identity for the dedup key
 //     4 {TRIGGER.SEVERITY}  → 0..5

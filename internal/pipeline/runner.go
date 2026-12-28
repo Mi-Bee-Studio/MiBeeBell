@@ -127,7 +127,7 @@ func NewRunner(cfg Config) *Runner {
 	// multiple runners with different clocks coexist in tests).
 	silenceGate := newSilenceGate(silences, logger, clock)
 	cooldownGate := newCooldownGate(cfg.Store, logger, clock)
-	dedupGate := newDedupGate(cfg.Store, time.Minute, clock)
+	dedupGate := newDedupGate(cfg.Store, clock)
 	procs := map[string]bellapi.Processor{
 		"ewma_tagger":         newEWMATagger(0.3, clock),
 		"silence":             silenceGate,
@@ -264,7 +264,20 @@ func (r *Runner) Handle(ctx context.Context, ev *bellapi.Event) {
 		}
 	}
 
-	rl := r.pickRule(ctx, ev)
+	// A recovery closes the occurrence unconditionally — before any rule
+	// lookup: a resolved decoder marks the event info, so severity-filtered
+	// rules would otherwise skip cleanup (escalation timers, held re-opening,
+	// dedup window) and the all-clear entirely (#107).
+	var (
+		rl          *rule.Rule
+		recSeverity string
+	)
+	if ev.IsResolved() {
+		r.cancelResolved(ctx, ev)
+		rl, recSeverity = r.resolvedPair(ctx, ev)
+	} else {
+		rl = r.pickRule(ctx, ev)
+	}
 	if rl == nil {
 		span.SetAttributes(attribute.String("bell.rule", "(none)"))
 		return // no rule: event stays recorded, no notification (by design)
@@ -273,7 +286,7 @@ func (r *Runner) Handle(ctx context.Context, ev *bellapi.Event) {
 	span.SetAttributes(attribute.String("bell.rule", rl.Name))
 
 	if ev.IsResolved() {
-		r.handleResolved(ctx, ev, rl)
+		r.handleResolved(ctx, ev, rl, recSeverity)
 		return
 	}
 
@@ -304,7 +317,7 @@ func (r *Runner) pass(ctx context.Context, ev *bellapi.Event, rl *rule.Rule) {
 		r.cooldown.MarkPassed(rl.ID, ev, r.clock())
 	}
 
-	r.notify(ctx, ev, rl, false)
+	r.notify(ctx, ev, rl, false, "")
 }
 
 // runProcessor executes one named processor and reports whether the event
@@ -349,7 +362,7 @@ func (r *Runner) runProcessor(ctx context.Context, name string, ev *bellapi.Even
 	return d.Drop
 }
 
-func (r *Runner) pickRule(ctx context.Context, ev *bellapi.Event) *rule.Rule {
+func (r *Runner) reloadRules(ctx context.Context) []rule.Rule {
 	if r.store == nil {
 		return nil
 	}
@@ -365,36 +378,87 @@ func (r *Runner) pickRule(ctx context.Context, ev *bellapi.Event) *rule.Rule {
 	}
 	cached := r.rules
 	r.ruleMu.Unlock()
-	return rule.Pick(cached, ev)
+	return cached
 }
 
-// handleResolved: resolved events bypass dedup/cooldown (design §2.3),
-// close the dedup occurrence, cancel pending escalations and any held
-// re-opening of the same key, and only pass the silence gate.
-func (r *Runner) handleResolved(ctx context.Context, ev *bellapi.Event, rl *rule.Rule) {
+func (r *Runner) pickRule(ctx context.Context, ev *bellapi.Event) *rule.Rule {
+	rules := r.reloadRules(ctx)
+	if rules == nil {
+		return nil
+	}
+	return rule.Pick(rules, ev)
+}
+
+// ruleByID resolves a persisted rule id through the same TTL cache pickRule
+// uses; nil when the rule was deleted.
+func (r *Runner) ruleByID(ctx context.Context, id int64) *rule.Rule {
+	if id <= 0 {
+		return nil
+	}
+	rules := r.reloadRules(ctx)
+	for i := range rules {
+		if rules[i].ID == id {
+			rl := rules[i]
+			return &rl
+		}
+	}
+	return nil
+}
+
+// cancelResolved applies the unconditional effects of a recovery before any
+// rule lookup: forget the dedup merge window, cancel pending escalation
+// timers and any held cooldown re-opening for the key.
+func (r *Runner) cancelResolved(ctx context.Context, ev *bellapi.Event) {
 	if r.dedup != nil {
 		r.dedup.Forget(ev.DedupKey)
 	}
+	if r.store == nil {
+		return
+	}
+	if n, err := r.store.CancelEscalationsByKey(ctx, ev.DedupKey); err != nil {
+		r.logger.Warn("cancel escalations failed", "dedup_key", ev.DedupKey, "err", err)
+	} else if n > 0 {
+		r.logger.Info("escalations cancelled by resolve", "dedup_key", ev.DedupKey, "count", n)
+	}
+	if ok, err := r.store.CancelCooldownDeferral(ctx, ev.DedupKey); err != nil {
+		r.logger.Warn("cancel cooldown deferral failed", "dedup_key", ev.DedupKey, "err", err)
+	} else if ok {
+		metrics.CooldownDeferrals.WithLabelValues("cancelled").Inc()
+		r.logger.Info("deferred re-opening cancelled by resolve", "dedup_key", ev.DedupKey)
+	}
+}
+
+// resolvedPair picks a recovery's rule and severity by pairing dedup_key
+// with the newest firing notification of the same key: its rule decides
+// NotifyResolved and the escalate_to all-clear targets, and its original
+// severity is kept on the recovery notification (docs/api.md §3). Falls back
+// to matching the recovery event itself when no firing pair exists.
+func (r *Runner) resolvedPair(ctx context.Context, ev *bellapi.Event) (*rule.Rule, string) {
 	if r.store != nil {
-		if n, err := r.store.CancelEscalationsByKey(ctx, ev.DedupKey); err != nil {
-			r.logger.Warn("cancel escalations failed", "dedup_key", ev.DedupKey, "err", err)
-		} else if n > 0 {
-			r.logger.Info("escalations cancelled by resolve", "dedup_key", ev.DedupKey, "count", n)
-		}
-		if ok, err := r.store.CancelCooldownDeferral(ctx, ev.DedupKey); err != nil {
-			r.logger.Warn("cancel cooldown deferral failed", "dedup_key", ev.DedupKey, "err", err)
-		} else if ok {
-			metrics.CooldownDeferrals.WithLabelValues("cancelled").Inc()
-			r.logger.Info("deferred re-opening cancelled by resolve", "dedup_key", ev.DedupKey)
+		pair, err := r.store.LastFiringPair(ctx, ev.DedupKey)
+		if err != nil {
+			r.logger.Warn("resolve pairing lookup failed", "dedup_key", ev.DedupKey, "err", err)
+		} else if pair != nil {
+			if rl := r.ruleByID(ctx, pair.RuleID); rl != nil {
+				return rl, pair.Severity
+			}
+			return r.pickRule(ctx, ev), pair.Severity
 		}
 	}
+	return r.pickRule(ctx, ev), ""
+}
+
+// handleResolved: resolved events bypass dedup/cooldown (design §2.3), and
+// only pass the silence gate. Cancellation and pairing happen in Handle
+// before rule lookup.
+func (r *Runner) handleResolved(ctx context.Context, ev *bellapi.Event, rl *rule.Rule, severity string) {
 	if !rl.NotifyResolved {
 		return
 	}
 	if drop := r.runProcessor(ctx, "silence", ev); drop {
 		return
 	}
-	r.notify(ctx, ev, rl, false)
+	r.notify(ctx, ev, rl, false, severity)
 }
 
 // ── cooldown deferrals (re-opened alerts held until the window ends) ───
@@ -549,10 +613,14 @@ func notifyLang(eventLang, global string) string {
 	return render.NormalizeLang(eventLang)
 }
 
-func (r *Runner) notify(ctx context.Context, ev *bellapi.Event, rl *rule.Rule, escalated bool) {
+func (r *Runner) notify(ctx context.Context, ev *bellapi.Event, rl *rule.Rule, escalated bool, severityOverride string) {
+	severity := ev.Severity
+	if severityOverride != "" {
+		severity = severityOverride
+	}
 	n := &store.Notification{
 		ID: bellapi.NewEventID(), EventID: ev.ID,
-		Severity: ev.Severity, Title: ev.Title, Body: ev.Body,
+		Severity: severity, Title: ev.Title, Body: ev.Body,
 		Lang: notifyLang(ev.Lang, r.lang), Escalated: escalated,
 		SnapshotURL: ev.SnapshotURL, Source: ev.Source, SourceRef: ev.SourceRef,
 		AIStatus:  ev.Tags["ai_degraded"], // ADR-032 annotation, "" when healthy

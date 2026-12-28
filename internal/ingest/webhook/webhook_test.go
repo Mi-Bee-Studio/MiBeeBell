@@ -1,67 +1,23 @@
-// SPDX-License-Identifier: AGPL-3.0-only
-//
-// Copyright (c) 2026 Mi Bee Studio. All rights reserved.
-
 package webhook
 
 import (
-	"bytes"
-	"encoding/json"
 	"net/http"
-	"net/http/httptest"
 	"strings"
-	"sync"
 	"testing"
+	"time"
 
 	"github.com/Mi-Bee-Studio/MiBeeBell/pkg/bellapi"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
-type recorder struct {
-	mu     sync.Mutex
-	events []*bellapi.Event
-}
-
-func (r *recorder) Publish(ev *bellapi.Event) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	r.events = append(r.events, ev)
-}
-
-func (r *recorder) last() *bellapi.Event {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	if len(r.events) == 0 {
-		return nil
-	}
-	return r.events[len(r.events)-1]
-}
-
-func newTestHandler() (*Handler, *recorder) {
-	rec := &recorder{}
-	reg := NewRegistry()
-	reg.Replace(map[string]string{"tok-steward": "mibee-steward", "tok-bare": ""})
-	return New(reg, rec, "bell-a"), rec
-}
-
-func TestWebhookHappyPath(t *testing.T) {
-	h, rec := newTestHandler()
+func TestDecodeEnvelopeHappyPath(t *testing.T) {
+	now := time.UnixMilli(1767000000000)
 	body := `{"type":"device_lost","severity":"warning","title":"客厅摄像头离线",
 		"body":"NVR-01 已失联 10 分钟","source_ref":"cam-livingroom","tags":{"zone":"home"}}`
-	req := httptest.NewRequest(http.MethodPost, "/api/ingest/webhook/tok-steward", bytes.NewBufferString(body))
-	w := httptest.NewRecorder()
-	h.ServeHTTP(w, req)
-
-	require.Equal(t, http.StatusAccepted, w.Code)
-	var resp struct {
-		EventID string `json:"event_id"`
-	}
-	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
-	assert.NotEmpty(t, resp.EventID)
-
-	ev := rec.last()
-	require.NotNil(t, ev)
+	ev, err := DecodeEnvelope([]byte(body), "mibee-steward", "bell-a", now)
+	require.NoError(t, err)
+	assert.NotEmpty(t, ev.ID)
 	assert.Equal(t, "mibee-steward", ev.Source)
 	assert.Equal(t, "device_lost", ev.Type)
 	assert.Equal(t, bellapi.SeverityWarning, ev.Severity)
@@ -69,75 +25,54 @@ func TestWebhookHappyPath(t *testing.T) {
 	assert.Equal(t, "mibee-steward/device_lost/cam-livingroom", ev.DedupKey)
 	assert.Equal(t, "bell-a", ev.Node)
 	assert.False(t, ev.IsResolved())
-	assert.Equal(t, resp.EventID, ev.ID)
+	assert.Equal(t, now.UnixMilli(), ev.FiredAt.UnixMilli())
 	assert.NotEmpty(t, ev.RawJSON)
 }
 
-func TestWebhookDefaults(t *testing.T) {
-	h, rec := newTestHandler()
-	req := httptest.NewRequest(http.MethodPost, "/api/ingest/webhook/tok-bare",
-		bytes.NewBufferString(`{"title":"just a title"}`))
-	w := httptest.NewRecorder()
-	h.ServeHTTP(w, req)
-	require.Equal(t, http.StatusAccepted, w.Code)
-
-	ev := rec.last()
-	require.NotNil(t, ev)
-	assert.Equal(t, "custom", ev.Source, "empty bound source falls back")
+func TestDecodeEnvelopeDefaults(t *testing.T) {
+	ev, err := DecodeEnvelope([]byte(`{"title":"just a title"}`), "custom", "n", time.Now())
+	require.NoError(t, err)
+	assert.Equal(t, "custom", ev.Source)
 	assert.Equal(t, "custom", ev.Type)
 	assert.Equal(t, "just a title", ev.Title)
-	assert.Equal(t, bellapi.SeverityWarning, ev.Severity, "default severity")
+	assert.Equal(t, bellapi.SeverityWarning, ev.Severity)
 }
 
-func TestWebhookResolved(t *testing.T) {
-	h, rec := newTestHandler()
-	req := httptest.NewRequest(http.MethodPost, "/api/ingest/webhook/tok-steward",
-		bytes.NewBufferString(`{"type":"device_recovered","title":"back","resolved":true,"source_ref":"cam-1"}`))
-	w := httptest.NewRecorder()
-	h.ServeHTTP(w, req)
-	require.Equal(t, http.StatusAccepted, w.Code)
-	assert.True(t, rec.last().IsResolved())
+func TestDecodeEnvelopeResolvedAndDedupAndLang(t *testing.T) {
+	ev, err := DecodeEnvelope([]byte(`{"type":"device_recovered","title":"back","resolved":true,"source_ref":"cam-1","dedup_key":"prom/grp/1","lang":"en-US"}`), "src", "n", time.Now())
+	require.NoError(t, err)
+	assert.True(t, ev.IsResolved())
+	assert.Equal(t, "prom/grp/1", ev.DedupKey)
+	assert.Equal(t, "en-US", ev.Lang)
 }
 
-func TestWebhookExplicitDedupKey(t *testing.T) {
-	h, rec := newTestHandler()
-	req := httptest.NewRequest(http.MethodPost, "/api/ingest/webhook/tok-steward",
-		bytes.NewBufferString(`{"type":"x","title":"t","dedup_key":"prom/grp/1"}`))
-	w := httptest.NewRecorder()
-	h.ServeHTTP(w, req)
-	require.Equal(t, http.StatusAccepted, w.Code)
-	assert.Equal(t, "prom/grp/1", rec.last().DedupKey)
-}
-
-func TestWebhookErrors(t *testing.T) {
-	h, rec := newTestHandler()
-
+func TestDecodeEnvelopeErrors(t *testing.T) {
 	cases := []struct {
-		name   string
-		method string
-		path   string
-		body   string
-		want   int
+		name string
+		body string
+		code string
 	}{
-		{"method not allowed", http.MethodGet, "/api/ingest/webhook/tok-steward", "", http.StatusMethodNotAllowed},
-		{"unknown token", http.MethodPost, "/api/ingest/webhook/nope", `{}`, http.StatusNotFound},
-		{"bad json", http.MethodPost, "/api/ingest/webhook/tok-steward", `{`, http.StatusBadRequest},
-		{"missing title/type", http.MethodPost, "/api/ingest/webhook/tok-steward", `{}`, http.StatusBadRequest},
-		{"bad severity", http.MethodPost, "/api/ingest/webhook/tok-steward", `{"title":"t","severity":"banana"}`, http.StatusBadRequest},
+		{"bad json", `{`, "bad_json"},
+		{"missing title/type", `{}`, "missing_fields"},
+		{"bad severity", `{"title":"t","severity":"banana"}`, "bad_severity"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			req := httptest.NewRequest(tc.method, tc.path, bytes.NewBufferString(tc.body))
-			w := httptest.NewRecorder()
-			h.ServeHTTP(w, req)
-			assert.Equal(t, tc.want, w.Code)
+			_, err := DecodeEnvelope([]byte(tc.body), "s", "n", time.Now())
+			var se *StatusError
+			require.ErrorAs(t, err, &se)
+			assert.Equal(t, http.StatusBadRequest, se.Status)
+			assert.Equal(t, tc.code, se.Code)
 		})
 	}
-	assert.Empty(t, rec.events, "no event published on errors")
 }
 
-// TestSeveritySynonyms pins the tolerance table (issue #5): exact vocab
-// passes through, industry synonyms map, garbage still 400s.
+func TestDecodeEnvelopeSynonymSeverityAccepted(t *testing.T) {
+	ev, err := DecodeEnvelope([]byte(`{"type":"down_check","severity":"down"}`), "s", "n", time.Now())
+	require.NoError(t, err)
+	assert.Equal(t, bellapi.SeverityCritical, ev.Severity)
+}
+
 func TestSeveritySynonyms(t *testing.T) {
 	cases := []struct{ in, want string }{
 		{"critical", "critical"}, {"CRIT", "critical"}, {" fatal ", "critical"},
@@ -157,64 +92,49 @@ func TestSeveritySynonyms(t *testing.T) {
 	}
 }
 
-func TestWebhookSynonymSeverityAccepted(t *testing.T) {
-	reg := NewRegistry()
-	reg.Replace(map[string]string{"t": "src"})
-	h := New(reg, &recorder{}, "n")
-	rec := httptest.NewRecorder()
-	req := httptest.NewRequest(http.MethodPost, "/api/ingest/webhook/t",
-		strings.NewReader(`{"type":"down_check","severity":"down"}`))
-	h.ServeHTTP(rec, req)
-	if rec.Code != http.StatusAccepted {
-		t.Fatalf("status = %d, want 202", rec.Code)
-	}
+func TestStatusErrorErrorString(t *testing.T) {
+	e := &StatusError{Status: 400, Code: "bad_json", Message: "broken"}
+	assert.Equal(t, "broken", e.Error())
 }
 
-// ADR-034 hot registry: token add/remove takes effect on the running
-// handler without any rebuild (management API mutates the same Registry).
-func TestHotRegistryAddRemove(t *testing.T) {
+func TestRegistryReplaceEntryAndEmptyProtocols(t *testing.T) {
 	reg := NewRegistry()
-	reg.Add("hot-tok", "mibee-steward")
-	rec := &recorder{}
-	h := New(reg, rec, "n")
+	reg.Replace(map[string]string{"a": "src-a", "b": ""})
+	reg.AddEntry("c", "src-c", "sec")
+	reg.ReplaceEntries(map[string]Entry{
+		"d": {Source: "src-d", BotSecret: "s2", Protocols: []string{"webhook", "grafana"}},
+		"e": {Source: "src-e"}, // empty protocol set accepts nothing (fail-closed)
+	})
+	assert.Equal(t, 2, reg.Len())
+	_, ok := reg.Source("a")
+	assert.False(t, ok, "ReplaceEntries swaps the whole set")
+	src, secret, ok := reg.Entry("d")
+	require.True(t, ok)
+	assert.Equal(t, "src-d", src)
+	assert.Equal(t, "s2", secret)
+	e, ok := reg.FullEntry("e")
+	require.True(t, ok)
+	assert.False(t, e.Accepts("webhook"), "empty set = no protocol")
+	assert.False(t, e.Accepts("anything"))
+	full, _ := reg.FullEntry("d")
+	assert.True(t, full.Accepts("grafana"))
+	assert.False(t, full.Accepts("dingtalk"))
+}
 
-	// bad body with a valid token → 400 (token accepted, body rejected)
-	req := httptest.NewRequest(http.MethodPost, "/api/ingest/webhook/hot-tok", strings.NewReader("{not json"))
-	w := httptest.NewRecorder()
-	h.ServeHTTP(w, req)
-	assert.Equal(t, http.StatusBadRequest, w.Code)
-
-	// remove → unknown token, immediately
-	reg.Remove("hot-tok")
-	req2 := httptest.NewRequest(http.MethodPost, "/api/ingest/webhook/hot-tok", strings.NewReader("{not json"))
-	w2 := httptest.NewRecorder()
-	h.ServeHTTP(w2, req2)
-	assert.Equal(t, http.StatusNotFound, w2.Code, "删除即时生效")
-
-	// re-add with a new source → accepted again
-	reg.Add("hot-tok", "mibee-nvr")
-	req3 := httptest.NewRequest(http.MethodPost, "/api/ingest/webhook/hot-tok", strings.NewReader("{not json"))
-	w3 := httptest.NewRecorder()
-	h.ServeHTTP(w3, req3)
-	assert.Equal(t, http.StatusBadRequest, w3.Code)
+func TestRegistryHotAddRemoveAndProtocols(t *testing.T) {
+	reg := NewRegistry()
+	reg.AddFullEntry("tok", Entry{Source: "mibee-nvr", Protocols: []string{"webhook"}})
+	e, ok := reg.FullEntry("tok")
+	require.True(t, ok)
+	assert.Equal(t, "mibee-nvr", e.Source)
+	assert.True(t, e.Accepts("webhook"))
+	assert.False(t, e.Accepts("grafana"))
+	reg.Remove("tok")
+	_, ok = reg.FullEntry("tok")
+	assert.False(t, ok)
+	reg.Add("hot", "src")
 	assert.Equal(t, 1, reg.Len())
-}
-
-// Envelope `lang` (2026-11-02): optional per-sender notification language,
-// passed through verbatim (runner normalizes) — multi-team tenants.
-func TestWebhookLangPassthrough(t *testing.T) {
-	h, rec := newTestHandler()
-	body := `{"type":"device_lost","title":"cam offline","lang":"en-US"}`
-	req := httptest.NewRequest(http.MethodPost, "/api/ingest/webhook/tok-steward", bytes.NewBufferString(body))
-	w := httptest.NewRecorder()
-	h.ServeHTTP(w, req)
-	require.Equal(t, http.StatusAccepted, w.Code)
-	assert.Equal(t, "en-US", rec.last().Lang)
-
-	body2 := `{"type":"device_lost","title":"cam offline"}`
-	req2 := httptest.NewRequest(http.MethodPost, "/api/ingest/webhook/tok-steward", bytes.NewBufferString(body2))
-	w2 := httptest.NewRecorder()
-	h.ServeHTTP(w2, req2)
-	require.Equal(t, http.StatusAccepted, w2.Code)
-	assert.Empty(t, rec.last().Lang, "absent lang stays empty (global default applies)")
+	_, ok = reg.Source("hot")
+	assert.True(t, ok)
+	assert.True(t, strings.HasPrefix("hot", "h"))
 }

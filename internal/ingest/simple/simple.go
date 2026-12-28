@@ -8,6 +8,7 @@ package simple
 
 import (
 	"encoding/json"
+	"strconv"
 	"strings"
 	"time"
 
@@ -39,17 +40,16 @@ func SeverityFromPriority(raw json.RawMessage) string {
 	}
 	var n int
 	if err := json.Unmarshal(raw, &n); err == nil {
-		switch {
-		case n >= 7:
-			return bellapi.SeverityCritical
-		case n >= 4:
-			return bellapi.SeverityWarning
-		default:
-			return bellapi.SeverityInfo
-		}
+		return severityFromNumber(n)
 	}
 	var s string
 	if err := json.Unmarshal(raw, &s); err == nil {
+		s = strings.ToLower(strings.TrimSpace(s))
+		// Header-mode priorities arrive as strings ("4", "5", "urgent"):
+		// parse numeric strings directly instead of degrading to info.
+		if n, err := strconv.Atoi(s); err == nil {
+			return severityFromNumber(n)
+		}
 		switch s {
 		case "min", "low", "default", "info":
 			return bellapi.SeverityInfo
@@ -57,6 +57,32 @@ func SeverityFromPriority(raw json.RawMessage) string {
 			return bellapi.SeverityWarning
 		case "urgent", "max", "critical", "error":
 			return bellapi.SeverityCritical
+		}
+	}
+	return ""
+}
+
+func severityFromNumber(n int) string {
+	switch {
+	case n >= 7:
+		return bellapi.SeverityCritical
+	case n >= 4:
+		return bellapi.SeverityWarning
+	default:
+		return bellapi.SeverityInfo
+	}
+}
+
+// severityFromTags infers severity from ntfy-style tag words
+// (tags: ["warning","fire"] → tag_warning): the first severity word among
+// critical/error/warning/info wins (highest first, deterministic).
+func severityFromTags(tags map[string]string) string {
+	for _, sev := range []string{
+		bellapi.SeverityCritical, bellapi.SeverityError,
+		bellapi.SeverityWarning, bellapi.SeverityInfo,
+	} {
+		if _, ok := tags["tag_"+sev]; ok {
+			return sev
 		}
 	}
 	return ""
@@ -125,16 +151,7 @@ func BuildEvent(now time.Time, p payload) *bellapi.Event {
 	}
 	tags := TagsFromRaw(p.Tags)
 	if sev == "" {
-		for t := range tags {
-			switch t {
-			case "tag_" + bellapi.SeverityCritical, "tag_" + bellapi.SeverityError,
-				"tag_" + bellapi.SeverityWarning, "tag_" + bellapi.SeverityInfo:
-				sev = stringsTrimPrefix(t)
-			}
-			if sev != "" {
-				break
-			}
-		}
+		sev = severityFromTags(tags)
 	}
 	if sev == "" {
 		sev = SeverityFromPriority(p.Priority)
@@ -162,14 +179,6 @@ func BuildEvent(now time.Time, p payload) *bellapi.Event {
 		FiredAt:   now,
 		CreatedAt: now,
 	}
-}
-
-func stringsTrimPrefix(tag string) string {
-	const prefix = "tag_"
-	if len(tag) > len(prefix) && tag[:len(prefix)] == prefix {
-		return tag[len(prefix):]
-	}
-	return tag
 }
 
 // Parse decodes a simple-family JSON body into a normalized event
@@ -202,12 +211,20 @@ func ParseHeaderMode(title, message, priority, tagsCSV, topic, node string, now 
 	if strings.TrimSpace(message) == "" && strings.TrimSpace(title) == "" {
 		return nil, errEmpty
 	}
-	sev := SeverityFromPriority(jsonOrWord(priority))
 	tags := map[string]string{}
 	for _, t := range strings.Split(tagsCSV, ",") {
 		if t = strings.TrimSpace(t); t != "" {
-			tags["tag_"+t] = ""
+			tags["tag_"+strings.ToLower(t)] = ""
 		}
+	}
+	// Same precedence as the JSON form: a severity word in X-Tags wins over
+	// the numeric/word priority header.
+	sev := severityFromTags(tags)
+	if sev == "" {
+		sev = SeverityFromPriority(jsonOrWord(priority))
+	}
+	if sev == "" {
+		sev = bellapi.SeverityInfo
 	}
 	if title == "" {
 		title = "notification"

@@ -11,7 +11,7 @@
 
 - `dedup_key` 默认 `source + "/" + type + "/" + source_ref`；Alertmanager 事件取其 `groupKey`。
 - `severity ∈ {info, warning, error, critical}`，映射表内置于各 ingest 适配器（如 NVR `health.lost → error`）。
-- `resolved` 事件：Alertmanager `status=resolved`、NVR `health.restored`、自定义 payload 带 `"resolved": true` 或同 `dedup_key` 且 `type` 后缀 `.restored`。
+- `resolved` 事件：判定只依赖事件上的显式恢复标记（payload `"resolved": true` → 事件 `resolved_at` 非空），不依赖 severity 或 type 后缀；Alertmanager `status=resolved`、Grafana `state=ok/resolved`、PagerDuty `event_action=resolve`、NVR `health.restored` 等解码器都置该标记。恢复事件按 `dedup_key` 配对新近故障通知（回溯其规则与原始 severity），**在规则匹配之前**无条件清理 dedup 窗口、取消升级计时与冷却延期；即使恢复事件 severity 为 info 不满足 `severity_gte: error` 的规则，也能完成清理并按原规则投递恢复通知。
 
 ### 1.1 规则匹配器（match + 条件表达式）
 

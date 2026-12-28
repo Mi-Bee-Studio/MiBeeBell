@@ -27,11 +27,12 @@ const heldMaxAge = 48 * time.Hour
 
 // Config assembles the Service.
 type Config struct {
-	DB       *store.DB
-	Logger   *slog.Logger
-	Location *time.Location // quiet hours are local to this zone (render.timezone); nil = time.Local
-	Lang     string         // summary language (render.default_lang)
-	Clock    func() time.Time
+	DB         *store.DB
+	Logger     *slog.Logger
+	Location   *time.Location // quiet hours are local to this zone (render.timezone); nil = time.Local
+	Lang       string         // summary language (render.default_lang)
+	Clock      func() time.Time
+	Dispatcher *dispatch.Dispatcher // quiet-hours summaries ride the dispatcher queue (pacing/retry/audit)
 }
 
 // Service holds the live subscription list (hot-reloaded on every edit),
@@ -43,6 +44,7 @@ type Service struct {
 	loc    *time.Location
 	lang   string
 	clock  func() time.Time
+	disp   *dispatch.Dispatcher
 
 	mu      sync.RWMutex
 	subs    []store.Subscription
@@ -52,7 +54,7 @@ type Service struct {
 
 // New builds the service; call Reload before it expands anything.
 func New(cfg Config) *Service {
-	s := &Service{db: cfg.DB, logger: cfg.Logger, loc: cfg.Location, lang: cfg.Lang, clock: cfg.Clock}
+	s := &Service{db: cfg.DB, logger: cfg.Logger, loc: cfg.Location, lang: cfg.Lang, clock: cfg.Clock, disp: cfg.Dispatcher}
 	if s.logger == nil {
 		s.logger = slog.Default()
 	}
@@ -132,8 +134,12 @@ func (s *Service) Expand(ctx context.Context, n *store.Notification, ev *bellapi
 		}
 		metrics.SubscriptionFanout.WithLabelValues(metricOutcome(outcome)).Inc()
 		if s.db != nil {
+			ledgerOutcome := outcome
+			if outcome == store.RecipientDelivered {
+				ledgerOutcome = store.RecipientQueued // settled by the dispatcher result callback
+			}
 			if err := s.db.InsertRecipient(ctx, store.Recipient{NotificationID: n.ID, SubscriptionID: sub.ID,
-				DedupKey: ev.DedupKey, Outcome: outcome}); err != nil {
+				DedupKey: ev.DedupKey, Outcome: ledgerOutcome}); err != nil {
 				s.logger.Warn("subscription: ledger write failed", "subscription", sub.Name, "err", err)
 			}
 		}
@@ -209,7 +215,7 @@ func (s *Service) Flush(ctx context.Context) error {
 			metrics.QuietSummaries.WithLabelValues("peer").Inc()
 			continue
 		}
-		if err := s.send(ctx, sub, msg); err != nil {
+		if err := s.send(ctx, sub, held, msg); err != nil {
 			if now.Sub(held[0].CreatedAt) > heldMaxAge {
 				s.logger.Error("quiet-hours summary undeliverable, discarding", "subscription", sub.Name,
 					"held", len(held), "err", err)
@@ -262,17 +268,25 @@ func (s *Service) discard(ctx context.Context, id int64, held []store.HeldItem, 
 	metrics.QuietSummaries.WithLabelValues("discarded").Inc()
 }
 
-// send delivers a message to the subscriber's destination directly (like
-// the daily digest: a summary is a report about notifications, not a
-// notification, so it bypasses the dispatcher and its audit rows).
-func (s *Service) send(ctx context.Context, sub store.Subscription, msg bellapi.RenderedMessage) error {
-	ch, err := BuildTarget(ctx, s.db, sub)
-	if err != nil {
-		return err
+// send delivers a quiet-hours summary through the dispatcher so it shares
+// the channel token bucket, exponential backoff, health tracking and audit
+// rows with notifications (#114). The first held notification anchors the
+// audit rows (it exists in the notifications table).
+func (s *Service) send(ctx context.Context, sub store.Subscription, held []store.HeldItem, msg bellapi.RenderedMessage) error {
+	if s.disp == nil {
+		ch, err := BuildTarget(ctx, s.db, sub)
+		if err != nil {
+			return err
+		}
+		sctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+		defer cancel()
+		return ch.Send(sctx, msg)
 	}
-	sctx, cancel := context.WithTimeout(ctx, 15*time.Second)
-	defer cancel()
-	return ch.Send(sctx, msg)
+	anchor := ""
+	if len(held) > 0 {
+		anchor = held[0].NotificationID
+	}
+	return s.disp.DeliverRendered(ctx, sub.Channel, sub.Overrides, anchor, sub.ID, msg)
 }
 
 // BuildTarget instantiates the subscriber's destination: their channel's
@@ -313,6 +327,12 @@ func (s *Service) EscalationExpansion(ctx context.Context, n *store.Notification
 	if n == nil || len(escalateTo) == 0 {
 		return nil
 	}
+	// The event may have been pruned before the escalation fired: never
+	// dereference a nil ev (the escalation sweeper has no recover; #114).
+	dedupKey := ""
+	if ev != nil {
+		dedupKey = ev.DedupKey
+	}
 	var targets []dispatch.Target
 	byName := map[string]store.Subscription{}
 	for _, sub := range s.Subscriptions() {
@@ -327,7 +347,7 @@ func (s *Service) EscalationExpansion(ctx context.Context, n *store.Notification
 			}
 			if s.db != nil {
 				if err := s.db.InsertRecipient(ctx, store.Recipient{NotificationID: n.ID, SubscriptionID: sub.ID,
-					DedupKey: ev.DedupKey, Outcome: store.RecipientDelivered}); err != nil {
+					DedupKey: dedupKey, Outcome: store.RecipientQueued}); err != nil {
 					s.logger.Warn("subscription: ledger write failed", "subscription", sub.Name, "err", err)
 				}
 			}

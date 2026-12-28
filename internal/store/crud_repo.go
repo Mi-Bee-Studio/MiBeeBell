@@ -151,7 +151,7 @@ func (d *DB) DeleteNotificationsOlderThan(ctx context.Context, cutoffMS int64) (
 		return 0, fmt.Errorf("delete old notifications: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
-	for _, child := range []string{"escalations", "deliveries"} {
+	for _, child := range []string{"escalations", "deliveries", "notification_recipients"} {
 		if _, err := tx.ExecContext(ctx, d.Rebind(`DELETE FROM `+child+
 			` WHERE notification_id IN (`+doomed+`)`), cutoffMS); err != nil {
 			return 0, fmt.Errorf("delete old notifications (%s): %w", child, err)

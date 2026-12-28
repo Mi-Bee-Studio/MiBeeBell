@@ -47,6 +47,11 @@ type Dispatcher struct {
 	// OnEvent broadcasts to the SSE hub (may be nil in tests).
 	OnEvent func(kind string, payload any)
 
+	// OnDeliveryResult settles a subscription fan-out ledger row once the
+	// delivery reaches a terminal outcome ("sent" / "failed"); nil disables
+	// the callback.
+	OnDeliveryResult func(notificationID string, subscriptionID int64, outcome string)
+
 	// ClaimGate + OnClaim wire the mesh (ADR-029): before delivering, the
 	// gate reports whether this node may send for the dedup key; a grant
 	// then publishes the claim lease to the peers. Both may be nil
@@ -80,6 +85,11 @@ type job struct {
 	snapshotURL  string
 	dedupCount   int
 	dedupKey     string
+	// rendered carries an already-rendered message (quiet-hours summaries
+	// reuse the dispatcher's pacing/retry/audit pipeline); done receives the
+	// terminal outcome for callers that wait synchronously.
+	rendered *bellapi.RenderedMessage
+	done     chan error
 	// spanCtx carries the pipeline trace (ADR-033): the delivery worker runs
 	// on another goroutine, so the channel span attaches to the original
 	// trace via a remote parent instead of context propagation. Zero value
@@ -89,16 +99,18 @@ type job struct {
 
 // Config assembles the dispatcher.
 type Config struct {
-	Store     *store.DB
-	Logger    *slog.Logger
-	Renderer  *render.Renderer
-	Rewriter  Rewriter // optional AI text rewrite (nil = off)
-	OnEvent   func(kind string, payload any)
-	ClaimGate func(dedupKey string) bool // mesh: may this node deliver?
-	OnClaim   func(dedupKey string)      // mesh: publish the claim lease
-	RetryBase time.Duration              // default 1s (tests use milliseconds)
-	Clock     func() time.Time
-	QueueSize int
+	Store    *store.DB
+	Logger   *slog.Logger
+	Renderer *render.Renderer
+	Rewriter Rewriter // optional AI text rewrite (nil = off)
+	OnEvent  func(kind string, payload any)
+	// OnDeliveryResult settles subscription ledger rows (see Dispatcher).
+	OnDeliveryResult func(notificationID string, subscriptionID int64, outcome string)
+	ClaimGate        func(dedupKey string) bool // mesh: may this node deliver?
+	OnClaim          func(dedupKey string)      // mesh: publish the claim lease
+	RetryBase        time.Duration              // default 1s (tests use milliseconds)
+	Clock            func() time.Time
+	QueueSize        int
 }
 
 // New builds the dispatcher; call Reload before it delivers anything.
@@ -126,7 +138,8 @@ func New(cfg Config) *Dispatcher {
 	return &Dispatcher{
 		closeCtx: closeCtx, closeStop: closeStop,
 		store: cfg.Store, logger: logger, renderer: cfg.Renderer, rewriter: cfg.Rewriter, OnEvent: cfg.OnEvent,
-		ClaimGate: cfg.ClaimGate, OnClaim: cfg.OnClaim,
+		OnDeliveryResult: cfg.OnDeliveryResult,
+		ClaimGate:        cfg.ClaimGate, OnClaim: cfg.OnClaim,
 		channels: map[string]bellapi.Channel{}, rows: map[string]chanRow{}, derived: map[string]*derivedTarget{},
 		health: map[string]int{}, nextAllow: map[string]time.Time{}, queues: map[string]chan job{},
 		retryBase: retry, clock: clock, queueSize: qs,
@@ -245,7 +258,52 @@ func (d *Dispatcher) NotifyTargets(ctx context.Context, n *store.Notification, t
 		status, err := d.enqueue(&j, t, seen)
 		if status != "" {
 			d.audit(&j, 0, 0, status, err)
+			d.recordResult(&j, status)
 		}
+	}
+}
+
+// recordResult reports a terminal delivery outcome to the subscription
+// ledger callback (rule broadcasts with subscription 0 and pre-rendered
+// summaries are skipped).
+func (d *Dispatcher) recordResult(j *job, status string) {
+	if j.subscription == 0 || j.rendered != nil || d.OnDeliveryResult == nil {
+		return
+	}
+	outcome := "failed"
+	if status == "sent" || status == "skipped:mesh_claim" {
+		outcome = "sent"
+	}
+	d.OnDeliveryResult(j.notification.ID, j.subscription, outcome)
+}
+
+// DeliverRendered pushes an already-rendered message (a quiet-hours summary)
+// through the same channel queue as notifications — token-bucket pacing,
+// exponential backoff, health tracking and delivery audit rows included. It
+// blocks until the delivery reaches a terminal outcome so the caller can
+// decide whether to flush and retry its held ledger rows.
+func (d *Dispatcher) DeliverRendered(ctx context.Context, channelName string, overrides map[string]string, notificationID string, subscriptionID int64, msg bellapi.RenderedMessage) error {
+	done := make(chan error, 1)
+	j := job{
+		notification: store.Notification{ID: notificationID},
+		channelName:  channelName,
+		subscription: subscriptionID,
+		rendered:     &msg,
+		done:         done,
+	}
+	status, err := d.enqueue(&j, Target{Channel: channelName, Overrides: overrides, SubscriptionID: subscriptionID}, map[string]bool{})
+	if status != "" {
+		d.audit(&j, 0, 0, status, err)
+		if err != nil {
+			return fmt.Errorf("%s: %w", status, err)
+		}
+		return fmt.Errorf("%s", status)
+	}
+	select {
+	case err := <-done:
+		return err
+	case <-ctx.Done():
+		return ctx.Err()
 	}
 }
 
@@ -347,11 +405,19 @@ func (d *Dispatcher) deliver(key string, j job) {
 			attribute.Int64("bell.subscription_id", j.subscription),
 		))
 	defer span.End()
+	finish := func(err error) {
+		if j.done != nil {
+			j.done <- err
+		}
+	}
 
 	ch, subscriber := d.instance(key)
 	if ch == nil {
-		d.audit(&j, 0, 0, "skipped:unknown_channel", fmt.Errorf("channel %q vanished", name))
+		err := fmt.Errorf("channel %q vanished", name)
+		d.audit(&j, 0, 0, "skipped:unknown_channel", err)
+		d.recordResult(&j, "skipped:unknown_channel")
 		span.SetAttributes(attribute.String("bell.channel.result", "skipped:unknown_channel"))
+		finish(err)
 		return
 	}
 
@@ -361,7 +427,9 @@ func (d *Dispatcher) deliver(key string, j job) {
 	if d.ClaimGate != nil && j.dedupKey != "" {
 		if !d.ClaimGate(j.dedupKey) {
 			d.audit(&j, 0, 0, "skipped:mesh_claim", fmt.Errorf("peer holds the claim for %s", j.dedupKey))
+			d.recordResult(&j, "skipped:mesh_claim")
 			span.SetAttributes(attribute.String("bell.channel.result", "skipped:mesh_claim"))
+			finish(nil) // a peer holds the claim and delivers
 			return
 		}
 		if d.OnClaim != nil {
@@ -369,47 +437,61 @@ func (d *Dispatcher) deliver(key string, j job) {
 		}
 	}
 
-	msg := d.renderer.Render(j.notification.Lang, render.Input{
-		Title:       render.StripPrefix(j.notification.Title),
-		Body:        j.notification.Body,
-		Severity:    j.notification.Severity,
-		Source:      j.source,
-		SourceRef:   j.sourceRef,
-		Type:        j.evType,
-		Tags:        j.tags,
-		SnapshotURL: j.snapshotURL,
-		DedupCount:  j.dedupCount,
-		EventID:     j.notification.EventID,
-		DedupKey:    j.dedupKey,
-		Escalated:   j.notification.Escalated,
-		Resolved:    j.notification.Resolved,
-	}, true)
+	var msg bellapi.RenderedMessage
+	if j.rendered != nil {
+		msg = *j.rendered
+	} else {
+		// The merged-occurrence count may have grown after the first event
+		// queued this job (dedup window): prefer the freshest stored count
+		// so the rendered body carries ×N (#114).
+		dedupCount := j.dedupCount
+		if d.store != nil && j.dedupKey != "" {
+			if cnt, err := d.store.LatestEventDedupCount(dctx, j.dedupKey); err == nil && cnt > dedupCount {
+				dedupCount = cnt
+			}
+		}
+		msg = d.renderer.Render(j.notification.Lang, render.Input{
+			Title:       render.StripPrefix(j.notification.Title),
+			Body:        j.notification.Body,
+			Severity:    j.notification.Severity,
+			Source:      j.source,
+			SourceRef:   j.sourceRef,
+			Type:        j.evType,
+			Tags:        j.tags,
+			SnapshotURL: j.snapshotURL,
+			DedupCount:  dedupCount,
+			EventID:     j.notification.EventID,
+			DedupKey:    j.dedupKey,
+			Escalated:   j.notification.Escalated,
+			Resolved:    j.notification.Resolved,
+		}, true)
 
-	// optional AI style rewrite: text only, best-effort. The original
-	// notification is already persisted — the rewrite layer can never
-	// lose it; a rewrite failure sends the template text unchanged.
-	d.mu.Lock()
-	rewriter := d.rewriter
-	d.mu.Unlock()
-	if rewriter != nil {
-		rctx, rcancel := context.WithTimeout(dctx, 15*time.Second)
-		// per-channel rewrite style (#68): look up the channel row's type —
-		// styles match by exact channel name first, then by type.
-		chType := ""
-		if row, known := d.rows[name]; known {
-			chType = row.typ
+		// optional AI style rewrite: text only, best-effort. The original
+		// notification is already persisted — the rewrite layer can never
+		// lose it; a rewrite failure sends the template text unchanged.
+		d.mu.Lock()
+		rewriter := d.rewriter
+		d.mu.Unlock()
+		if rewriter != nil {
+			rctx, rcancel := context.WithTimeout(dctx, 15*time.Second)
+			// per-channel rewrite style (#68): look up the channel row's type —
+			// styles match by exact channel name first, then by type.
+			chType := ""
+			if row, known := d.rows[name]; known {
+				chType = row.typ
+			}
+			if rw, ok := rewriter.Rewrite(rctx, msg, name, chType); ok {
+				rw.SnapshotURL = msg.SnapshotURL
+				rw.Severity = msg.Severity
+				rw.Markdown = msg.Markdown
+				rw.Lang = msg.Lang
+				rw.EventID = msg.EventID
+				rw.DedupKey = msg.DedupKey
+				rw.Resolved = msg.Resolved // structure, not text: never the rewriter's call
+				msg = rw
+			}
+			rcancel()
 		}
-		if rw, ok := rewriter.Rewrite(rctx, msg, name, chType); ok {
-			rw.SnapshotURL = msg.SnapshotURL
-			rw.Severity = msg.Severity
-			rw.Markdown = msg.Markdown
-			rw.Lang = msg.Lang
-			rw.EventID = msg.EventID
-			rw.DedupKey = msg.DedupKey
-			rw.Resolved = msg.Resolved // structure, not text: never the rewriter's call
-			msg = rw
-		}
-		rcancel()
 	}
 
 	// token-bucket pacing: minimum interval = window/burst
@@ -438,8 +520,10 @@ func (d *Dispatcher) deliver(key string, j job) {
 		if err == nil {
 			d.audit(&j, attempt, 200, "sent", nil)
 			d.markHealth(key, name, subscriber, true)
+			d.recordResult(&j, "sent")
 			span.SetAttributes(attribute.String("bell.channel.result", "sent"), attribute.Int("bell.channel.attempts", attempt))
 			d.publishDelivery(j, "sent")
+			finish(nil)
 			return
 		}
 		lastErr = err
@@ -453,12 +537,14 @@ func (d *Dispatcher) deliver(key string, j job) {
 		break
 	}
 	d.markHealth(key, name, subscriber, false)
+	d.recordResult(&j, "failed")
 	span.SetAttributes(attribute.String("bell.channel.result", "failed"), attribute.Int("bell.channel.attempts", maxAttempts))
 	span.SetStatus(codes.Error, "delivery failed")
 	span.RecordError(lastErr)
 	d.publishDelivery(j, "failed")
 	d.logger.ErrorContext(dctx, "delivery failed", "channel", name, "subscription_id", j.subscription,
 		"notification_id", j.notification.ID, "err", lastErr)
+	finish(lastErr)
 }
 
 // sleep waits for dur unless the dispatcher is closing; false means abort.

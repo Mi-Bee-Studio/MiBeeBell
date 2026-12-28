@@ -296,10 +296,19 @@ func runServe(args []string) int {
 				}
 			}
 		},
+		// Settle the per-subscriber fan-out ledger: queued rows become
+		// sent/failed only when the dispatcher reaches a terminal outcome.
+		OnDeliveryResult: func(notificationID string, subscriptionID int64, outcome string) {
+			cctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			if err := db.UpdateRecipientOutcome(cctx, notificationID, subscriptionID, outcome); err != nil {
+				logger.Warn("subscription ledger settle failed", "notification_id", notificationID, "subscription_id", subscriptionID, "err", err)
+			}
+		},
 	})
 	if meshNode != nil {
-		gate := meshNode
-		disp.SetClaimGate(gate.CanDeliver, gate.Claim)
+		// atomic check-and-take lease: no check-then-claim window (#115)
+		disp.SetClaimGate(meshNode.TryClaim, nil)
 	}
 	if err := disp.Reload(ctx); err != nil {
 		logger.Error("channels load", "err", err)
@@ -317,13 +326,14 @@ func runServe(args []string) int {
 			logger.Warn("subscription timezone invalid, falling back to local", "tz", tz)
 		}
 	}
-	subsSvc := subscription.New(subscription.Config{DB: db, Logger: logger, Location: subLoc, Lang: cfg.Render.DefaultLang})
+	subsSvc := subscription.New(subscription.Config{DB: db, Logger: logger, Location: subLoc, Lang: cfg.Render.DefaultLang, Dispatcher: disp})
 	if err := subsSvc.Reload(ctx); err != nil {
 		logger.Error("subscriptions load", "err", err)
 		return 1
 	}
 	if meshNode != nil {
-		subsSvc.SetClaimGate(meshNode.CanDeliver, meshNode.Claim)
+		// TryClaim acquires and broadcasts in one step (no separate claim)
+		subsSvc.SetClaimGate(meshNode.TryClaim, nil)
 	}
 	subsDone := make(chan struct{})
 	go func() {
@@ -427,9 +437,16 @@ func runServe(args []string) int {
 		// channels resolve by it later, the mesh claim gate needs it) and
 		// source/snapshot context; a purged event degrades to none
 		ev, err := db.GetEvent(fctx, n.EventID)
-		if err != nil {
-			logger.Warn("escalation event missing, dispatching without event context", "event_id", n.EventID, "err", err)
-			ev = nil
+		if err != nil || ev == nil {
+			logger.Warn("escalation event missing, dispatching with ledger/notification context", "event_id", n.EventID, "err", err)
+			// The event may have been pruned by retention: carry the
+			// escalation's dedup key and the notification's source context
+			// forward so @-subscription expansion and incident close still
+			// have what they need (never a nil ev downstream).
+			ev = &bellapi.Event{
+				ID: n.EventID, DedupKey: e.DedupKey,
+				Source: n.Source, SourceRef: n.SourceRef,
+			}
 		}
 		// escalate_to entries may name a subscription with @ — the person
 		// is paged at their own destination, quiet hours bypassed
@@ -665,7 +682,6 @@ func runServe(args []string) int {
 		tokReg.ReplaceEntries(entries)
 		logger.Info("ingest tokens loaded", "count", len(entries))
 	}
-	mux.Handle("/api/ingest/webhook/", webhook.New(tokReg, bus, node))
 	// Universal hook entry: /hook/{token} feature-detects the payload
 	// shape (Bell envelope, Alertmanager, Grafana, PagerDuty, ntfy/Gotify,
 	// Bark, feishu/wecom/dingtalk robots) and answers in that protocol's

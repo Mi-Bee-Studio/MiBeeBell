@@ -215,6 +215,18 @@ func (h *Handler) post(w http.ResponseWriter, r *http.Request, token string, ent
 		h.rejectDisabled(w, proto)
 		return
 	}
+	// Signature-mode guard for the one shared WeCom/DingTalk text shape:
+	// when the token carries a BotSecret AND accepts DingTalk, an unsigned
+	// ambiguous payload must not fall back to WeCom (which has no signature
+	// mechanism) and bypass DingTalk's VerifySign. Signed requests are
+	// already detected as DingTalk decisively (timestamp+sign query) and go
+	// through normal verification below.
+	if entry.BotSecret != "" && v.fallback != "" && entry.Accepts(protocol.DingTalk) {
+		metrics.IngestRejected.WithLabelValues("signature_required").Inc()
+		httpx.Error(w, http.StatusBadRequest, "signature_required",
+			"this token has a bot_secret: signed requests are required for the shared msgtype text/markdown payload")
+		return
+	}
 
 	source := h.sourceFor(entry, proto)
 	switch proto {
@@ -338,7 +350,12 @@ func detect(keys map[string]json.RawMessage, r *http.Request) verdict {
 	if len(keys) == 0 {
 		return verdict{}
 	}
+	// PagerDuty Events v2: triggers carry routing_key, while resolve /
+	// acknowledge payloads carry only dedup_key + event_action (#113).
 	if _, ok := keys["routing_key"]; ok {
+		return verdict{proto: protocol.PagerDuty}
+	}
+	if _, ok := keys["event_action"]; ok {
 		return verdict{proto: protocol.PagerDuty}
 	}
 	if _, ok := keys["msg_type"]; ok {

@@ -212,10 +212,13 @@ func (p *Poller) pollFrom(src mailSource) error {
 		if m.Envelope == nil || len(m.BodySection) < 2 {
 			continue
 		}
-		// handleMail filters (from_allowlist / to_match) internally; every
-		// fetched mail is marked \Seen so it stops re-polling either way
-		p.handleMail(m)
-		handled.AddNum(m.SeqNum)
+		// handleMail filters (from_allowlist / to_match) internally; a
+		// filtered mail is done and marked \Seen. A mail whose event could
+		// not be accepted (bounded bus full) stays unseen and is retried on
+		// the next poll — never silently lost (#115).
+		if p.handleMail(m) {
+			handled.AddNum(m.SeqNum)
+		}
 	}
 	if p.MarkSeen() && len(handled) > 0 {
 		if err := src.markSeen(handled); err != nil {
@@ -225,12 +228,24 @@ func (p *Poller) pollFrom(src mailSource) error {
 	return nil
 }
 
+// publish hands ev to the bus and reports whether it was accepted. A real
+// bounded bus implements TryPublish and refuses instead of silently dropping;
+// plain test publishers are treated as accepted.
+func (p *Poller) publish(ev *bellapi.Event) bool {
+	if tp, ok := p.bus.(interface{ TryPublish(*bellapi.Event) bool }); ok {
+		return tp.TryPublish(ev)
+	}
+	p.bus.Publish(ev)
+	return true
+}
+
 // handleMail filters and converts one fetched mail into an event on the
-// bus. Filtered mails publish nothing (pollOnce still marks them \Seen).
-func (p *Poller) handleMail(m *imapclient.FetchMessageBuffer) {
+// bus. It reports whether the mail is settled (filtered or accepted) — false
+// means the event was refused and the mail must stay unseen for a retry.
+func (p *Poller) handleMail(m *imapclient.FetchMessageBuffer) bool {
 	env := m.Envelope
 	if !p.matches(env) {
-		return
+		return true
 	}
 	from := firstAddress(env.From)
 	title := decodeSubject(env.Subject)
@@ -255,8 +270,12 @@ func (p *Poller) handleMail(m *imapclient.FetchMessageBuffer) {
 	if env.MessageID != "" {
 		ev.DedupKey = "email:" + env.MessageID // re-poll / server-side redelivery never doubles
 	}
-	p.bus.Publish(ev)
+	if !p.publish(ev) {
+		p.logger.Warn("email ingest: event bus full, leaving mail unseen for retry", "from", from, "subject", title)
+		return false
+	}
 	p.logger.Info("email ingest: alert published", "from", from, "subject", title, "severity", sev)
+	return true
 }
 
 // matches applies from_allowlist and to_match (both empty = accept all).

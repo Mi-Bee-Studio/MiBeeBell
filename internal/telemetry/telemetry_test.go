@@ -65,7 +65,7 @@ func TestHTTPMiddlewareExtractsAndInjects(t *testing.T) {
 
 	// an upstream "caller" trace to inherit
 	ctx, parent := otel.Tracer("caller").Start(context.Background(), "caller-span")
-	req := httptest.NewRequest(http.MethodPost, "/api/ingest/webhook/x", nil)
+	req := httptest.NewRequest(http.MethodPost, "/hook/x", nil)
 	otel.GetTextMapPropagator().Inject(ctx, propagation.HeaderCarrier(req.Header))
 	parent.End()
 
@@ -152,7 +152,7 @@ func TestHTTPMiddlewareRedactsIngestToken(t *testing.T) {
 	h := HTTPMiddleware("test", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusOK)
 	}))
-	req := httptest.NewRequest(http.MethodPost, "/api/ingest/webhook/super-secret-tok-42", nil)
+	req := httptest.NewRequest(http.MethodPost, "/hook/super-secret-tok-42", nil)
 	h.ServeHTTP(httptest.NewRecorder(), req)
 
 	spans := rec.Ended()
@@ -165,6 +165,6 @@ func TestHTTPMiddlewareRedactsIngestToken(t *testing.T) {
 		}
 		all.WriteString(kv.Value.AsString())
 	}
-	assert.Equal(t, "/api/ingest/webhook/***", path)
+	assert.Equal(t, "/hook/***", path)
 	assert.NotContains(t, all.String(), "super-secret-tok-42")
 }

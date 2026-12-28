@@ -8,7 +8,7 @@ import (
 )
 
 // IngestToken is one webhook ingest credential (ADR-034): external systems
-// POST /api/ingest/webhook/{token}; default_source tags the resulting events.
+// /hook/{token}; default_source tags the resulting events.
 // Tokens live in the DB (web-managed, hot-reload); the yaml list only seeds
 // this table on first boot.
 type IngestToken struct {
@@ -24,8 +24,8 @@ type IngestToken struct {
 	// Protocols lists the protocols the universal /hook/{token} entry
 	// accepts for this credential (migration 014): webhook (the MiBee
 	// internal envelope), alertmanager, grafana, pagerduty, simple, bark,
-	// feishu, wecom, dingtalk. Stored as a JSON array; an empty stored
-	// value decodes to nil and is read back as "legacy = every protocol".
+	// feishu, wecom, dingtalk. Stored as a JSON array and always explicit:
+	// an empty set accepts nothing (fail-closed; there is no "all" default).
 	Protocols []string
 	// HeartbeatTimeoutS > 0 enables the dead man's switch on this token:
 	// the source must POST /api/ingest/heartbeat/{token} within this many
@@ -47,9 +47,9 @@ func encodeProtocols(protocols []string) string {
 	return string(b)
 }
 
-// decodeProtocols parses the protocols column; a zero value (never written
-// by the API, but possible from hand-edited rows) decodes to nil, which the
-// ingest layer reads as "legacy = every protocol".
+// decodeProtocols parses the protocols column; a zero/corrupt value
+// decodes to nil (empty set) — the ingest layer fails closed and accepts no
+// protocol for such a row.
 func decodeProtocols(raw string) []string {
 	if raw == "" {
 		return nil

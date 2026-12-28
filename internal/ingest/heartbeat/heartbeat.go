@@ -120,12 +120,35 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if recovered {
-		if w, err := h.db.GetHeartbeatWatch(ctx, tok.ID); err == nil && w != nil {
-			h.bus.Publish(heartbeat.ResolvedEvent(*w, h.now(), h.node))
+		watch, werr := h.db.GetHeartbeatWatch(ctx, tok.ID)
+		if werr == nil && watch != nil {
+			// Only confirm the recovered state when the paired resolved
+			// event is actually enqueued; a refused publish restores the
+			// alerted state so the source's next beat retries the all-clear
+			// instead of losing it (#115).
+			if !reliablePublish(h.bus, heartbeat.ResolvedEvent(*watch, h.now(), h.node)) {
+				if rerr := h.db.SetHeartbeatState(ctx, tok.ID, store.HeartbeatAlerted); rerr != nil {
+					httpx.Error(w, http.StatusInternalServerError, "db", rerr.Error())
+					return
+				}
+				w.Header().Set("Retry-After", "2")
+				httpx.Error(w, http.StatusServiceUnavailable, "busy", "event bus full, retry beat")
+				return
+			}
 		}
 	}
 	httpx.JSON(w, http.StatusOK, map[string]any{
 		"status": "ok", "source": tok.DefaultSource,
 		"timeout_s": tok.HeartbeatTimeoutS, "recovered": recovered,
 	})
+}
+
+// reliablePublish mirrors heartbeat.reliablePublish: the bounded bus's
+// TryPublish reports refusal instead of evicting an older event.
+func reliablePublish(p Publisher, ev *bellapi.Event) bool {
+	if tp, ok := p.(interface{ TryPublish(*bellapi.Event) bool }); ok {
+		return tp.TryPublish(ev)
+	}
+	p.Publish(ev)
+	return true
 }

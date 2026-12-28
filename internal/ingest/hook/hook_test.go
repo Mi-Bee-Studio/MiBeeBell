@@ -477,3 +477,84 @@ func TestRobotEventAndPayloadErrWhiteBox(t *testing.T) {
 type assertNotPayload struct{}
 
 func (assertNotPayload) Error() string { return "plain error" }
+
+// #113: PagerDuty resolve/acknowledge payloads only carry dedup_key +
+// event_action (no routing_key) and must still be detected as PD, subject
+// to the token's protocol gate.
+func TestPagerDutyResolveWithoutRoutingKey(t *testing.T) {
+	h, rec := newHook(t)
+	w := hookReq(h, http.MethodPost, "/hook/tok-all",
+		`{"dedup_key":"db-90","event_action":"resolve"}`)
+	require.Equal(t, http.StatusAccepted, w.Code)
+	resp := bodyMap(t, w)
+	assert.Equal(t, "success", resp["status"])
+	assert.Equal(t, "db-90", resp["dedup_key"])
+	ev := rec.last()
+	require.NotNil(t, ev)
+	assert.Equal(t, "pagerduty", ev.Source)
+	assert.True(t, ev.IsResolved())
+	assert.Equal(t, "pagerduty/db-90", ev.DedupKey)
+
+	// still gated: a webhook-only token rejects the PD resolve shape
+	w = hookReq(h, http.MethodPost, "/hook/tok-web", `{"dedup_key":"db-90","event_action":"resolve"}`)
+	require.Equal(t, http.StatusForbidden, w.Code)
+	assert.Equal(t, "protocol_disabled", bodyMap(t, w)["error"].(map[string]any)["code"])
+}
+
+// #113: a token carrying a BotSecret must not let an unsigned ambiguous
+// WeCom/DingTalk text payload fall back to WeCom and bypass DingTalk's
+// VerifySign. Signed requests still verify and pass.
+func TestBotSecretRejectsUnsignedAmbiguousRobotPayload(t *testing.T) {
+	reg := webhook.NewRegistry()
+	reg.AddFullEntry("tok-bot", webhook.Entry{
+		Source: "ops", Protocols: []string{protocol.Webhook, protocol.WeCom, protocol.DingTalk},
+		BotSecret: "sec-ding",
+	})
+	rec := &recorder{}
+	h := New(reg, rec, "n")
+
+	payload := `{"msgtype":"text","text":{"content":"hi"}}`
+	w := hookReq(h, http.MethodPost, "/hook/tok-bot", payload)
+	require.Equal(t, http.StatusBadRequest, w.Code)
+	assert.Equal(t, "signature_required", bodyMap(t, w)["error"].(map[string]any)["code"])
+	assert.Nil(t, rec.last(), "unsigned ambiguous payload must not publish")
+
+	// signed DingTalk request goes through normal verification
+	ts := time.Now().UnixMilli()
+	q := url.Values{}
+	q.Set("timestamp", itoa(ts))
+	q.Set("sign", signDingTalk("sec-ding", itoa(ts)))
+	w = hookReq(h, http.MethodPost, "/hook/tok-bot?"+q.Encode(), payload)
+	require.Equal(t, http.StatusOK, w.Code)
+	assert.EqualValues(t, 0, bodyMap(t, w)["errcode"])
+	ev := rec.last()
+	require.NotNil(t, ev)
+	assert.Equal(t, "ops", ev.Source)
+	assert.NotContains(t, ev.Tags, "compat.ambiguous", "decided by signature query params")
+}
+
+// #113: ntfy header-mode numeric priority strings ("5") parse correctly and
+// X-Tags severity words take the same precedence as the JSON form.
+func TestNtfyHeaderPriorityNumericAndTagsSeverity(t *testing.T) {
+	h, rec := newHook(t)
+	post := func(headers map[string]string) *bellapi.Event {
+		req := httptest.NewRequest(http.MethodPost, "/hook/tok-all", strings.NewReader("body"))
+		for k, v := range headers {
+			req.Header.Set(k, v)
+		}
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, req)
+		require.Equal(t, http.StatusAccepted, w.Code)
+		return rec.last()
+	}
+	ev := post(map[string]string{"X-Title": "p5", "X-Priority": "5"})
+	require.NotNil(t, ev)
+	assert.Equal(t, bellapi.SeverityWarning, ev.Severity, "ntfy 4/5 numeric string → warning (not degraded to info)")
+	ev = post(map[string]string{"X-Title": "p4", "X-Priority": "4"})
+	assert.Equal(t, bellapi.SeverityWarning, ev.Severity)
+
+	ev = post(map[string]string{"X-Title": "tagsev", "X-Tags": "warning,fire", "X-Priority": "1"})
+	assert.Equal(t, bellapi.SeverityWarning, ev.Severity, "severity word in X-Tags wins over priority")
+	assert.Contains(t, ev.Tags, "tag_warning")
+	assert.Contains(t, ev.Tags, "tag_fire")
+}

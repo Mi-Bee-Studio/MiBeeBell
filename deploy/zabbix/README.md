@@ -14,7 +14,7 @@
 
      | Name | Value |
      |---|---|
-     | bellUrl | `http://<bell>:9080/api/ingest/webhook/<token>` |
+     | bellUrl | `http://<bell>:9080/hook/<token>` |
      | zbxEventId | `{EVENT.ID}` |
      | zbxTriggerId | `{TRIGGER.ID}` |
      | zbxEventSeverity | `{TRIGGER.SEVERITY}` |

@@ -54,6 +54,22 @@ func (b *Bus) Publish(ev *bellapi.Event) {
 	b.notEmpty.Signal()
 }
 
+// TryPublish appends ev only when there is room: unlike Publish it never
+// evicts an older event and reports false when the bus is full or closed.
+// Callers that must not lose a state transition (email \Seen, heartbeat
+// state) use it to keep their pending state untouched and retry later.
+func (b *Bus) TryPublish(ev *bellapi.Event) bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.closed || b.count == len(b.buf) {
+		return false
+	}
+	b.buf[(b.head+b.count)%len(b.buf)] = ev
+	b.count++
+	b.notEmpty.Signal()
+	return true
+}
+
 // Dropped reports how many events were dropped since startup.
 func (b *Bus) Dropped() int64 { return b.dropped.Load() }
 

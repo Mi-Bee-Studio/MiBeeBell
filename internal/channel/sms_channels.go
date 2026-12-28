@@ -127,8 +127,8 @@ func (a *aliyunSMS) Send(ctx context.Context, msg bellapi.RenderedMessage) error
 	if msg.Resolved {
 		content = "【已恢复】" + msg.Title
 	}
-	if len(content) > 500 {
-		content = content[:500] + "…"
+	if len([]rune(content)) > 500 {
+		content = runeTruncate(content, 499) + "…" // rune-safe: never split a UTF-8 sequence
 	}
 	tplParam, err := json.Marshal(map[string]string{a.contentVar: content})
 	if err != nil {

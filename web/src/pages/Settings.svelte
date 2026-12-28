@@ -256,7 +256,6 @@
   // ── ingest URLs: the addresses pasted into senders ─────────
   // One universal hook URL decodes every enabled protocol.
   function hookUrlOf(token) { return `${appBase()}hook/${encodeURIComponent(token)}`; }
-  function internalUrlOf(token) { return `${appBase()}api/ingest/webhook/${encodeURIComponent(token)}`; }
   function heartbeatUrlOf(token) { return `${appBase()}api/ingest/heartbeat/${encodeURIComponent(token)}`; }
   // navigator.clipboard exists only in secure contexts — the typical
   // self-hosted deployment is plain http, where the optional chain used to
@@ -776,10 +775,6 @@
       — <span style="word-break:break-all">{t(lang, 'hookUrlHint')}</span>
     </p>
     {@render urlRow(t(lang, 'hookUrl'), hookUrlOf(r.token))}
-    {#if r.protocols.includes('webhook')}
-      <p class="hint" style="margin:8px 0 0"><Icon name="key" size={12} /> {t(lang, 'internalUrl')} — <span>{t(lang, 'internalUrlHint')}</span></p>
-      {@render urlRow(t(lang, 'internalUrl'), internalUrlOf(r.token))}
-    {/if}
     {#if r.heartbeat}
       {@render urlRow('heartbeat', heartbeatUrlOf(r.token))}
     {/if}

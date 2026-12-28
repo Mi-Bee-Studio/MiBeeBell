@@ -250,8 +250,8 @@ func (s *State) eventsSince(window time.Duration) []*bellapi.Event {
 	defer s.mu.Unlock()
 	var out []*bellapi.Event
 	for i := len(s.events) - 1; i >= 0; i-- {
-		if now.Sub(s.events[i].FiredAt) > window {
-			break
+		if now.Sub(arrival(s.events[i])) > window {
+			continue
 		}
 		out = append(out, s.events[i])
 	}

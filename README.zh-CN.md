@@ -86,7 +86,7 @@ curl http://127.0.0.1:9080/healthz
 ## 快速验证（v0.1 设计目标）
 
 ```bash
-curl -X POST "http://192.0.2.10:9080/api/ingest/webhook/steward-xxxx" \
+curl -X POST "http://192.0.2.10:9080/hook/steward-xxxx" \
   -H "Content-Type: application/json" \
   -d '{"type":"device_lost","severity":"warning","title":"客厅摄像头离线",
        "body":"NVR-01 已失联 10 分钟","source_ref":"cam-livingroom"}'
