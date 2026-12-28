@@ -559,16 +559,6 @@ func runServe(args []string) int {
 	}
 
 	// Pipeline runner
-	// ADR-036: the pipeline gates ask the tier-1 decision backend (the same
-	// instance the enrich layer uses) — nil when AI is off, which leaves the
-	// gates armed but permanently fail-open (audited as errors).
-	var gateTierOne bellapi.Analyzer
-	for _, a := range analyzers {
-		if a.Tier() == 1 {
-			gateTierOne = a
-			break
-		}
-	}
 	// Per-event pipeline ceiling = base 5s + declared analyzer timeouts
 	// (pipeline.Budget) — a cloud L2 analyzer legitimately taking 10-30s
 	// must not be clamped. It bounds every run: bus events (sink below) and
@@ -607,10 +597,6 @@ func runServe(args []string) int {
 			},
 		},
 		PreRoute: preChain, PostRoute: postChain, PreDispatch: preDispatch,
-		Gates:        cfg.AI.Gates,
-		GateAnalyzer: gateTierOne,
-		GateMinConf:  cfg.AI.Gates.MinConfidence,
-		GateHub:      hub,
 		OnNotify: func(nctx context.Context, n *store.Notification, ev *bellapi.Event, rl *rule.Rule) {
 			metrics.NotificationsTotal.WithLabelValues(n.Severity).Inc()
 			hub.Publish("notification", n)
@@ -780,6 +766,7 @@ func runServe(args []string) int {
 			BaseCfg:  &cfg,
 			CfgPath:  *configPath,
 			Identity: bellIdentity,
+			Outcomes: runner.RecentOutcomes,
 			FederationSites: func() ([]config.FederationSite, []federation.SiteStatus) {
 				if fedPusher == nil {
 					return nil, nil

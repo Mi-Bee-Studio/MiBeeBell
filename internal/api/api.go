@@ -56,6 +56,7 @@ type Handler struct {
 	// outbound push hook a federated silence save/delete triggers.
 	federationSitesFn  func() ([]config.FederationSite, []federation.SiteStatus)
 	onSilenceFederated func(op string, s store.Silence)
+	outcomesFn         func() []pipeline.Outcome // recent pipeline verdicts (setup self-test diagnosis, #108)
 }
 
 // Config assembles the handler.
@@ -78,6 +79,7 @@ type Config struct {
 	Identity           *discovery.Identity                                       // /.well-known/mibee-service payload; nil = endpoint absent (404, App falls back to fingerprints)
 	FederationSites    func() ([]config.FederationSite, []federation.SiteStatus) // site registry + push statuses (aggregator; nil = sites endpoint reports none)
 	OnSilenceFederated func(op string, s store.Silence)                          // outbound push hook for federated silences
+	Outcomes           func() []pipeline.Outcome                                 // recent pipeline outcomes (#108)
 }
 
 // New builds the handler.
@@ -86,7 +88,8 @@ func New(cfg Config) *Handler {
 		onReload: cfg.OnReload, onSilenceChange: cfg.OnSilenceChange, meshStatusFn: cfg.MeshStatus,
 		aiStatusFn: cfg.AIStatus, aiQueryFn: cfg.AIQuery, querySessions: cfg.QuerySessions, aiCorrelateFn: cfg.AICorrelate, ingestTokensReg: cfg.IngestTokens,
 		baseCfg: cfg.BaseCfg, cfgPath: cfg.CfgPath, loginLimiter: newLoginLimiter(), digestTick: cfg.DigestTick,
-		identity: cfg.Identity, federationSitesFn: cfg.FederationSites, onSilenceFederated: cfg.OnSilenceFederated}
+		identity: cfg.Identity, federationSitesFn: cfg.FederationSites, onSilenceFederated: cfg.OnSilenceFederated,
+		outcomesFn: cfg.Outcomes}
 }
 
 // Register mounts everything under mux.
@@ -130,6 +133,8 @@ func (h *Handler) Register(mux *http.ServeMux) {
 	mux.HandleFunc("/api/v1/ingest-tokens/", h.authed(h.ingestTokens))
 	mux.HandleFunc("/api/v1/mesh", h.authed(h.meshStatus))
 	mux.HandleFunc("/api/v1/federation/sites", h.authed(h.federationSites))
+	mux.HandleFunc("/api/v1/setup/status", h.authed(h.setupStatusAPI))
+	mux.HandleFunc("/api/v1/setup/diagnose", h.authed(h.setupDiagnose))
 	mux.HandleFunc("/api/ingest/federation/silence", h.federationSilencePush)
 	mux.HandleFunc("/api/stream", h.stream)
 	// Ecosystem identity endpoint (LAN discovery contract): unauthenticated and
@@ -414,8 +419,13 @@ func (h *Handler) listNotifications(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]any{"notifications": ns})
 		return
 	}
+	sev := strings.TrimSpace(q.Get("severity"))
+	if sev != "" && bellapi.SeverityRank(sev) == 0 {
+		writeErr(w, http.StatusBadRequest, "bad_severity", "severity must be info|warning|error|critical")
+		return
+	}
 	ns, err := h.db.ListNotifications(r.Context(), store.NotificationFilter{
-		Since: parseMS(q.Get("since")), Limit: limit,
+		Since: parseMS(q.Get("since")), Limit: limit, Severity: sev,
 		UnreadOnly: q.Get("unread") == "1" || q.Get("unread") == "true",
 	})
 	if err != nil {
@@ -470,6 +480,32 @@ func (h *Handler) deliveryStats(w http.ResponseWriter, r *http.Request) {
 
 // ── rules CRUD ─────────────────────────────────────────────────────────
 
+// decodeRuleWrite decodes a rule body and reports whether NotifyResolved was
+// explicitly provided (pointer) so omission can default to true (ADR-017)
+// while an explicit false is honored — v0.3 stopped force-overwriting it.
+func decodeRuleWrite(w http.ResponseWriter, r *http.Request) (*rule.Rule, *bool, bool) {
+	body, err := io.ReadAll(io.LimitReader(r.Body, 1<<20))
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, "read_body", err.Error())
+		return nil, nil, false
+	}
+	var rl rule.Rule
+	if err := json.Unmarshal(body, &rl); err != nil {
+		writeErr(w, http.StatusBadRequest, "bad_json", err.Error())
+		return nil, nil, false
+	}
+	var meta struct {
+		Pascal *bool `json:"NotifyResolved"`
+		Snake  *bool `json:"notify_resolved"`
+	}
+	_ = json.Unmarshal(body, &meta)
+	ptr := meta.Pascal
+	if ptr == nil {
+		ptr = meta.Snake
+	}
+	return &rl, ptr, true
+}
+
 func (h *Handler) rules(w http.ResponseWriter, r *http.Request) {
 	switch r.Method {
 	case http.MethodGet:
@@ -480,10 +516,11 @@ func (h *Handler) rules(w http.ResponseWriter, r *http.Request) {
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"rules": rs})
 	case http.MethodPost:
-		var rl rule.Rule
-		if !decodeBody(w, r, &rl) {
+		rlp, nr, ok := decodeRuleWrite(w, r)
+		if !ok {
 			return
 		}
+		rl := *rlp
 		if rl.Name == "" || len(rl.Channels) == 0 {
 			writeErr(w, http.StatusBadRequest, "missing", "name and channels required")
 			return
@@ -492,8 +529,15 @@ func (h *Handler) rules(w http.ResponseWriter, r *http.Request) {
 			writeMatchErr(w, err)
 			return
 		}
+		if !h.validateRuleChannelRefs(w, r.Context(), &rl) {
+			return
+		}
 		rl.Enabled = true
-		rl.NotifyResolved = true
+		if nr != nil {
+			rl.NotifyResolved = *nr
+		} else {
+			rl.NotifyResolved = true // ADR-017 default
+		}
 		if err := h.db.InsertRule(r.Context(), &rl); err != nil {
 			writeErr(w, http.StatusInternalServerError, "db", err.Error())
 			return
@@ -513,15 +557,24 @@ func (h *Handler) rulesByID(w http.ResponseWriter, r *http.Request) {
 	}
 	switch r.Method {
 	case http.MethodPut:
-		var rl rule.Rule
-		if !decodeBody(w, r, &rl) {
+		rlp, nr, ok := decodeRuleWrite(w, r)
+		if !ok {
 			return
 		}
+		rl := *rlp
 		if err := rl.Match.Validate(); err != nil {
 			writeMatchErr(w, err)
 			return
 		}
+		if !h.validateRuleChannelRefs(w, r.Context(), &rl) {
+			return
+		}
 		rl.ID = id
+		if nr != nil {
+			rl.NotifyResolved = *nr
+		} else {
+			rl.NotifyResolved = true
+		}
 		if err := h.db.UpdateRule(r.Context(), &rl); err != nil {
 			statusAndWrite(w, err)
 			return
@@ -591,6 +644,90 @@ func mergeMaskedConfig(stored, incoming string) string {
 // leak back in plaintext (user/devices/accounts_json included).
 func maskConfig(cfgJSON string) string { return secret.MaskConfig(cfgJSON) }
 
+// validateChannelMode normalizes and validates a channel write against the
+// v0.3 mode contract (#111): broadcast channels require every recipient
+// field of their type (creation-time validation; rules/digest/health-check
+// only accept broadcast); template channels are subscription-only and may
+// leave recipient fields empty (subscriber overrides supply them). An empty
+// incoming mode keeps the stored mode on PUT (existingMode) and defaults to
+// broadcast on create. Answers 400 itself on failure.
+func (h *Handler) validateChannelMode(w http.ResponseWriter, c *store.Channel, existingMode string) bool {
+	mode := strings.TrimSpace(c.Mode)
+	if mode == "" {
+		if existingMode != "" {
+			mode = existingMode
+		} else {
+			mode = store.ChannelModeBroadcast
+		}
+	}
+	if mode != store.ChannelModeBroadcast && mode != store.ChannelModeTemplate {
+		writeErr(w, http.StatusBadRequest, "bad_mode", "mode must be broadcast or template")
+		return false
+	}
+	var cfg map[string]string
+	if strings.TrimSpace(c.ConfigJSON) != "" {
+		if err := json.Unmarshal([]byte(c.ConfigJSON), &cfg); err != nil {
+			writeErr(w, http.StatusBadRequest, "bad_config", "ConfigJSON must be a JSON object: "+err.Error())
+			return false
+		}
+	}
+	keys := channel.RecipientKeys(c.Type)
+	if mode == store.ChannelModeTemplate {
+		if len(keys) == 0 {
+			writeErr(w, http.StatusBadRequest, "no_recipient_fields",
+				fmt.Sprintf("channel type %q has no per-person recipient field and cannot be a subscription template", c.Type))
+			return false
+		}
+	} else {
+		for _, k := range keys {
+			if strings.TrimSpace(cfg[k]) == "" {
+				writeErr(w, http.StatusBadRequest, "recipient_required",
+					fmt.Sprintf("broadcast channel %q requires recipient field %q (or create it as mode=template for per-person subscriptions)", c.Type, k))
+				return false
+			}
+		}
+	}
+	c.Mode = mode
+	return true
+}
+
+// validateRuleChannelRefs rejects rules/escalations pointing at template
+// channels (those are per-person subscription destinations only). Unknown
+// names stay allowed (a rule may reference a not-yet-created channel).
+func (h *Handler) validateRuleChannelRefs(w http.ResponseWriter, ctx context.Context, rl *rule.Rule) bool {
+	chs, err := h.db.ListChannels(ctx)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "db", err.Error())
+		return false
+	}
+	modes := make(map[string]string, len(chs))
+	for _, c := range chs {
+		modes[c.Name] = c.EffectiveMode()
+	}
+	check := func(name string) bool {
+		if modes[name] == store.ChannelModeTemplate {
+			writeErr(w, http.StatusBadRequest, "template_channel",
+				fmt.Sprintf("channel %q is a subscription template and cannot be referenced by rules or escalate_to", name))
+			return false
+		}
+		return true
+	}
+	for _, n := range rl.Channels {
+		if !check(n) {
+			return false
+		}
+	}
+	for _, n := range rl.EscalateTo {
+		if strings.HasPrefix(n, "@") {
+			continue
+		}
+		if !check(n) {
+			return false
+		}
+	}
+	return true
+}
+
 func (h *Handler) channels(w http.ResponseWriter, r *http.Request) {
 	switch r.Method {
 	case http.MethodGet:
@@ -613,6 +750,9 @@ func (h *Handler) channels(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		c.Enabled = true
+		if !h.validateChannelMode(w, &c, "") {
+			return
+		}
 		if err := h.db.InsertChannel(r.Context(), &c); err != nil {
 			writeErr(w, http.StatusInternalServerError, "db", err.Error())
 			return
@@ -653,8 +793,13 @@ func (h *Handler) channelsByID(w http.ResponseWriter, r *http.Request) {
 		// keep-if-masked: reads mask credential-ish values with "***", so an
 		// edit round-trip that did not touch the secret must not destroy the
 		// stored config — substitute stored values back for masked ones.
+		existingMode := ""
 		if existing, err := h.db.GetChannel(r.Context(), id); err == nil {
 			c.ConfigJSON = mergeMaskedConfig(existing.ConfigJSON, c.ConfigJSON)
+			existingMode = existing.Mode
+		}
+		if !h.validateChannelMode(w, &c, existingMode) {
+			return
 		}
 		if err := h.db.UpdateChannel(r.Context(), &c); err != nil {
 			statusAndWrite(w, err)
@@ -692,6 +837,11 @@ func (h *Handler) channelTest(w http.ResponseWriter, r *http.Request, name strin
 	}
 	if row == nil {
 		writeErr(w, http.StatusNotFound, "not_found", "no such channel")
+		return
+	}
+	if row.EffectiveMode() == store.ChannelModeTemplate {
+		writeErr(w, http.StatusBadRequest, "template_channel",
+			"template channels are per-person subscription destinations only — test them via POST /api/v1/subscriptions/{id}/test")
 		return
 	}
 	var cfg map[string]string
@@ -756,13 +906,19 @@ func (h *Handler) silences(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]any{"silences": ss})
 	case http.MethodPost:
 		var req struct {
-			Match    rule.Match `json:"match"`
-			DedupKey string     `json:"dedup_key"`
-			Duration string     `json:"duration"`
-			StartsAt int64      `json:"starts_at"`
-			EndsAt   int64      `json:"ends_at"`
-			Cron     string     `json:"cron"` // daily window "HH:MM-HH:MM", wraps midnight
-			Comment  string     `json:"comment"`
+			Match rule.Match `json:"match"`
+			// Deprecated/removed: the old quick path accepted dedup_key and
+			// silently created a GLOBAL silence. Kept only to reject it with
+			// an explicit error (#121).
+			DedupKey string `json:"dedup_key"`
+			// Global=true creates an explicit catch-all silence window (empty
+			// match); match and global are mutually exclusive.
+			Global   bool   `json:"global"`
+			Duration string `json:"duration"` // with global or as a convenience end = starts + duration
+			StartsAt int64  `json:"starts_at"`
+			EndsAt   int64  `json:"ends_at"`
+			Cron     string `json:"cron"` // daily window "HH:MM-HH:MM", wraps midnight
+			Comment  string `json:"comment"`
 			// Federate pushes this window to the configured federation
 			// sites (aggregator side, M1). Meaningful only when
 			// federation.sites is configured; otherwise the flag is
@@ -772,30 +928,38 @@ func (h *Handler) silences(w http.ResponseWriter, r *http.Request) {
 		if !decodeBody(w, r, &req) {
 			return
 		}
+		if req.DedupKey != "" {
+			writeErr(w, http.StatusBadRequest, "dedup_key_removed",
+				"dedup_key is not a silence target: scope with match (see docs/api.md) or pass global:true for an explicit catch-all silence")
+			return
+		}
 		if err := req.Match.Validate(); err != nil {
 			writeMatchErr(w, err)
 			return
 		}
 		now := time.Now()
 		s := &store.Silence{Match: req.Match, StartsAt: now, Comment: req.Comment, CreatedBy: "admin"}
-		if req.DedupKey != "" && req.Duration != "" {
+		if req.Global {
+			s.Match = rule.Match{} // explicit catch-all
+			if req.Comment == "" {
+				s.Comment = "global silence"
+			}
+		}
+		if req.StartsAt > 0 {
+			s.StartsAt = time.UnixMilli(req.StartsAt)
+		}
+		switch {
+		case req.Duration != "":
 			d, err := time.ParseDuration(req.Duration)
-			if err != nil {
-				writeErr(w, http.StatusBadRequest, "bad_duration", err.Error())
+			if err != nil || d <= 0 {
+				writeErr(w, http.StatusBadRequest, "bad_duration", "duration must be a positive Go duration (e.g. 30m, 1h)")
 				return
 			}
-			s.Match.Tags = nil
-			s.EndsAt = now.Add(d)
-			s.Comment = fmt.Sprintf("quick silence %s (%s)", req.DedupKey, req.Duration)
-		} else {
-			if req.StartsAt > 0 {
-				s.StartsAt = time.UnixMilli(req.StartsAt)
-			}
-			if req.EndsAt > 0 {
-				s.EndsAt = time.UnixMilli(req.EndsAt)
-			} else {
-				s.EndsAt = now.Add(time.Hour)
-			}
+			s.EndsAt = s.StartsAt.Add(d)
+		case req.EndsAt > 0:
+			s.EndsAt = time.UnixMilli(req.EndsAt)
+		default:
+			s.EndsAt = now.Add(time.Hour)
 		}
 		if req.Cron != "" {
 			if err := parseDailyWindowAPI(req.Cron); err != nil {

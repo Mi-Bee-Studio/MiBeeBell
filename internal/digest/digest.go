@@ -208,8 +208,8 @@ func Send(ctx context.Context, rows []store.Channel, names []string, msg bellapi
 	}
 	for _, name := range names {
 		c, ok := byName[name]
-		if !ok || !c.Enabled {
-			continue
+		if !ok || !c.Enabled || c.EffectiveMode() == store.ChannelModeTemplate {
+			continue // template channels are subscription-only destinations
 		}
 		var cfg map[string]string
 		_ = json.Unmarshal([]byte(c.ConfigJSON), &cfg)

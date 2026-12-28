@@ -19,6 +19,72 @@ export function checklistDone(items) {
   return items.every((i) => i.done);
 }
 
+// Maps the server-side setup state (GET /api/v1/setup/status) onto the four
+// checklist items. Completion lives on the server (meta table), not only in
+// localStorage (#108).
+export function checklistFromServer(status = {}) {
+  return [
+    { key: 'channel', done: !!status.channel, route: '/channels' },
+    { key: 'rule', done: !!status.rule, route: '/rules' },
+    { key: 'token', done: !!status.token, route: '/settings' },
+    { key: 'alert', done: !!status.notified, route: '/history' },
+  ];
+}
+
+// Self-test waiting window: 4s + 8s + 13s = 25s (copied into the timeout copy).
+export const TEST_POLL_DELAYS = [4000, 8000, 13000];
+export const TEST_TIMEOUT_SECONDS = 25;
+
+// The seeded default token makes its first appearance in the token list
+// (only the masked value is listed); the wizard's self-test prefers it (or
+// the first token that speaks the MiBee webhook protocol) and reveals the
+// full value through /reveal instead of forcing the user to create a new
+// token on re-entry.
+export function pickTestToken(tokens = []) {
+  if (!Array.isArray(tokens) || tokens.length === 0) return null;
+  const mibee = tokens.find((t) => t.name === 'mibee');
+  if (mibee) return mibee;
+  const webhook = tokens.find((t) => Array.isArray(t.protocols) && (t.protocols.includes('webhook') || t.protocols.length === 0));
+  return webhook ?? tokens[0];
+}
+
+export function findSetupRule(rules = []) {
+  return (rules ?? []).find((r) => r.Name === 'setup-default' || r.name === 'setup-default') ?? null;
+}
+
+// diagnoseText turns GET /api/v1/setup/diagnose into a human explanation of
+// why the setup self-test did not produce a notification (#108): which gate
+// dropped it (silence / cooldown / dedup / persist_filter / routing ...).
+export function diagnoseText(diag, lang = 'zh-CN') {
+  const zh = lang === 'zh-CN';
+  if (!diag || !diag.found) {
+    return zh
+      ? '测试事件尚未进入管道——请检查令牌、/hook 地址与协议是否启用。'
+      : 'The test event never reached the pipeline — check the token, the /hook URL and its enabled protocols.';
+  }
+  const o = diag.outcome ?? diag;
+  switch (o.outcome) {
+    case 'notified':
+      return zh
+        ? `事件已进入通知中心（通知 ${o.notification_id || ''}）——若渠道没收到，请检查渠道配置。`
+        : `The event reached the notification center (notification ${o.notification_id || ''}) — if no channel message arrived, check the channel config.`;
+    case 'dropped':
+      return zh
+        ? `事件被闸门 ${o.gate || '?'} 拦下：${o.reason || '未知原因'}`
+        : `The event was dropped by gate ${o.gate || '?'}: ${o.reason || 'unknown reason'}`;
+    case 'degraded':
+      return zh
+        ? `管道发生降级（${o.reason || 'panic'}），已走降级通知。`
+        : `The pipeline degraded (${o.reason || 'panic'}) and used the degraded notification path.`;
+    case 'stored':
+      return zh
+        ? '事件已入库，但进程重启后不再保留诊断结论；检查规则与静默窗口。'
+        : 'The event is stored, but its verdict did not survive a restart; check rules and silence windows.';
+    default:
+      return zh ? `事件状态：${o.outcome || '未知'}` : `Event state: ${o.outcome || 'unknown'}`;
+  }
+}
+
 // Absolute ingest endpoint for a token. Mirrors api.js's relative fetch
 // base: behind the fnOS gateway the app is served under /app/mibee-bell/,
 // so the document's path prefix is part of the URL external systems need.
@@ -77,7 +143,7 @@ export function wizardRuleBody({ name = 'setup-default', channels = [], severity
     EscalateAfterSeconds: 0,
     EscalateTo: [],
     PersistFilter: 1,
-    NotifyResolved: false,
+    NotifyResolved: true,
     Enabled: true,
     Priority: 100,
   };
@@ -90,13 +156,16 @@ export function wizardChannelBody({ name, type, fields }) {
   for (const [k, v] of Object.entries(fields ?? {})) {
     if (v !== '') cfg[k] = v;
   }
-  return { Name: name, Type: type, Enabled: true, ConfigJSON: JSON.stringify(cfg) };
+  // the wizard only creates broadcast channels (#111)
+  return { Name: name, Type: type, Mode: 'broadcast', Enabled: true, ConfigJSON: JSON.stringify(cfg) };
 }
 
 // Required schema keys still empty/whitespace (drives the save button).
 export function missingChannelFields(schema, fields) {
+  // Wizard channels are broadcast: a recipient field (subLabel) is required
+  // exactly like a schema-required credential field (#111).
   return (schema?.fields ?? [])
-    .filter((f) => f.required && !String(fields?.[f.key] ?? '').trim())
+    .filter((f) => (f.required || !!f.subLabel) && !String(fields?.[f.key] ?? '').trim())
     .map((f) => f.key);
 }
 

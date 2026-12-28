@@ -1,4 +1,4 @@
-# Data Model and Configuration Model (v0.1 design draft)
+# Data Model and Configuration Model (v0.3 current state; historical design notes included)
 
 [中文](../data-model.md) | **English**
 

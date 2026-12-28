@@ -103,5 +103,5 @@ func (d *DB) Migrate(ctx context.Context) error {
 			return fmt.Errorf("commit migration %d: %w", m.version, err)
 		}
 	}
-	return nil
+	return d.backfillChannelModes(ctx)
 }

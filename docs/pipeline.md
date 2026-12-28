@@ -1,4 +1,4 @@
-# 管道设计：四道闸 + L0 算法层（v0.1 设计稿，供评审）
+# 管道设计：四道闸 + L0 算法层（v0.3 现状；内置链含 10+ Processor）
 
 **中文** | [English](en/pipeline.md)
 
@@ -44,7 +44,7 @@ disk_pct > 90
 | 维度 | 设计 |
 |---|---|
 | 匹配器 | `match`（source/type/tags 子集匹配 + 可选 `expr` 条件表达式，同规则语法，见 §1.1）+ 时间窗（`starts_at`~`ends_at`，或 cron 表达式周期窗口，如 `0 2 * * *` 每晚 2-3 点） |
-| 创建途径 | REST API（一键静默：按 dedup_key 生成 1h 静默）、Web UI、通知按钮（v0.2） |
+| 创建途径 | REST API（`match` 作用域静默，或 `global:true` 显式全局静默）、Web UI、通知卡片「静默此类」 |
 | 恢复事件穿透 | `resolved` 事件**不受静默影响**（恢复必须可见，否则静默期结束时会有一波假告警） |
 
 ### 2.2 dedup（去抖聚合）
@@ -112,15 +112,11 @@ flowchart LR
     SIL --> L0["持续N点过滤\n(warning 及以下, 默认 N=3)"]
     L0 --> DEDUP[dedup 去重]
     DEDUP --> COOL[cooldown 冷却]
-    COOL --> AIG["ai_gate_suppress\n(ADR-036, 默认关)"]
-    AIG --> SIM["simagg 相似聚合"]
+    COOL --> SIM["simagg 相似聚合"]
     SIM --> CC["common_cause 共因归并"]
     CC --> DEP["dependency_suppress 依赖抑制"]
     DEP --> ENR["enrich\n(AI 摘要/打标, 失败直通)"]
-    ENR --> AG["ai_gate_aggregate\n(ADR-036, 默认关)"]
-    AG --> DISP["dispatch 分发\n(令牌桶限速 + escalation 挂起)"]
-    AG --> AIGD["ai_gate_dispatch\n(ADR-036, 默认关)"]
-    AIGD --> DISP
+    ENR --> DISP["dispatch 分发\n(令牌桶限速 + escalation 挂起)"]
     DISP --> CH[[渠道]]
 ```
 
@@ -128,7 +124,6 @@ flowchart LR
 
 - **持续 N 点过滤（L0）在规则路由之后**（post-route，取规则的 `persist_filter`），而非链首；`error/critical` 恒直通，warning 及以下同去重键 10 分钟窗口内凑满 N 点才放行；
 - **silence 在路由后重查一次**（pre-route 无 silence；静默窗口匹配带规则的 match 语法）；
-- **AI 管道介入三闸（ADR-036）**：`suppress` 在 post-route 尾部、`aggregate`/`dispatch` 在 pre-dispatch——**默认全部关闭**，开启前必须先跑观察模式（shadow：只记数与审计事件，不实际生效）；关闭时这三个节点零开销直通；
 - EWMA 打标实际在链首（pre-route，进入路由前完成异常频率标记），供后续闸门与 UI 使用。
 
 ## 4. 降级与自愈
@@ -136,7 +131,6 @@ flowchart LR
 - 管道任何 stage panic → recover → 事件按"无管道模式"直发默认渠道组 + 审计事件 `pipeline_degraded`。
 - L1/L2 经 `pkg/bellapi.Analyzer` 中间入口挂在 `enrich` Processor 里：AI 失败/超时/日预算熔断 → 直接走 L0 模板，**事件照发**（三铁律：只增强、不拦截、AI 建议永不抬升 severity）。
 - AI 只降不升 severity；自然语言生成规则需人工确认（不做静默生效）。
-- AI 管道介入闸（ADR-036）独立于 enrich 熔断：每个 action（suppress/aggregate/dispatch）有自己的开关、shadow 模式与统计，闸内分析器失败按 fail-open 处理（放行事件），闸的健康与计数实时暴露在 `GET /api/v1/ai/status` 的 `gates` 节与数据流图节点上。
 
 ## 5. 测试策略（v0.1 验收的一部分）
 

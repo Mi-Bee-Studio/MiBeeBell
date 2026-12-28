@@ -1,10 +1,9 @@
 <script>
   // First-run setup wizard: channel → rule → ingest token → live
-  // end-to-end test alert. Everything it writes goes through the regular
-  // management APIs, so the wizard is just a guided view over them —
-  // every step is skippable and the History checklist card keeps
-  // guiding afterwards (pure step/URL/DTO logic lives in
-  // lib/setupGuide.js and is unit-tested there).
+  // end-to-end self-test alert. Idempotent on re-entry (#108): an existing
+  // setup-default rule is updated instead of duplicated, existing broadcast
+  // channels are preselected, and the seeded default token can drive the
+  // self-test through /reveal without creating another token.
   import { onDestroy } from 'svelte';
   import { api, ingestWebhook, appBase } from '../lib/api.js';
   import { t } from '../lib/i18n.js';
@@ -12,8 +11,9 @@
   import { live } from '../lib/live.js';
   import { channelSchemas, schemaFor, fieldLabel } from '../lib/channelSchema.js';
   import {
-    checklistFrom, ingestUrl, curlFor, testEvent, isTestNotification,
+    checklistFrom, ingestUrl, curlFor, testEvent, testEventRef, isTestNotification,
     wizardRuleBody, wizardChannelBody, missingChannelFields, wizardTokenBody,
+    pickTestToken, findSetupRule, diagnoseText, TEST_POLL_DELAYS,
   } from '../lib/setupGuide.js';
   import Modal from './Modal.svelte';
   import Icon from './Icon.svelte';
@@ -28,6 +28,7 @@
   let channels = $state([]);
   let rules = $state([]);
   let tokens = $state([]);
+  let stateLoaded = false;
 
   // channel step
   let chPicked = $state('');
@@ -36,13 +37,15 @@
   let chSaving = $state(false);
   let chTesting = $state(false);
   let chTest = $state('');        // '' | 'ok' | 'fail:<msg>'
-  let chJustSaved = $state('');   // channel name created this session
+  let chJustSaved = $state('');   // channel name created/used this session
 
   // rule step
   let ruleSev = $state('');
   let rulePicks = $state([]);     // selected channel names
   let ruleSaving = $state(false);
   let ruleJustSaved = $state(false);
+  let existingRule = $state(null);
+  let ruleSnap = $state('');
 
   // token step
   let tokSource = $state('');
@@ -51,8 +54,15 @@
   let tokSaving = $state(false);
   let tokCreated = $state('');    // full token — shown exactly once
   let tokRevealed = $state(null); // {token, protocols} resolved for an existing token
+  let tokSnap = $state('');
   const MULTI_PROTOCOLS = ['webhook', 'alertmanager', 'grafana', 'pagerduty', 'simple', 'bark', 'feishu'];
   const ROBOT_PROTOCOLS = ['wecom', 'dingtalk'];
+
+  function snapRule() { return JSON.stringify([ruleSev, [...rulePicks].sort()]); }
+  function snapTok() { return JSON.stringify([tokSource.trim(), [...tokMulti].sort(), tokRobot]); }
+  function broadcastChannels() {
+    return channels.filter((c) => (c.Mode ?? 'broadcast') !== 'template');
+  }
 
   function toggleWizProto(p) {
     tokMulti = tokMulti.includes(p)
@@ -64,17 +74,19 @@
   // from the JWT-gated reveal endpoint.
   async function wizShowUrls(tk) {
     try {
-      const r = await api.revealIngestToken(tk.id);
+      const r = await api.revealIngestToken(tk.id ?? tk.ID);
       tokRevealed = { token: r.token, protocols: tk.protocols?.length ? tk.protocols : [...MULTI_PROTOCOLS, ...ROBOT_PROTOCOLS] };
     } catch (e) { toast.bad(e.message); }
   }
 
   // finish step: the end-to-end test alert rides the real ingest →
   // pipeline → SSE loop; source_ref joins the event to the returning
-  // notification (SSE preferred, notifications poll as fallback).
+  // notification (SSE preferred, notifications poll as fallback). On a
+  // timeout the diagnosis endpoint names the gate that dropped it (#108).
   let testSeq = 0;
   let testState = $state('');     // '' | sending | waiting | ok | timeout | error
   let testErr = $state('');
+  let testDiag = $state(null);
   let pollTimers = [];
 
   async function loadState() {
@@ -83,6 +95,20 @@
       channels = c.channels ?? [];
       rules = r.rules ?? [];
       tokens = tk.tokens ?? [];
+      if (!stateLoaded) {
+        stateLoaded = true;
+        const sr = findSetupRule(rules);
+        existingRule = sr;
+        if (sr) {
+          ruleSev = sr.Match?.severity_gte ?? '';
+          rulePicks = [...(sr.Channels ?? [])];
+        } else if (rulePicks.length === 0) {
+          const names = broadcastChannels().map((x) => x.Name);
+          if (names.length) rulePicks = names;
+        }
+        ruleSnap = snapRule();
+        tokSnap = snapTok();
+      }
     } catch (e) { toast.bad(e.message); }
   }
   loadState();
@@ -92,6 +118,17 @@
     chName = ty; // default name = the type; untouched form stays "clean"
     chFields = Object.fromEntries((schemaFor(ty)?.fields ?? []).map((f) => [f.key, '']));
     chTest = '';
+    chJustSaved = '';
+  }
+
+  // Re-entry: reuse an existing broadcast channel instead of creating a
+  // duplicate (step 1 becomes a no-op that keeps the channel preselected).
+  function useExistingChannel(name) {
+    chPicked = '';
+    chName = name;
+    chJustSaved = name;
+    chTest = '';
+    if (!rulePicks.includes(name)) rulePicks = [...rulePicks, name];
   }
 
   let chMissing = $derived(missingChannelFields(schemaFor(chPicked), chFields));
@@ -104,6 +141,7 @@
       await api.createChannel(wizardChannelBody({ name, type: chPicked, fields: chFields }));
       chJustSaved = name;
       if (!rulePicks.includes(name)) rulePicks = [...rulePicks, name];
+      ruleSnap = snapRule();
       toast.ok(t(lang, 'channelSaved'));
       await loadState();
       await testChannel(name);
@@ -129,9 +167,19 @@
     if (ruleSaving || !rulePicks.length) return;
     ruleSaving = true;
     try {
-      await api.createRule(wizardRuleBody({ channels: rulePicks, severity: ruleSev }));
+      const body = wizardRuleBody({ channels: rulePicks, severity: ruleSev });
+      const rid = existingRule?.ID ?? existingRule?.id;
+      if (rid) {
+        const upd = await api.updateRule(rid, body);
+        existingRule = { ...body, ID: rid, ...(upd && typeof upd === 'object' ? upd : {}) };
+        toast.ok(t(lang, 'wizRuleUpdated'));
+      } else {
+        const created = await api.createRule(body);
+        existingRule = created ?? body;
+        toast.ok(t(lang, 'ruleSaved'));
+      }
       ruleJustSaved = true;
-      toast.ok(t(lang, 'ruleSaved'));
+      ruleSnap = snapRule();
       await loadState();
     } catch (e) { toast.bad(e.message); }
     finally { ruleSaving = false; }
@@ -145,6 +193,7 @@
       const r = await api.createIngestToken({ ...wizardTokenBody({ source: tokSource }), protocols });
       tokCreated = r.token ?? '';
       tokRevealed = null;
+      tokSnap = snapTok();
       toast.ok(t(lang, 'saved'));
       await loadState();
     } catch (e) { toast.bad(e.message); }
@@ -176,20 +225,44 @@
     else toast.bad(t(lang, 'copyFail'));
   }
 
-  // The test needs the FULL token value — only tokens created in this
-  // session are known unmasked (list responses show ***last4).
-  function canTest() { return !!tokCreated && channels.length > 0 && rules.length > 0; }
+  // Self-test needs any token + a broadcast channel + a rule. An existing
+  // token (the seeded default in a fresh install) is revealed on demand —
+  // no forced re-creation (#108).
+  function testTokenCandidate() { return tokCreated ? null : pickTestToken(tokens); }
+  function canTest() {
+    return !!(tokCreated || testTokenCandidate()) && broadcastChannels().length > 0 && rules.length > 0;
+  }
+  async function resolveTestToken() {
+    if (tokCreated) return tokCreated;
+    const tk = testTokenCandidate();
+    if (!tk) throw new Error(t(lang, 'wizNoToken'));
+    const r = await api.revealIngestToken(tk.id ?? tk.ID);
+    tokRevealed = { token: r.token, protocols: tk.protocols ?? [] };
+    return r.token;
+  }
+  async function diagnoseTest() {
+    try { testDiag = await api.setupDiagnose(testEventRef(testSeq)); } catch { testDiag = null; }
+  }
+  function markTestOk() {
+    if (testState === 'ok') return;
+    testState = 'ok';
+    testDiag = null;
+    api.putSetupStatus({ completed: true }).catch(() => {});
+  }
 
   async function sendTest() {
     if (testState === 'sending' || testState === 'waiting') return;
     testSeq = 1000 + Math.floor(Math.random() * 9000);
     testState = 'sending';
     testErr = '';
+    testDiag = null;
     try {
-      await ingestWebhook(tokCreated, testEvent(testSeq, lang));
+      const token = await resolveTestToken();
+      await ingestWebhook(token, testEvent(testSeq, lang));
     } catch (e) {
       testState = 'error';
       testErr = e.message;
+      diagnoseTest();
       return;
     }
     testState = 'waiting';
@@ -197,18 +270,18 @@
   }
 
   // SSE may be down (fresh tab, gateway hiccup): poll the notifications
-  // list a few times before declaring a timeout.
+  // list a few times (25s total) before declaring a timeout.
   function schedulePoll(i) {
-    const delays = [4000, 8000, 13000];
+    const delays = TEST_POLL_DELAYS;
     if (i >= delays.length) {
-      if (testState === 'waiting') testState = 'timeout';
+      if (testState === 'waiting') { testState = 'timeout'; diagnoseTest(); }
       return;
     }
     pollTimers.push(setTimeout(async () => {
       if (testState !== 'waiting') return;
       try {
         const r = await api.notifications('?limit=20');
-        if ((r.notifications ?? []).some((n) => isTestNotification(n, testSeq))) { testState = 'ok'; return; }
+        if ((r.notifications ?? []).some((n) => isTestNotification(n, testSeq))) { markTestOk(); return; }
       } catch { /* try the next round */ }
       schedulePoll(i + 1);
     }, delays[i]));
@@ -216,7 +289,7 @@
 
   const offLive = live.subscribe((ev) => {
     if (ev.kind === 'notification' && testState === 'waiting' && isTestNotification(ev.data, testSeq)) {
-      testState = 'ok';
+      markTestOk();
     }
   });
   onDestroy(() => { offLive(); pollTimers.forEach(clearTimeout); });
@@ -224,11 +297,17 @@
   function next() { if (step < STEP_KEYS.length - 1) step += 1; }
   function back() { if (step > 0) step -= 1; }
 
-  // Half-filled channel form would be lost on close — route through the
-  // Modal's discard prompt (an untouched form closes silently).
+  // Every step guards unsaved input (channel form, rule selector/channels,
+  // token form) — closing the wizard asks before discarding anything.
   function dirty() {
-    return step === 1 && !!chPicked && !chJustSaved &&
-      (chName.trim() !== chPicked || Object.values(chFields).some((v) => v !== ''));
+    if (step === 1) {
+      if (!chPicked) return false;
+      if (chJustSaved) return false;
+      return chName.trim() !== chPicked || Object.values(chFields).some((v) => v !== '');
+    }
+    if (step === 2) return snapRule() !== ruleSnap;
+    if (step === 3) return snapTok() !== tokSnap;
+    return false;
   }
 
   let finishItems = $derived([
@@ -249,7 +328,7 @@
     {#each STEP_KEYS as k, i}
       {#if i > 0}<span class="wbar" class:done={i <= step}></span>{/if}
       <span class="wst" class:on={i === step} class:done={i < step}>
-        {#if i < step}<Icon name="check" size={11} />{:else}<span class="n">{i}</span>{/if}
+        {#if i === 0}<Icon name="bell" size={11} />{:else if i < step}<Icon name="check" size={11} />{:else}<span class="n">{i}</span>{/if}
         {t(lang, k)}
       </span>
     {/each}
@@ -278,6 +357,13 @@
       <p class="hint" style="color:var(--ok)">
         <Icon name="check" size={12} /> {t(lang, 'wizChannelExists').replace('{n}', channels.length)}
       </p>
+      {#if !chPicked && !chJustSaved}
+        <div class="row" style="gap:6px;flex-wrap:wrap;margin:4px 0 10px">
+          {#each broadcastChannels() as ch (ch.ID)}
+            <button class="chip clickable" onclick={() => useExistingChannel(ch.Name)}>{ch.Name}</button>
+          {/each}
+        </div>
+      {/if}
     {/if}
     {#if !chPicked}
       <div class="grid2" style="margin-top:6px">
@@ -300,7 +386,9 @@
         <span class="ok"><Icon name="check" size={16} /></span>
         <div>
           <div class="nm">{chJustSaved}</div>
-          {#if chTesting}
+          {#if !chTesting && chTest === ''}
+            <div class="ds">{t(lang, 'wizUseExisting')}</div>
+          {:else if chTesting}
             <div class="ds"><span class="spin"></span> {t(lang, 'loading')}</div>
           {:else if chTest === 'ok'}
             <div class="ds" style="color:var(--ok)">{t(lang, 'wizTestOk')}</div>
@@ -322,7 +410,7 @@
       <label class="lbl" for="wz-ch-name">{t(lang, 'wizChannelName')}<span class="req">*</span></label>
       <input id="wz-ch-name" bind:value={chName} placeholder="ops-ntfy" />
       {#each schemaFor(chPicked)?.fields ?? [] as f}
-        <label class="lbl" for="wz-fld-{f.key}">{fieldLabel(f, lang)}{#if f.required}<span class="req">*</span>{/if}</label>
+        <label class="lbl" for="wz-fld-{f.key}">{fieldLabel(f, lang)}{#if f.required || f.subLabel}<span class="req">*</span>{/if}</label>
         <input id="wz-fld-{f.key}"
           type={f.type === 'secret' ? 'password' : 'text'}
           bind:value={chFields[f.key]}
@@ -348,7 +436,7 @@
     {:else}
       <p class="lbl" id="lbl-wz-rule-ch" style="margin-top:10px">{t(lang, 'targetChannels')}</p>
       <div class="pick" role="group" aria-labelledby="lbl-wz-rule-ch">
-        {#each channels as c (c.ID)}
+        {#each broadcastChannels() as c (c.ID)}
           <label class="pk" class:on={rulePicks.includes(c.Name)}>
             <input type="checkbox" checked={rulePicks.includes(c.Name)} onchange={() => togglePick(c.Name)} />
             {c.Name}
@@ -362,10 +450,11 @@
         {/each}
       </select>
       <div class="row" style="margin-top:12px">
+        {#if existingRule}<span class="hint" style="align-self:center">{t(lang, 'wizRuleUpdateHint')}</span>{/if}
         <button class="primary" onclick={saveRule} disabled={ruleSaving || !rulePicks.length}>
-          {ruleSaving ? t(lang, 'loading') : t(lang, 'wizRuleCreate')}
+          {ruleSaving ? t(lang, 'loading') : existingRule ? t(lang, 'wizRuleUpdate') : t(lang, 'wizRuleCreate')}
         </button>
-        {#if ruleJustSaved}<span class="hint" style="color:var(--ok);align-self:center"><Icon name="check" size={13} /> {t(lang, 'wizRuleCreated')}</span>{/if}
+        {#if ruleJustSaved}<span class="hint" style="color:var(--ok);align-self:center"><Icon name="check" size={13} /> {existingRule ? t(lang, 'wizRuleUpdated') : t(lang, 'wizRuleCreated')}</span>{/if}
       </div>
     {/if}
 
@@ -462,6 +551,9 @@
           <button class="sm" onclick={sendTest}>{t(lang, 'wizRetryTest')}</button>
         {/if}
       </div>
+      {#if testDiag && (testState === 'timeout' || testState === 'error')}
+        <p class="hint" role="status" style="color:var(--warn);margin-top:6px">{diagnoseText(testDiag, lang)}</p>
+      {/if}
     {:else}
       <p class="hint" style="margin-top:12px">{t(lang, 'wizTestNeedAll')}</p>
     {/if}
@@ -473,6 +565,7 @@
       <button onclick={onclose}>{t(lang, 'wizLater')}</button>
       <button class="primary" onclick={next}>{t(lang, 'wizStart')}</button>
     {:else if step < STEP_KEYS.length - 1}
+      <button class="ghost" onclick={next}>{t(lang, 'wizSkip')}</button>
       <button class="primary" onclick={next}>{t(lang, 'wizNext')} →</button>
     {:else}
       <button class="primary" onclick={onclose}>{t(lang, 'wizDone')}</button>

@@ -203,7 +203,7 @@ The **data-flow graph** (three columns — sources → routing → channels) sho
 
 Expanded, you can see: the full body, the source system and event ID, the **per-channel delivery breakdown** (Sent ×N / failure reasons), and three feedback buttons at the bottom — "Useful", "False alarm", "Create rule from this" (False alarm silences that notification's dedup key; Create rule from this jumps to the Rules page with the match conditions prefilled).
 
-The quick-silence buttons at the top of the list (30 minutes / 1 hour / 6 hours / 24 hours) one-click silence the **checked notifications**.
+The quick-silence buttons at the top of the list (30 min / 1 hour / 6 hours / 24 hours) create an **explicit global silence** (mutes everything; the confirm dialog states so); to mute only one kind of alert use "Silence this kind" on the notification card (source/type match).
 
 ### 3.2 Rules
 
@@ -232,7 +232,7 @@ Each subscription card can be toggled, test-fired, and shows 24h stats (delivere
 
 ![Channels page](../images/channels.webp)
 
-Where notifications go. Each channel card has: a type badge, an enable toggle, a health dot, a **Send test** button (fires one test notification immediately to verify the config), plus edit and delete. On the Channels page the data-flow graph focuses the channel tier; the health dot on each node reflects channel health live, and the Sources tier likewise keeps the full ingress configuration unpruned.
+Where notifications go. Channels have two modes: **broadcast** (default; used by rules/escalations/digest/health checks, recipient fields required) and **subscription template** (referenced only by per-person subscriptions; recipient fields empty and supplied per subscriber, cannot be attached to rules; the card is marked "Subscriptions only" and testing happens from the subscription page). Each channel card has: a type badge, an enable toggle, a health dot, a **Send test** button (fires one test notification immediately to verify the config), plus edit and delete. On the Channels page the data-flow graph focuses the channel tier; the health dot on each node reflects channel health live, and the Sources tier likewise keeps the full ingress configuration unpruned.
 
 The source tier also folds/cleans itself dynamically: sources with no traffic for 7 days are folded out of the graph (the footer shows the folded count; token-backed sources always stay), and entryless sources idle for 30 days are deleted whole by the daily retention janitor (Settings → System & retention, `0` disables) — stale test data never lingers forever:
 
@@ -246,7 +246,7 @@ The settings page has four tabs:
 
   ![Settings overview: cluster and AI health](../images/settings-overview.webp)
 
-- **AI & budget**: cloud AI analyzers (L2), the local decision model (L1), the daily call budget, circuit-breaker parameters, and the "AI pipeline intervention (HIGH RISK)" section that is off by default (see section 6);
+- **AI & budget**: cloud AI analyzers (L2), the local decision model (L1), the daily call budget, circuit-breaker parameters, and text rewrite / per-channel style overrides (AI only augments — never a gate);
 
   ![AI & budget settings](../images/settings-ai-tab.webp)
 
@@ -361,7 +361,7 @@ Understand five concepts and you understand all of MiBeeBell's noise-reduction b
 | **Dedup** | Notifications with the same dedup key send only one message inside the dedup window; later repeats merge into updates | A fault reported over and over yields a single notification |
 | **Cooldown** | The same rule will not re-send for the same source within the cooldown period (adjustable per rule, default 300 seconds) | The anti-flood switch |
 | **Escalation** | If an event stays unresolved past the rule's escalation window → additionally sent to the escalation channels (e.g. email) | Unattended issues automatically find a higher channel |
-| **Silence** | Silences a dedup key for a period of time or a daily window (e.g. `23:00-06:00` wrapping midnight) | Quiet nights, known maintenance windows |
+| **Silence** | Match-scoped windows (source/type/tags) or an explicit global silence; also daily windows (e.g. `23:00-06:00`, wrapping midnight); `dedup_key` is not a silence target | Quiet nights, planned maintenance |
 
 Three more automatic gates (no configuration needed, tunable via rules): **similarity aggregation** — highly similar notifications within 1 minute are merged; **common-cause grouping** — multiple alerts from the same source in a short time are grouped into one; **dependency suppression** — when an upstream device goes offline, downstream cascade alerts are suppressed. For the full pipeline and processing order see [pipeline.md](pipeline.md).
 
@@ -381,26 +381,20 @@ Settings → AI & budget → turn on "Local decision model". The embedded distil
 
 "Add analyzer" hooks up any OpenAI-compatible endpoint (DeepSeek/Qwen/OpenAI/remote Ollama) to generate plain-language summaries, semantic tags, and severity downgrade suggestions for events (**down-only** — the AI never makes an alert more severe). L2 calls count against the **daily budget** (default 100/day, 0 = AI off); when the budget is exhausted it disables itself and emits a `budget_exhausted` event; consecutive failures trip the **circuit breaker** automatically, half-opening to probe after a cooldown.
 
-### 6.3 AI pipeline intervention (high risk, off by default)
-
-At the bottom of "AI & budget" sits a red-warning section: let the AI directly join **suppress/aggregate/dispatch** decisions. This is a high-risk capability — a misjudgment loses or delays a real alert. It is fully off by default, and **shadow mode** is provided: the AI's judgments are only recorded into the data-flow graph and metrics without taking effect; run it long enough to trust the accuracy before enabling it manually. With the default configuration, MiBeeBell's notification behavior is exactly the same as with no AI at all.
-
----
-
-### 6.4 AI ask / root-cause correlation / text rewrite / detection bridging (new in 2026-11)
+### 6.3 AI ask / root-cause correlation / text rewrite / detection bridging (new in 2026-11)
 
 - **AI ask** ("AI" in the notification center toolbar): query history in one sentence, e.g. "critical camera alerts from yesterday" — the AI translates the question into a filter (the parse is shown in full and can be reviewed before applying); **the model only sees the question and the list of sources, never the alert contents**.
 - **Root-cause correlation** (the "root cause" icon in the toolbar): clusters recent alerts into probable-cause groups by time and source; each cluster gets a one-line most-likely cause (AI-annotated when a cloud LLM is configured, otherwise an algorithmic summary). Read-only analysis.
 - **AI text rewrite** (Settings → AI & budget, off by default): before delivery the AI rewrites the notification text to be concise and actionable; only the title/body change, **the original notification is kept forever**, and AI failures fall back to the template text automatically.
 - **Detection-bridging preset** (Settings → System & retention → HTTP tagging services → "New from preset"): any HTTP service speaking MiBeeBell's tagging contract (e.g. the NVR's AI detection) can inject its detection-result tags into notifications.
 
-**Recommended cadence**: run triage annotations for a few days → get familiar with the data via AI ask / root-cause correlation → watch the high-risk intervention in shadow first → enable it for real once the accuracy satisfies you.
+**Recommended cadence**: run triage annotations for a few days → get familiar with the data via AI ask / root-cause correlation → enable text rewrite when useful (no AI output ever suppresses, merges or reroutes alerts).
 
 ---
 
 ## 7. Channels and Routing Rules in Depth
 
-### 7.1 Built-in channels (17 kinds)
+### 7.1 Built-in message channels (17 kinds; 18 registered types including the bell-forward federation reporter)
 
 | Category | Channel | Key configuration |
 |---|---|---|
@@ -428,8 +422,8 @@ Credentials are encrypted at rest uniformly (stored `enc:`-encrypted when `crypt
 - **Target channels**: check as many as you like; notifications are delivered to the channels in parallel;
 - **Cooldown/dedup window**: in seconds; cooldown is tracked per "rule × device" — different devices under the same rule never suppress one another, and after a restart only the cooldown windows left by the previous process carry over;
 - **Escalation**: `Escalate after` + `Escalate to` (another set of channels);
-- **Sustained points**: the rule's L0 N value (1 = fire on the first point, default 3);
-- **Recovery notification**: whether to send the paired "Resolved" when a fault recovers (the push starts with ✅【已恢复】 — a literal "resolved" prefix — and arrives at normal priority; if this fault already triggered escalation, the recovery also goes to the escalate-to channels, closing the PagerDuty/Opsgenie incidents);
+- **Sustained points**: the rule's L0 N value (default 1 = fire on the first point; raise N for sustained debouncing);
+- **Recovery notification** (default on): whether to send the paired "Resolved" when a fault recovers (the push starts with ✅【已恢复】 — a literal "resolved" prefix — and arrives at normal priority; if this fault already triggered escalation, the recovery also goes to the escalate-to channels, closing the PagerDuty/Opsgenie incidents);
 - **Priority**: the smaller the number, the earlier it matches; an event goes to the first matching rule only.
 
 The silence manager (maintenance windows) uses the same match syntax, and creating one likewise shows a live count of "M of the last N events would be silenced".
@@ -481,7 +475,7 @@ A single dependency-free binary: Linux (amd64 / arm64 / armv6 — runs on a Rasp
 MiBeeBell is positioned as an **infrastructure component** (a single-admin model, like the NVR), not a multi-user SaaS. Hosts such as the fnOS gateway have their own user systems; MiBeeBell only exposes a controlled notification interface to them.
 
 **Q: Will the AI swallow my alerts?**
-Not by default — the AI only summarizes, tags, and suggests triage; even a fully dead AI leaves alerts flowing (just without summaries). The pipeline-intervention capability that would let the AI "block" alerts is off by default and requires validation in shadow mode first.
+Not by default — the AI only summarizes, tags, and suggests triage; even a fully dead AI leaves alerts flowing (just without summaries). There is no AI gate: AI can never suppress, merge or reroute an alert.
 
 ---
 

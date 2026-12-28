@@ -330,7 +330,7 @@ func newPersistFilter(window time.Duration, defltN int, clock func() time.Time) 
 		window = 10 * time.Minute
 	}
 	if defltN <= 0 {
-		defltN = 3
+		defltN = 1
 	}
 	if clock == nil {
 		clock = time.Now

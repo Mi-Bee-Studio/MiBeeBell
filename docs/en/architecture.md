@@ -1,4 +1,4 @@
-# MiBeeBell overall architecture (v0.1 design draft, for review)
+# MiBeeBell overall architecture (v0.3 current state; historical design notes included)
 
 [中文](../architecture.md) | **English**
 
@@ -80,7 +80,7 @@ MiBeeBell/
 │   ├── mesh/                # memberlist networking + claim protocol + dead man's switch (ADR-029, shipped: multi-node all-active cluster)
 │   ├── ingest/              # One subpackage per source: mqtt/ webhook/ alertmanager/ bark/ + compat routes (grafana/pagerduty/simple)
 │   ├── rule/                # Rule matching (source×type×severity×tags → channel group), pure functions
-│   ├── pipeline/            # Processor chain + built-in gates and L0 (ewma, simagg, commoncause, dependency, ai_gate_*) — the core; pure functions, table-drivable tests
+│   ├── pipeline/            # Processor chain + built-in gates and L0 (ewma, simagg, commoncause, dependency) — the core; pure functions, table-drivable tests
 │   ├── dispatch/            # Dispatcher: retry backoff, token-bucket rate limiting, delivery audit, channel health probing
 │   ├── channel/             # Channel plugins (16 types): wecom_robot/ dingtalk_robot/ feishu_robot/ smtp/ telegram/ slack_webhook/ discord_webhook/ webhook/ bark/ ntfy/ pushover/ wecom_app/ twilio/ pagerduty/ opsgenie/ line + registry.go
 │   ├── ai/                  # Analyzer hook + openai_compat provider (L2, works from config alone) + decision.go (L1 remote laya) + ai/embedded (L1 embedded distilled student, compiled into the binary)

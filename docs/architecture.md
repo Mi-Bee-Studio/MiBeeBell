@@ -1,4 +1,4 @@
-# MiBeeBell 总体架构（v0.1 设计稿，供评审）
+# MiBeeBell 总体架构（v0.3 现状；含历史设计说明）
 
 **中文** | [English](en/architecture.md)
 
@@ -80,9 +80,9 @@ MiBeeBell/
 │   ├── mesh/                # memberlist 组网 + claim 协议 + 死亡开关（ADR-029，已上线：多节点全活集群）
 │   ├── ingest/              # 每源一个子包：mqtt/ webhook/ alertmanager/ bark/ + 兼容路由（grafana/pagerduty/simple）
 │   ├── rule/                # 规则匹配（source×type×severity×tags → 渠道组），纯函数
-│   ├── pipeline/            # Processor 链 + 内置闸门与 L0（ewma, simagg, commoncause, dependency, ai_gate_*）——核心，纯函数可表驱动测试
+│   ├── pipeline/            # Processor 链 + 内置闸门与 L0（ewma, simagg, commoncause, dependency, ）——核心，纯函数可表驱动测试
 │   ├── dispatch/            # 分发器：重试退避、令牌桶限速、投递审计、渠道健康探测
-│   ├── channel/             # 渠道插件（16 类）：wecom_robot/ dingtalk_robot/ feishu_robot/ smtp/ telegram/ slack_webhook/ discord_webhook/ webhook/ bark/ ntfy/ pushover/ wecom_app/ twilio/ pagerduty/ opsgenie/ line + registry.go
+│   ├── channel/             # 渠道插件（18 个注册类型：17 消息渠道 + bell-forward 联邦转发）+ registry.go
 │   ├── ai/                  # Analyzer 挂点 + openai_compat provider（L2 配置即用）+ decision.go（L1 远端 laya）+ ai/embedded（L1 内嵌蒸馏学生，编译进二进制）
 │   ├── store/               # database/sql 仓储（modernc sqlite 实现；postgres 预留）+ 迁移执行器
 │   ├── render/              # i18n 模板（go:embed templates/，zh-CN/en-US，severity 映射）

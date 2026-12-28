@@ -247,8 +247,8 @@ import FederationCard from '../components/FederationCard.svelte';
     }
   }
 
-  // Silence is disruptive (mutes EVERYTHING) — one misclick in the seg
-  // used to open a window instantly. Now it always goes through a confirm.
+  // Global silence (mutes EVERYTHING) — explicit catch-all window; always
+  // goes through a confirm (v0.3: dedup_key is not a silence target).
   function askSilence(duration) { pendingSilence = duration; }
   async function confirmSilence() {
     const duration = pendingSilence;
@@ -269,9 +269,8 @@ import FederationCard from '../components/FederationCard.svelte';
     } catch (e) { toast.bad(e.message); }
   }
 
-  // Silence v2: scoped "silence this" — mutes only this notification's
-  // source+type for the chosen duration (absolute window built here; the
-  // backend quick path forces dedup-key silences, so we use the match path).
+  // Scoped "silence this" — mutes only this notification's source+type for
+  // the chosen duration (match-scoped absolute window).
   // Notifications carry no type: it comes from the event (pruned by
   // retention → source-only scope, which the confirm dialog spells out).
   async function askScopedSilence(n, label) {

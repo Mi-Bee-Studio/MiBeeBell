@@ -91,7 +91,7 @@ export async function startLive({ fetchToken, createSource, _gen } = {}) {
     if (!owned()) return;
     scheduleReconnect({ fetchToken: mkToken, createSource: Ctor, _gen: gen });
   };
-  for (const kind of ['notification', 'delivery', 'escalation', 'ai_gate']) {
+  for (const kind of ['notification', 'delivery', 'escalation']) {
     src.addEventListener(kind, (e) => {
       if (!owned()) return;
       let data = null;

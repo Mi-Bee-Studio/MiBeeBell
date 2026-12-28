@@ -178,7 +178,7 @@ func TestSilencesQuickAndDelete(t *testing.T) {
 	_, h, token := newTestAPI(t)
 
 	req := httptest.NewRequest(http.MethodPost, "/api/v1/silences", strings.NewReader(
-		`{"dedup_key":"mibee-nvr/health.lost/cam-1","duration":"1h"}`))
+		`{"global":true,"duration":"1h"}`))
 	req.Header.Set("Authorization", "Bearer "+token)
 	w := httptest.NewRecorder()
 	h.ServeHTTP(w, req)

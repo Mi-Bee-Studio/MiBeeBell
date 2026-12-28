@@ -48,15 +48,6 @@ type aiDecisionDTO struct {
 	MinConfidence    float64           `json:"min_confidence"`
 }
 
-type aiGatesDTO struct {
-	Enabled       bool    `json:"enabled"`
-	Shadow        bool    `json:"shadow"`
-	Suppress      bool    `json:"suppress"`
-	Aggregate     bool    `json:"aggregate"`
-	Dispatch      bool    `json:"dispatch"`
-	MinConfidence float64 `json:"min_confidence"`
-}
-
 type aiRewriteDTO struct {
 	Enabled      bool   `json:"enabled"`
 	Instructions string `json:"instructions"`
@@ -78,7 +69,6 @@ type aiDTO struct {
 	BreakerFailureThreshold int             `json:"breaker_failure_threshold"`
 	BreakerCooldownSeconds  int             `json:"breaker_cooldown_seconds"`
 	Decision                aiDecisionDTO   `json:"decision"`
-	Gates                   aiGatesDTO      `json:"gates"`   // ADR-036 high-risk pipeline intervention
 	Rewrite                 aiRewriteDTO    `json:"rewrite"` // annotate-tier text rewrite
 	Providers               []aiProviderDTO `json:"providers"`
 }
@@ -120,11 +110,6 @@ func (h *Handler) settingsAIGet(w http.ResponseWriter) {
 				Model: c.AI.Decision.Model, TimeoutSeconds: c.AI.Decision.TimeoutSeconds,
 				Instructions: c.AI.Decision.Instructions, Criteria: c.AI.Decision.Criteria,
 				DowngradeChoices: c.AI.Decision.DowngradeChoices, MinConfidence: c.AI.Decision.MinConfidence,
-			},
-			Gates: aiGatesDTO{
-				Enabled: c.AI.Gates.Enabled, Shadow: c.AI.Gates.Shadow,
-				Suppress: c.AI.Gates.Suppress, Aggregate: c.AI.Gates.Aggregate,
-				Dispatch: c.AI.Gates.Dispatch, MinConfidence: c.AI.Gates.MinConfidence,
 			},
 			Rewrite: aiRewriteDTO{
 				Enabled:      c.AI.Rewrite.Enabled,
@@ -177,11 +162,6 @@ func (h *Handler) settingsAIPut(w http.ResponseWriter, r *http.Request) {
 			Model: body.AI.Decision.Model, TimeoutSeconds: body.AI.Decision.TimeoutSeconds,
 			Instructions: body.AI.Decision.Instructions, Criteria: body.AI.Decision.Criteria,
 			DowngradeChoices: body.AI.Decision.DowngradeChoices, MinConfidence: body.AI.Decision.MinConfidence,
-		},
-		Gates: config.AIGates{
-			Enabled: body.AI.Gates.Enabled, Shadow: body.AI.Gates.Shadow,
-			Suppress: body.AI.Gates.Suppress, Aggregate: body.AI.Gates.Aggregate,
-			Dispatch: body.AI.Gates.Dispatch, MinConfidence: body.AI.Gates.MinConfidence,
 		},
 		Rewrite: config.AIRewrite{
 			Enabled:      body.AI.Rewrite.Enabled,

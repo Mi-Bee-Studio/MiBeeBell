@@ -15,7 +15,15 @@ func (h *Handler) overview(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusMethodNotAllowed, "method", "GET only")
 		return
 	}
-	dayStartMS, _ := strconv.ParseInt(r.URL.Query().Get("day_start_ms"), 10, 64)
+	dayStartMS := int64(0)
+	if v := r.URL.Query().Get("day_start_ms"); v != "" {
+		n, err := strconv.ParseInt(v, 10, 64)
+		if err != nil || n < 0 {
+			writeErr(w, http.StatusBadRequest, "param", "day_start_ms must be a non-negative unix-ms integer")
+			return
+		}
+		dayStartMS = n
+	}
 	st, err := h.db.Overview(r.Context(), dayStartMS, time.Now().UnixMilli())
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, "db", err.Error())

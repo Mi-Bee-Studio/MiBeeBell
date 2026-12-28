@@ -47,7 +47,7 @@ func TestMaskConfigCoversAllSensitiveKeys(t *testing.T) {
 
 func TestChannelWriteResponsesMaskCredentials(t *testing.T) {
 	db, mux, token := newTestAPI(t)
-	cfg := `{"user":"admin@example.test","devices":"cam1:dev-secret","accounts_json":"[{\"pass\":\"p1\"}]","secret":"tok123","note":"keep"}`
+	cfg := `{"to":"ops@example.test","user":"admin@example.test","devices":"cam1:dev-secret","accounts_json":"[{\"pass\":\"p1\"}]","secret":"tok123","note":"keep"}`
 	req := httptest.NewRequest(http.MethodPost, "/api/v1/channels", strings.NewReader(
 		`{"Name":"smtp-pool","Type":"smtp","ConfigJSON":`+mustJSONString(t, cfg)+`}`))
 	req.Header.Set("Authorization", "Bearer "+token)
@@ -67,7 +67,7 @@ func TestChannelWriteResponsesMaskCredentials(t *testing.T) {
 
 	// PUT round-trip: masked values keep stored secrets and response stays masked
 	putBody := `{"Name":"smtp-pool","Type":"smtp","ConfigJSON":` + mustJSONString(t,
-		`{"user":"***","devices":"***","accounts_json":"***","secret":"***","note":"updated"}`) + `}`
+		`{"to":"ops@example.test","user":"***","devices":"***","accounts_json":"***","secret":"***","note":"updated"}`) + `}`
 	req = httptest.NewRequest(http.MethodPut, "/api/v1/channels/"+strconv.FormatInt(id, 10), strings.NewReader(putBody))
 	req.Header.Set("Authorization", "Bearer "+token)
 	w = httptest.NewRecorder()

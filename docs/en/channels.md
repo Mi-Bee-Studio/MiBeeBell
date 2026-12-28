@@ -1,4 +1,4 @@
-# Channel adapter specification (v0.1 design draft, for review)
+# Channel adapter specification (v0.3 current state; historical design notes included)
 
 [中文](../channels.md) | **English**
 
@@ -25,7 +25,19 @@ Constraints:
 - Adapters are **forbidden** from starting their own goroutines, writing to the database, or touching other channels; they do one thing only: "rendered message → call to that platform's API".
 - Each channel independently configures `proxy` / `timeout` (default 10s) — a China-based instance sends Telegram through a channel-level outbound proxy (survey §5.4).
 - Credential fields (key/token/secret/webhook url) are encrypted by the store layer; adapters receive the decrypted configuration.
-- **Recipient fields are dual-semantic** (#72 follow-up, unified across channels 2026-12-15): rule deliveries use the recipients configured on the channel; per-person subscription deliveries overlay the subscriber's address (ApplyOverrides). Recipient fields (to/topic/key/chat_id/url) are therefore optional at build time and enforced at send time — a send with an empty recipient fails with an explicit `recipient ... is empty` error (audit-visible), never silently.
+### 1.1 Channel modes: broadcast vs subscription template (v0.3, #111)
+
+Same Channel interface, registry, adapters, credential encryption, proxy, rate limiting, health tracking, masking and subscription `Overrides`; from v0.3 every channel carries an explicit `mode` field (DB `channels.mode` / API `Mode`, values `broadcast` | `template`, default `broadcast`; existing rows are classified once during migration by whether a recipient field is present):
+
+| Dimension | Broadcast channel `broadcast` | Subscription template `template` |
+|---|---|---|
+| Role | First layer: event → notification → shared group destination (Feishu/WeCom group, mail group, …) | Second layer: destination template for per-person subscriptions only |
+| Recipient fields | **Required**, validated at creation (url/chat_id/topic/to/key…) | **May be empty**; each subscriber's `Overrides` supplies them |
+| Rule `Channels` / `escalate_to` / digest / health checks | Allowed | **Forbidden** (400 `template_channel`; health checks skip it) |
+| Channel test `/channels/{name}/test` | Sends a real test message | Not applicable (400 pointing to the subscription test) |
+| Subscription `Overrides` | Optional override (personal copy alongside the broadcast) | Must cover the recipient fields (400 `recipient_required`; send-time `mustRecipient` still guards) |
+
+The wizard only creates `broadcast` channels (recipient required, save-and-test); the Channels page can create `template` channels labelled "subscriptions only"; channel types without any recipient field (group robots, incident services) cannot be templates.
 
 ## 2. v0.1 channel list (8 channels, confirmed in decisions.md ADR-021)
 
@@ -60,7 +72,7 @@ All three support the `proxy` outbound proxy and self-hosted server overrides.
 | `opsgenie` | Opsgenie | 60 / 60s | `GenieKey` header; severity→P1 (critical)/P2 (error)/P3 (warning)/P4 (info); alerts are created with `alias` = dedup_key (repeat notifications for an unclosed alert are merged and counted on the Opsgenie side); **recovery = close by alias** (`POST /v2/alerts/{alias}/close?identifierType=alias`); **recommended for `escalate_to` only** |
 | `line` | LINE Messaging API | 60 / 60s | Bearer-token text push (truncated at 5000 characters); `to` = user/group ID |
 
-All five support the `proxy` outbound proxy and `api_base` overrides. With this, every v0.1–v0.3 roadmap channel (8+3+5 = 16 types) is wired; the long tail is extended separately via nikoksr/notify fallback adapters (Send is delegated to the library, while retry/audit stay in our own hands; see survey §2.3).
+All five support the `proxy` outbound proxy and `api_base` overrides. With this, every v0.1–v0.3 roadmap channel (8+3+5 = 16 types) is wired; with the plugin channel `sms_aliyun` and `bell-forward` there are 18 registered types; the long tail is extended separately via nikoksr/notify fallback adapters (Send is delegated to the library, while retry/audit stay in our own hands; see survey §2.3).
 
 ## 2c. Plugin-framework channels (#73, 2026-12-15)
 

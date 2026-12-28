@@ -226,3 +226,10 @@ export function fieldLabel(f, lang = 'zh-CN') {
 export function isMasked(v) {
   return v === '***' || v === '"***"';
 }
+
+// recipientFieldKeys returns fields that name a person (marked with
+// subLabel): broadcast channels require them at creation; template channels
+// leave them to each subscriber's overrides.
+export function recipientFieldKeys(schema) {
+  return (schema?.fields ?? []).filter((f) => !!f.subLabel).map((f) => f.key);
+}

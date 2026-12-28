@@ -172,12 +172,6 @@
       if (n.health === 'bad') bits.push(t(lang, 'flowAIDegraded'));
       const an = (n.analyzers ?? []).map((a) => `t${a.tier} ${a.name}·${a.state}`).join(' ');
       if (an) bits.push(an);
-      // ADR-036 gates: armed/shadow state + live intervention counters
-      const g = n.gates ?? {};
-      const gateBits = Object.entries(g)
-        .filter(([, s]) => s.enabled || s.shadowed > 0 || s.suppress + s.aggregate + s.fast_lane > 0)
-        .map(([action, s]) => `${action}${s.shadow ? '·shadow' : s.enabled ? '·ON' : ''} ${s.suppress + s.aggregate + s.fast_lane}/${s.shadowed}`);
-      if (gateBits.length) bits.push(t(lang, 'aiGatesTitle') + ': ' + gateBits.join(' '));
       return bits.join(' · ');
     }
     const p = nodeTipParts(n, tierLabel);
@@ -303,22 +297,8 @@
   // from the first second, but suppress the animation burst for a short
   // window after each (re)connect.
   let armedAt = 0;
-  let gateShadowCount = 0; // session-local shadow decision ticker (footer hint)
   const offLive = live.subscribe((ev) => {
     if (ev.kind === 'status') { if (ev.connected) { armedAt = Date.now(); loadTopo(); } return; }
-    // ADR-036 gate decisions: every audit (shadow included) pulses the AI
-    // node and ticks the footer ticker — the intervention is observable.
-    if (ev.kind === 'ai_gate') {
-      const d = ev.data ?? {};
-      if (open) flashNode(AI_ID, d.shadow ? 'info' : d.decision === 'error' ? 'bad' : 'accent');
-      if (d.shadow) gateShadowCount++;
-      liveSeen = true;
-      lastEvent = {
-        kind: 'gate', status: '', tone: d.shadow ? 'info' : 'accent', at: Date.now(),
-        from: `AI·${d.action ?? '?'}`, to: d.decision ?? '',
-      };
-      return;
-    }
     if (ev.kind !== 'notification' && ev.kind !== 'delivery' && ev.kind !== 'escalation') return;
     const pulses = pulsesFor(ev, flow.index);
     if (Date.now() - armedAt < 2500) {

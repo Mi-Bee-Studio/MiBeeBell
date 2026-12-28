@@ -40,7 +40,7 @@
     try {
       const [r, c] = await Promise.all([api.listRules(), api.listChannels()]);
       rules = r.rules ?? [];
-      channels = (c.channels ?? []).map((x) => x.Name);
+      channels = (c.channels ?? []).filter((x) => (x.Mode ?? 'broadcast') !== 'template').map((x) => x.Name);
     } catch (e) { toast.bad(e.message); }
     finally { loaded = true; }
   }
@@ -50,7 +50,7 @@
       Name: '', Match: { source: '', type: '', severity_gte: '', expr: '' }, TagsText: '',
       Channels: [], CooldownSeconds: 300, DedupSeconds: 60,
       EscalateAfterSeconds: 0, EscalateTo: [], EscalationChannels: [],
-      PersistFilter: 1, NotifyResolved: false, Enabled: true, Priority: 100,
+      PersistFilter: 1, NotifyResolved: true, Enabled: true, Priority: 100,
     };
   }
 
@@ -411,6 +411,15 @@
       </div>
     </div>
     <p class="hint">{t(lang, 'persistFilterHint')}</p>
+
+    <div class="row opt" style="margin-top:10px;gap:8px">
+      <label class="toggle">
+        <input type="checkbox" checked={!!editing.NotifyResolved} onchange={(e) => (editing.NotifyResolved = e.currentTarget.checked)} />
+        <span class="knob"></span>
+      </label>
+      <span>{t(lang, 'notifyResolvedLabel')}</span>
+    </div>
+    <p class="hint">{t(lang, 'notifyResolvedHint')}</p>
 
     {#if editing.EscalateAfterSeconds > 0}
       <p class="lbl" id="lbl-esc-ch">{t(lang, 'escalateAfter')} → ?</p>

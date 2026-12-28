@@ -39,7 +39,7 @@
   function startNew(type) {
     picking = false;
     editing = {
-      Name: '', Type: type, Enabled: true,
+      Name: '', Type: type, Mode: 'broadcast', Enabled: true,
       fields: Object.fromEntries((schemaFor(type)?.fields ?? []).map((f) => [f.key, ''])),
       jsonMode: false, configText: '{}',
     };
@@ -55,6 +55,7 @@
     }
     editing = {
       ...JSON.parse(JSON.stringify(c)),
+      Mode: c.Mode || 'broadcast',
       fields, jsonMode: false,
       configText: c.ConfigJSON || '{}',
       extraKeys: Object.keys(cfg).filter((k) => !fields.hasOwnProperty(k)),
@@ -95,7 +96,10 @@
     // than throwing a TypeError here.
     const json = editing.jsonMode ? safeJson() : null;
     if (editing.jsonMode && !json) return [];
-    return sch.fields.filter((f) => f.required && !(editing.jsonMode ? json[f.key] : editing.fields[f.key])).map((f) => fieldLabel(f, lang));
+    const mode = editing.Mode || 'broadcast';
+    return sch.fields
+      .filter((f) => (f.required || (mode !== 'template' && !!f.subLabel)) && !(editing.jsonMode ? json[f.key] : editing.fields[f.key]))
+      .map((f) => fieldLabel(f, lang));
   }
 
   function safeJson() {
@@ -114,7 +118,7 @@
         return JSON.parse(editing.configText);
       })();
       const body = {
-        Name: editing.Name, Type: editing.Type, Enabled: editing.Enabled,
+        Name: editing.Name, Type: editing.Type, Mode: editing.Mode || 'broadcast', Enabled: editing.Enabled,
         ConfigJSON: JSON.stringify(cfg),
       };
       if (editing.ID) await api.updateChannel(editing.ID, { ...editing, ...body });
@@ -202,6 +206,9 @@
         </div>
         <div class="body">
           <span class="chip">{c.Type}</span>
+          {#if (c.Mode || 'broadcast') === 'template'}
+            <span class="chip" title={t(lang, 'channelModeTemplateHint')}>{t(lang, 'channelModeTemplateBadge')}</span>
+          {/if}
           {#if testResult[c.Name]}
             <span class="chip {testResult[c.Name] === 'ok' ? 'accent' : ''}">
               <Icon name={testResult[c.Name] === 'ok' ? 'check' : 'x'} size={11} /> {testResult[c.Name] === 'ok' ? t(lang, 'testOk') : testResult[c.Name].slice(5)}
@@ -215,7 +222,7 @@
           </label>
           <span class="muted" style="font-size:11px">ID {c.ID}</span>
           <div class="right">
-            <button class="sm" onclick={() => test(c)} disabled={testing === c.Name}>
+            <button class="sm" onclick={() => test(c)} disabled={testing === c.Name || (c.Mode || 'broadcast') === 'template'} title={(c.Mode || 'broadcast') === 'template' ? t(lang, 'channelTestTemplateHint') : undefined}>
               {#if testing === c.Name}<span class="spin"></span>{:else}<Icon name="send" size={12} />{/if}
               {t(lang, 'test')}
             </button>
@@ -262,10 +269,18 @@
   <Modal title={editing.ID ? `#${editing.ID} · ${editing.Name}` : `${t(lang, 'newChannel')} · ${typeMeta(editing.Type).label[lang === 'en-US' ? 'en' : 'zh']}`} onclose={() => (editing = null)} dirty={isDirty} {lang}>
     <label class="lbl" for="lf1">{t(lang, 'channelName')}<span class="req">*</span></label>
     <input id="lf1" bind:value={editing.Name} placeholder="wecom-ops" />
+    {#if (schemaFor(editing.Type)?.fields ?? []).some((f) => f.subLabel)}
+      <label class="lbl" for="ch-mode">{t(lang, 'channelMode')}</label>
+      <select id="ch-mode" bind:value={editing.Mode}>
+        <option value="broadcast">{t(lang, 'channelModeBroadcast')}</option>
+        <option value="template">{t(lang, 'channelModeTemplate')}</option>
+      </select>
+      <p class="hint">{t(lang, editing.Mode === 'template' ? 'channelModeTemplateHint' : 'channelModeBroadcastHint')}</p>
+    {/if}
 
     {#if !editing.jsonMode}
       {#each schemaFor(editing.Type)?.fields ?? [] as f}
-        <label class="lbl" for="fld-{f.key}">{fieldLabel(f, lang)}{#if f.required}<span class="req">*</span>{/if}</label>
+        <label class="lbl" for="fld-{f.key}">{fieldLabel(f, lang)}{#if f.required || ((editing.Mode || 'broadcast') !== 'template' && f.subLabel)}<span class="req">*</span>{/if}</label>
         {#if f.type === 'textarea'}
           <textarea id="fld-{f.key}" class="code" rows="6"
             bind:value={editing.fields[f.key]}

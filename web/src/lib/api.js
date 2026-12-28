@@ -148,6 +148,10 @@ export const api = {
   // authoritative DB-backed counters (never truncated to a UI page window)
   overview: (dayStartMS = 0) => request('GET', `/overview?day_start_ms=${dayStartMS}`),
   flowStats: () => request('GET', '/flow/stats'),
+  // server-side onboarding state + pipeline diagnosis for the setup self-test
+  setupStatus: () => request('GET', '/setup/status'),
+  putSetupStatus: (body) => request('POST', '/setup/status', body),
+  setupDiagnose: (sourceRef) => request('GET', `/setup/diagnose?source_ref=${encodeURIComponent(sourceRef)}`),
   aiStatus: () => request('GET', '/ai/status'),
   aiQuery: (q) => request('POST', '/ai/query', { q }),
   aiCorrelate: (hours = 24) => request('GET', `/ai/correlate?hours=${hours}`),
@@ -169,8 +173,9 @@ export const api = {
   deleteSubscription: (id) => request('DELETE', `/subscriptions/${id}`),
   testSubscription: (id) => request('POST', `/subscriptions/${id}/test`, {}),
   listSilences: () => request('GET', '/silences'),
-  quickSilence: (dedupKey, duration = '1h') =>
-    request('POST', '/silences', { dedup_key: dedupKey, duration }),
+  // Explicit catch-all silence (v0.3: dedup_key is no longer a silence target)
+  quickSilence: (duration = '1h') =>
+    request('POST', '/silences', { global: true, duration }),
   createSilence: (body) => request('POST', '/silences', body),
   deleteSilence: (id) => request('DELETE', `/silences/${id}`),
   // federation M1: the aggregator's member-site overview (empty when this

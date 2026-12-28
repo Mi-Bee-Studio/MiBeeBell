@@ -1,4 +1,4 @@
-# Pipeline design: four gates + the L0 algorithm layer (v0.1 design draft, for review)
+# Pipeline design: four gates + the L0 algorithm layer (v0.3 current state; the built-in chain has 10+ Processors)
 
 [中文](../pipeline.md) | **English**
 
@@ -44,7 +44,7 @@ Events inside a maintenance window are simply stored, marked `silenced`, and pro
 | Dimension | Design |
 |---|---|
 | Matcher | `match` (source/type/tags subset match + optional `expr` condition expression, same syntax as rules, see §1.1) + a time window (`starts_at`~`ends_at`, or a cron-expression recurring window, e.g. `0 2 * * *` for 2–3 AM every night) |
-| Creation paths | REST API (one-click silence: generates a 1h silence by `dedup_key`), web UI, notification button (v0.2) |
+| Creation paths | REST API (`match`-scoped silence, or `global:true` explicit catch-all), Web UI, notification card "Silence this kind" |
 | Recovery events pass through | `resolved` events are **unaffected by silences** (recoveries must stay visible, otherwise a wave of false alarms appears when the silence ends) |
 
 ### 2.2 Dedup
@@ -112,15 +112,11 @@ flowchart LR
     SIL --> L0["Sustained-N filter\n(warning and below, default N=3)"]
     L0 --> DEDUP[dedup]
     DEDUP --> COOL[cooldown]
-    COOL --> AIG["ai_gate_suppress\n(ADR-036, off by default)"]
-    AIG --> SIM["simagg similarity aggregation"]
+    COOL --> SIM["simagg 相似聚合"]
     SIM --> CC["common_cause grouping"]
     CC --> DEP["dependency_suppress"]
     DEP --> ENR["enrich\n(AI summary/tagging, pass-through on failure)"]
-    ENR --> AG["ai_gate_aggregate\n(ADR-036, off by default)"]
-    AG --> DISP["dispatch\n(token-bucket rate limit + escalation pending)"]
-    AG --> AIGD["ai_gate_dispatch\n(ADR-036, off by default)"]
-    AIGD --> DISP
+    ENR --> DISP["dispatch 分发\n(令牌桶限速 + escalation 挂起)"]
     DISP --> CH[[Channels]]
 ```
 
@@ -128,7 +124,6 @@ Key points (calibrated against the implementation where it differs from the earl
 
 - **The sustained-N filter (L0) sits after rule routing** (post-route, reading the rule's `persist_filter`), not at the head of the chain; `error`/`critical` always pass straight through, while `warning` and below must accumulate N points within a 10-minute window on the same dedup key to be let through;
 - **silence is re-checked once after routing** (there is no silence pre-route; silence windows match with the rule's `match` syntax);
-- **The three AI intervention gates (ADR-036)**: `suppress` at the tail of post-route, `aggregate`/`dispatch` at pre-dispatch — **all off by default**; before enabling them you must first run observation mode (shadow: counts and audit events only, no actual effect); when off, these three nodes are zero-overhead pass-throughs;
 - EWMA tagging actually runs at the head of the chain (pre-route, marking anomalous frequency before routing), for the later gates and the UI to consume.
 
 ## 4. Degradation and self-healing
@@ -136,7 +131,6 @@ Key points (calibrated against the implementation where it differs from the earl
 - A panic in any pipeline stage → recover → the event is sent straight to the default channel group in "pipeline-less mode" + the audit event `pipeline_degraded`.
 - L1/L2 hang off the `enrich` Processor via the `pkg/bellapi.Analyzer` middle entry point: on AI failure / timeout / daily-budget breaker → fall straight back to the L0 template, **the event still goes out** (three iron rules: enhance only, never intercept, AI suggestions never raise severity).
 - AI only ever downgrades severity, never upgrades; generated natural-language rules require human confirmation (they never take effect silently).
-- The AI intervention gates (ADR-036) are independent of the enrich breaker: each action (suppress/aggregate/dispatch) has its own switch, shadow mode and statistics; an analyzer failure inside a gate is handled fail-open (the event passes), and gate health and counters are exposed live in the `gates` section of `GET /api/v1/ai/status` and on the data-flow graph nodes.
 
 ## 5. Test strategy (part of v0.1 acceptance)
 

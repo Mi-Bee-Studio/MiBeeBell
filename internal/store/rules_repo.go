@@ -76,6 +76,27 @@ type Channel struct {
 	Proxy        string
 	Enabled      bool
 	HealthStatus string
+	// Mode is the v0.3 channel mode: broadcast (rules / digest / health
+	// checks / escalation broadcast destinations; recipient fields are
+	// required at creation) or template (per-person subscription destination
+	// template only; recipient fields may be empty and are supplied by each
+	// subscriber's Overrides). Empty on read = broadcast.
+	Mode string
+}
+
+// Channel modes (v0.3, #111).
+const (
+	ChannelModeBroadcast = "broadcast"
+	ChannelModeTemplate  = "template"
+)
+
+// EffectiveMode normalizes a stored/request mode; unknown/empty reads as
+// broadcast (API validation rejects anything else on write).
+func (c Channel) EffectiveMode() string {
+	if c.Mode == ChannelModeTemplate {
+		return ChannelModeTemplate
+	}
+	return ChannelModeBroadcast
 }
 
 // ── rules ──────────────────────────────────────────────────────────────
@@ -144,7 +165,7 @@ func (d *DB) InsertRule(ctx context.Context, r *rule.Rule) error {
 		 escalate_to, persist_filter, notify_resolved, enabled, priority, created_at, updated_at)
 		VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?) RETURNING id`),
 		r.Name, string(matchJSON), string(channels), nz(r.CooldownSeconds, 300), nz(r.DedupSeconds, 60),
-		r.EscalateAfterSeconds, escalate, nz(r.PersistFilter, 3), b2i(r.NotifyResolved), b2i(r.Enabled),
+		r.EscalateAfterSeconds, escalate, nz(r.PersistFilter, 1), b2i(r.NotifyResolved), b2i(r.Enabled),
 		nz(r.Priority, 100), nowMS(), nowMS()).Scan(&r.ID)
 	if err != nil {
 		return fmt.Errorf("insert rule: %w", err)

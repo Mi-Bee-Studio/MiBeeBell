@@ -25,7 +25,6 @@ Walk the gates in pipeline order (every gate has logs and metrics):
 2. **Silence window**: look for the silence banner in the notification center; recovery events (resolved) are unaffected by silences, but fault events inside a window are stored marked silenced and not notified;
 3. **Sustained N points (L0)**: warning and below need ≥3 points on the same dedup key within a 10-minute window (error/critical pass straight through). For low-frequency probe-like sources, set the rule's sustained points to 1;
 4. **Dedup/cooldown**: repeats inside the window only update, never re-send — "I never got the second one" is usually noise reduction working, not a fault. The exception is a **re-opened after recovery**: it is not swallowed, but deferred until the cooldown window ends (log `deferred re-opening delivered`; a same-key recovery in between cancels it, log `cancelled by resolve`), so such notifications can arrive up to one cooldown window after the event;
-5. **AI pipeline intervention** (if suppress/aggregate were ever enabled): check the per-gate counters in the `gates` section of `GET /api/v1/ai/status`; in shadow mode counters are recorded but nothing takes effect. Emergency recovery = turn the intervention master switch off in settings.
 
 ## 3. Channel side: notification exists but was not delivered
 

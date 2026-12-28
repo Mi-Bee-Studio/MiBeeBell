@@ -1,4 +1,4 @@
-# 渠道适配器规范（v0.1 设计稿，供评审）
+# 渠道适配器规范（v0.3 现状；含历史设计说明）
 
 **中文** | [English](en/channels.md)
 
@@ -25,7 +25,19 @@ func Register(typeName string, f Factory)
 - 适配器**禁止**自己起 goroutine、写库、访问其他渠道；只做"渲染后的消息 → 该平台 API 调用"。
 - 每渠道独立配置 `proxy` / `timeout`（默认 10s）——国内实例发 Telegram 走渠道级出站代理（调研 §5.4）。
 - 凭证字段（key/token/secret/webhook url）由 store 层加密，适配器收到的是解密后配置。
-- **收件人字段双语义**（#72 follow-up，2026-12-15 起全渠道统一）：路由规则投递用渠道配置里的收件人；按人订阅投递用订阅者地址覆写（ApplyOverrides）。因此收件人字段（to/topic/key/chat_id/url）构建期可选、发送期必达——空收件人 Send 报显式 `recipient ... is empty` 错误进审计，绝不静默。
+### 1.1 渠道模式：广播渠道 vs 订阅模板渠道（v0.3，#111）
+
+同一个 Channel 接口、注册表、适配器、凭证加密、代理、限速、健康巡检、脱敏与订阅 `Overrides` 机制；v0.3 起每个渠道显式带 `mode` 字段（DB `channels.mode` / API `Mode`，值 `broadcast` | `template`，缺省 `broadcast`，旧行迁移时按有无收件人一次性归类）：
+
+| 维度 | 广播渠道 `broadcast` | 订阅模板渠道 `template` |
+|---|---|---|
+| 定位 | 规则第一层：事件→通知→群共享目的地（飞书群/企微群/邮件组等） | 按人订阅第二层：仅作个人投递的目的地模板 |
+| 收件人字段 | **必填**，创建时即校验（url/chat_id/topic/to/key…） | **可空**，空值由订阅 `Overrides` 逐人提供 |
+| 规则 `Channels` / `escalate_to` / 日报 / 健康巡检 | 可选 | **禁止**（校验 400 `template_channel`；巡检跳过） |
+| 渠道测试 `/channels/{name}/test` | 保存即发真实测试消息 | 不适用（400 引导去订阅页测试） |
+| 订阅 `Overrides` | 可选覆盖（个人另投一份，与群广播叠加） | 必须覆盖收件人（未覆盖 400 `recipient_required`；发送期 `mustRecipient` 仍兜底显式报错） |
+
+向导只创建 `broadcast`（强制收件人必填、保存即测）；渠道页可创建 `template` 并标注「仅供按人订阅」；没有收件人字段的类型（群机器人/工单等）不能作为模板。
 
 ## 2. v0.1 渠道名单（8 个，见 decisions.md ADR-021）
 
@@ -60,7 +72,7 @@ func Register(typeName string, f Factory)
 | `opsgenie` | Opsgenie | 60 / 60s | `GenieKey` 头；severity→P1（critical）/P2（error）/P3（warning）/P4（info）；告警以 `alias` = dedup_key 创建（同一告警未关闭时重复通知在 Opsgenie 侧合并计数）；**恢复 = 按 alias 关闭**（`POST /v2/alerts/{alias}/close?identifierType=alias`）；**建议只挂 `escalate_to`** |
 | `line` | LINE Messaging API | 60 / 60s | Bearer token 文本 push（5000 字截断）；`to` = 用户/群组 ID |
 
-五者均支持 `proxy` 出站代理与 `api_base` 覆盖。至此 v0.1–v0.3 路线图渠道（8+3+5 = 16 类）全部接线；长尾经 nikoksr/notify 兜底适配器另行扩展（外包其 Send，自控重试/审计，见调研 §2.3）。
+五者均支持 `proxy` 出站代理与 `api_base` 覆盖。至此 v0.1–v0.3 路线图渠道（8+3+5 = 16 类）全部接线；加上插件渠道 `sms_aliyun` 与 `bell-forward` 共 18 个注册类型；长尾经 nikoksr/notify 兜底适配器另行扩展（外包其 Send，自控重试/审计，见调研 §2.3）。
 
 ## 2c. 插件体系渠道（#73，2026-12-15）
 

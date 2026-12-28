@@ -25,16 +25,16 @@
 | POST | `/api/v1/auth/login` | `{"password":"..."}` → `{"token":JWT,"stream_token":"..."}`（生态同款单管理员 admin） |
 | GET | `/api/v1/events` | `?since=&until=&source=&type=&severity=&dedup_key=&limit=` |
 | GET | `/api/v1/events/{id}` | 单事件（含 type/tags——通知对象不带这两个字段，「以此建规则 / 静默此类」由它取真实事件类型） |
-| GET | `/api/v1/notifications` | `?since=&severity=&limit=`；含聚合送达状态摘要；`?subscription_id=N` 按人过滤（该订阅者台账提及的通知，送达/沉淀/丢弃都算，新→旧） |
+| GET | `/api/v1/notifications` | `?since=&severity=&unread=1&limit=`（`severity` 非法返回 400）；含聚合送达状态摘要；`?subscription_id=N` 按人过滤（该订阅者台账提及的通知，送达/沉淀/丢弃都算，新→旧） |
 | GET | `/api/v1/deliveries?notification_id=` | 投递审计明细 |
 | GET | `/api/v1/deliveries/stats?hours=N` | 渠道维度投递计数 `{"stats":[{"Channel","Sent","Failed","Skipped"}]}`（默认 24h，上限 30d；投递审计汇总） |
-| GET | `/api/v1/overview?day_start_ms=N` | 全表权威计数（今日/未读/今日严重/活跃静默/入口令牌与来源/规则/渠道），`day_start_ms` 为客户端本地零点毫秒；首页卡片与导航未读角标的数据源 |
+| GET | `/api/v1/overview?day_start_ms=N` | 全表权威计数（今日/未读/今日严重/活跃静默含 cron 周期窗/入口令牌与来源/规则/渠道）；`day_start_ms` 为客户端本地零点毫秒，非法或负数返回 400，缺省 0 关闭「今日」边界 |
 | GET | `/api/v1/flow/stats` | 全量保留通知的来源/规则/边流量聚合 `{"sources":{},"rules":{},"edges":[{"source","rule_id","count"}],"pruned_sources":N}`；数据流图节点计数数据源。默认按 **7 天活跃窗**折叠无流量来源（计入 `pruned_sources`，图不再展示）；`?window_days=0` 关闭折叠 |
 | GET/POST/PUT/DELETE | `/api/v1/rules[/{id}]` | 规则 CRUD（match 含可选 `expr` 条件表达式，语法见 [pipeline.md](pipeline.md) §1.1；保存时校验，非法 → 400） |
 | POST | `/api/v1/rules/preview` | 规则命中预览（干跑，见 §2.8） |
-| GET/POST/PUT/DELETE | `/api/v1/channels[/{id}]` | 渠道 CRUD；返回时凭证脱敏 `***` |
+| GET/POST/PUT/DELETE | `/api/v1/channels[/{id}]` | 渠道 CRUD；返回时凭证脱敏 `***`。`Mode` = `broadcast`（默认；收件人必填，可被规则/升级/日报/巡检引用）或 `template`（仅按人订阅模板，收件人可空、禁止被规则/升级/日报/巡检引用）；`/channels/{name}/test` 对 template 返回 400 `template_channel` |
 | POST | `/api/v1/channels/{name}/test` | 发测试通知（渲染 "MiBeeBell 测试" + 当前时间） |
-| GET/POST/DELETE | `/api/v1/silences[/{id}]` | 静默窗口；POST 支持 `{"dedup_key":"...","duration":"1h"}` 快捷一键静默，或 `{"cron":"23:00-06:00"}` **每日时间窗**（支持跨午夜）；联邦聚合站可加 `"federate":true` 把该窗口同时下发到成员站（删除自动同步，联邦 M1） |
+| GET/POST/DELETE | `/api/v1/silences[/{id}]` | 静默窗口；POST 用 `match` 限定作用域（`duration` 可同时给定时长），或 `{"global":true,"duration":"1h"}` **显式全局静默**（空 match；`dedup_key` 参数已删除，传了会 400 `dedup_key_removed`）；`{"cron":"23:00-06:00"}` 每日时间窗（跨午夜）；联邦聚合站可加 `"federate":true` 同步下发成员站 |
 | GET/POST/PUT/DELETE | `/api/v1/subscriptions[/{id}]` | 按人订阅 CRUD（P2 订阅层，见 §2.9）：通知在规则渠道之外按人扇出，每条记录 = 人 × 选择器 × 渠道收件覆盖 × 免打扰 |
 | POST | `/api/v1/events/{id}/feedback` | `{"action":"confirm|false_positive|ack"}`（已实现 M8：event→最新通知解析，actor 可选） |
 | POST | `/api/v1/subscriptions/{id}/test` | 向该订阅者的专属收件地址发测试通知（同步，绕过免打扰） |
@@ -48,26 +48,32 @@
 
 ### 2.1 AI 设置（GET/PUT `/api/v1/settings/ai`）
 
+请求/响应同形（snake_case；字段与 `config.ai` 一致）：
+
 ```json
 {
   "ai": {
     "daily_budget": 100,
     "cache_ttl_seconds": 600,
+    "breaker_failure_threshold": 3,
+    "breaker_cooldown_seconds": 60,
     "decision": {
       "enabled": true, "embedded": true,
       "name": "", "base_url": "", "model": "",
       "timeout_seconds": 0, "instructions": "", "criteria": {},
       "downgrade_choices": [], "min_confidence": 0.7
     },
+    "rewrite": { "enabled": false, "instructions": "", "styles": [] },
     "providers": [ { "name": "...", "base_url": "...", "api_key": "***", "model": "...", "lang": "", "timeout_seconds": 0 } ]
   },
-  "enrich": null
+  "enrich": [ { "name": "...", "url": "...", "headers": {"Authorization": "***"}, "timeout_seconds": 10, "stage": "pre_dispatch" } ]
 }
 ```
 
 - `decision.embedded: true` = 内嵌 System One 学生模型（编译进二进制，仅默认分诊问题——`instructions`/`criteria`/`downgrade_choices` 必须为空，否则 400）；false/缺省走 `base_url` 远端形态。详见 [决策模型文档](decision-model.md)。
 - 凭证字段（`providers[].api_key`、`enrich[].headers`）读侧恒回 `***`；PUT 回传 `***` = 保留原值（keep-if-masked，与渠道凭证同语义）。
 - 校验失败 400 `{"error":{"code":"invalid"}}`；落盘成功 200 回读侧形状。
+- v0.3 起 `ai.gates`（ADR-036）已移除：未知字段被忽略，`GET` 不再返回 `gates` 节。
 
 ### 2.2 AI 运行状态（GET `/api/v1/ai/status`）
 
@@ -91,17 +97,6 @@ ADR-032 的"可发现"面：每个已挂载 analyzer 的实时健康 + tier-2 �
 
 `state` ∈ `ok` | `degraded`（有失败但未开熔断）| `half_open`（试探中）| `breaker_open`。**挂载未调用的分析器也从启动起列出**（零统计 `ok` 行）——健康卡不会等首个事件才出现。
 通知对象（`GET /api/v1/notifications` 条目）新增 `AIStatus`（降级标注，空 = 健康）与 `TraceID`（OTel 管道 trace，见 [observability.md](observability.md)）。
-
-ADR-036 管道 gate 开启时，响应另含 `gates` 节——每个介入点（suppress/aggregate/dispatch）的开关/观察态与实时计数：
-
-```json
-"gates": {
-  "suppress": { "enabled": true, "shadow": true, "suppress": 3, "aggregate": 0,
-                "fast_lane": 0, "passed": 41, "shadowed": 44, "errors": 0 }
-}
-```
-
-同名指标 `bell_ai_gate_total{action,decision}`（suppressed|aggregated|fast_lane|passed|shadow|error，shadow 决策也计入）与 `bell_ai_rewrite_total{result}`（文案重写 ok|error）导出于 `/metrics`。
 
 ### 2.2.2 自然语言查询（POST `/api/v1/ai/query`，ai-roadmap nl-query）
 
@@ -244,7 +239,6 @@ GET /api/stream?token=<stream_token>&since=<unix-ms>
   - `notification` —— 新通知（含 title/body/severity/snapshot_url；任意客户端消费同一流）
   - `delivery` —— 送达状态变更（渠道 ok/degraded）
   - `silence` / `escalation` —— 窗口生效/升级触发（UI 实时徽标）
-  - `ai_gate` —— ADR-036 AI 管道介入审计（shadow 或执行中的每次抑制/聚合/分发判断，数据流图 AI 节点实时消费）
 - 断线重连：客户端带 `Last-Event-ID` **请求头**（服务端按通知 id 续传）；服务端保留内存环形缓冲最近 512 条。`since=` 查询参数未实现。
 - 流上的注释行（以 `:` 开头，EventSource 自动忽略）：连接建立即刻写一行 `: connected`（让会缓冲到首个正文字节的反向代理——如 NAS 桌面网关——立刻放行响应头，客户端不必等到首个心跳才进入"实时"）；此后每 15 秒一行 `: ping` 保活。
 

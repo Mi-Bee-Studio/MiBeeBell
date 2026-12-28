@@ -48,6 +48,4 @@ The English documentation uses these terms consistently. UI labels follow the En
 | 决策模型 | decision model | The embedded L1 model. |
 | 降级 | degradation / degraded | AI layer failure mode: annotation missing, alert still delivered. |
 | 熔断 | circuit breaker (trip) | Per-analyzer failure breaker. |
-| AI 介入 | AI intervention / AI gates | Opt-in AI suppress / aggregate / dispatch gates. |
-| 影子模式 | shadow mode | AI gates decide and record but do not act. |
 | 保留期 | retention | How long events / notifications / deliveries are kept. |
