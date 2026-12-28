@@ -160,9 +160,9 @@ func TestPurgeStaleSourcesKeepsConfiguredAndFeedback(t *testing.T) {
 		_, err := db.GetNotification(ctx, id)
 		require.ErrorIs(t, err, sql.ErrNoRows)
 	}
-	mustExist("n1")  // configured source is untouchable
-	mustExist("n3")  // feedback pin keeps the row
-	mustGone("n2")   // entryless + idle → purged with children
+	mustExist("n1") // configured source is untouchable
+	mustExist("n3") // feedback pin keeps the row
+	mustGone("n2")  // entryless + idle → purged with children
 	var evs int64
 	require.NoError(t, db.QueryRowContext(ctx, `SELECT COUNT(1) FROM events`).Scan(&evs))
 	assert.Equal(t, int64(2), evs) // e2 gone; e1/e3 survive (nvr + feedback pin)
