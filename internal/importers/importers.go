@@ -14,6 +14,7 @@ import (
 
 	"github.com/Mi-Bee-Studio/MiBeeBell/internal/channelurl"
 	"github.com/Mi-Bee-Studio/MiBeeBell/internal/rule"
+	"github.com/Mi-Bee-Studio/MiBeeBell/internal/rulepack"
 	"gopkg.in/yaml.v3"
 )
 
@@ -156,24 +157,19 @@ func ParseChannelURLs(content []byte) (Report, error) {
 	return rep, nil
 }
 
-// ParseRules parses a rule bundle ({rules:[...]}) or bare array (JSON/YAML).
+// ParseRules parses a rule bundle ({rules:[...]}) or bare array (JSON/YAML)
+// using the shared portable rulepack wire format.
 func ParseRules(content []byte) (Report, error) {
 	rep := Report{Format: "rules", Channels: []ChannelDraft{}, Rules: []rule.Rule{}, Unsupported: []string{}, Warnings: []string{}}
-	var bundle struct {
-		Rules []rule.Rule `json:"rules" yaml:"rules"`
+	rules, err := rulepack.Parse(content)
+	if err != nil {
+		return rep, err
 	}
-	if err := yaml.Unmarshal(content, &bundle); err != nil || len(bundle.Rules) == 0 {
-		var arr []rule.Rule
-		if err2 := yaml.Unmarshal(content, &arr); err2 != nil {
-			return rep, fmt.Errorf("bad rules bundle: %w", err2)
-		}
-		bundle.Rules = arr
-	}
-	if len(bundle.Rules) == 0 {
+	if len(rules) == 0 {
 		rep.Unsupported = append(rep.Unsupported, "no rules found in input")
 		return rep, nil
 	}
-	rep.Rules = bundle.Rules
+	rep.Rules = rules
 	return rep, nil
 }
 

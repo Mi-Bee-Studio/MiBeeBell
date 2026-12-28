@@ -28,7 +28,7 @@ func (h *Handler) channelsImport(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "read_body", err.Error())
 		return
 	}
-	dry := r.URL.Query().Get("apply") != "1"
+	dry := r.URL.Query().Get("dry_run") == "1" || r.URL.Query().Get("apply") == "0"
 	if strings.HasPrefix(strings.TrimSpace(string(raw)), "{") {
 		var meta struct {
 			DryRun *bool `json:"dry_run"`
@@ -97,7 +97,13 @@ func (h *Handler) channelsExport(w http.ResponseWriter, r *http.Request) {
 		_ = json.Unmarshal([]byte(c.ConfigJSON), &cfg)
 		hidden := map[string]bool{}
 		if !include {
+			// Capability URLs embed credentials for these platforms.
+			capabilityURL := map[string]bool{"discord_webhook": true, "slack_webhook": true, "feishu_robot": true}[c.Type]
 			for k := range cfg {
+				if capabilityURL && (k == "url" || k == "webhook") {
+					hidden[k] = true
+					continue
+				}
 				lk := strings.ToLower(k)
 				if strings.Contains(lk, "secret") || strings.Contains(lk, "token") || strings.Contains(lk, "password") || strings.Contains(lk, "key") || strings.Contains(lk, "auth") || strings.Contains(lk, "webhook") {
 					hidden[k] = true

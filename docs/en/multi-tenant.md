@@ -1,4 +1,4 @@
-# Multi-team access, multi-site federation and routing (v1; not multi-tenancy: single admin, ADR-010/015)
+# Multi-instance and federation collaboration guide (v0.3 plan A: single admin + multi-instance / federation M1)
 
 [中文](../multi-tenant.md) | **English**
 
@@ -192,3 +192,11 @@ click a site to filter by it):
 The "Push to sites" toggle in the silence manager (shown on aggregators only):
 
 ![Cross-site push](../images/silence-federate.webp)
+
+## Multi-instance federation topology (plan A, #132)
+
+- **Member stations** (one per department/site): standalone Bell with its own SQLite/mesh/admin; configure `federation.origin`, `federation.accept.{enabled,token,allowed_origins,allow_recurring,max_duration_s}`.
+- **Aggregator station**: `federation.origin: hq` + `federation.sites` entries; add a `bell-forward` channel per member to forward events as `bell-<site>` sources; M1 pushes silences via `POST /api/ingest/federation/silence` (origin-checked delete; cross-origin 403; recurring only when explicitly allowed).
+- **Isolation**: members stay fully autonomous; the aggregator can only push origin-stamped silence windows with token + origin allow-list + duration cap; `GET /api/v1/federation/sites` and FederationCard show per-site push status and 24h forwarding liveness (live over SSE `federation`).
+- **Deployment ladder**: personal (single binary SQLite) → SME (single instance, multiple sources) → enterprise multi-site (per-department instances + aggregator + scalability roadmap).
+- **Plan B seam (no RBAC implemented in v0.3)**: `auth.Principal{Name,Scope}` carried in request context (always admin/full today; CLI/MCP actor labels audited); `silences.created_by` and structured MCP audit logs already carry actor context.

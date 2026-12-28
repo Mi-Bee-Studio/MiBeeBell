@@ -243,7 +243,13 @@ mibee-bell service uninstall
 
 ![渠道页数据流：来源折叠与入口汇总](images/channels-flow-fold.webp)
 
-### 3.5 设置
+### 3.5 分级部署与多实例联邦
+
+- **个人/家庭**：单二进制 + SQLite + 单管理员，零配置启动。
+- **中小企业**：单实例多 `source` + 按人订阅 + 显式抑制（`/api/v1/inhibitions`：主机宕机抑制该主机子症状，被抑制事件仍入事件表与审计，恢复自动解除）+ 命名时间窗（`/api/v1/mute-intervals`，静默与订阅免打扰可用 `@名称` 引用）。
+- **企业多站点**：每部门独立实例 + 聚合站，经 `bell-forward` 收事件、M1 下发跨站静默，成员站完全自治；详见 [multi-tenant.md](multi-tenant.md) 与 [scalability.md](scalability.md)。
+
+### 3.6 设置
 
 设置页分四个标签页：
 

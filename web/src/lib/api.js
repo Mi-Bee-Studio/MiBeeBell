@@ -167,6 +167,10 @@ export const api = {
   updateChannel: (id, c) => request('PUT', `/channels/${id}`, c),
   deleteChannel: (id) => request('DELETE', `/channels/${id}`),
   testChannel: (name) => request('POST', `/channels/${encodeURIComponent(name)}/test`, {}),
+  notifyChannel: (name, payload) => request('POST', `/channels/${encodeURIComponent(name)}/notify`, payload),
+  importChannelURLs: (payload) => request('POST', '/channels/import', payload),
+  exportChannelURLs: (includeSecrets = false) => request('GET', `/channels/export?include_secrets=${includeSecrets ? 1 : 0}`),
+  importAny: (format, content, apply = false) => request('POST', `/import?format=${encodeURIComponent(format)}${apply ? '&apply=1' : ''}`, content),
   // per-person subscriptions (P2): list carries recipient_keys + 24h stats
   listSubscriptions: () => request('GET', '/subscriptions'),
   createSubscription: (s) => request('POST', '/subscriptions', s),

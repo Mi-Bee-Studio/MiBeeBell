@@ -2,23 +2,16 @@ package api
 
 import (
 	"context"
+	"io"
 	"net/http"
 	"reflect"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/Mi-Bee-Studio/MiBeeBell/internal/rule"
+	"github.com/Mi-Bee-Studio/MiBeeBell/internal/rulepack"
 	"gopkg.in/yaml.v3"
 )
-
-// ruleBundle is the portable rules pack (#130): export → import is lossless
-// for every rule field, JSON or YAML.
-type ruleBundle struct {
-	Version    int         `json:"version" yaml:"version"`
-	ExportedAt string      `json:"exported_at,omitempty" yaml:"exported_at,omitempty"`
-	Rules      []rule.Rule `json:"rules" yaml:"rules"`
-}
 
 // rulesExport serves GET /api/v1/rules/export[?format=yaml].
 func (h *Handler) rulesExport(w http.ResponseWriter, r *http.Request) {
@@ -31,10 +24,7 @@ func (h *Handler) rulesExport(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, "db", err.Error())
 		return
 	}
-	if rules == nil {
-		rules = []rule.Rule{}
-	}
-	bundle := ruleBundle{Version: 1, ExportedAt: time.Now().UTC().Format(time.RFC3339), Rules: rules}
+	bundle := rulepack.BundleOf(rules)
 	if strings.EqualFold(r.URL.Query().Get("format"), "yaml") {
 		out, yerr := yaml.Marshal(bundle)
 		if yerr != nil {
@@ -65,32 +55,18 @@ func (h *Handler) rulesImport(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusMethodNotAllowed, "method", "POST only")
 		return
 	}
-	body := make([]byte, 0, 4096)
-	buf := make([]byte, 32*1024)
-	for {
-		n, err := r.Body.Read(buf)
-		if n > 0 {
-			body = append(body, buf[:n]...)
-			if len(body) > 4<<20 {
-				writeErr(w, http.StatusRequestEntityTooLarge, "too_large", "rules pack > 4MB")
-				return
-			}
-		}
-		if err != nil {
-			break
-		}
+	body, err := io.ReadAll(io.LimitReader(r.Body, 4<<20))
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, "read_body", err.Error())
+		return
 	}
-	var bundle ruleBundle
-	var arr []rule.Rule
-	if err := yaml.Unmarshal(body, &bundle); err != nil || len(bundle.Rules) == 0 {
-		if err2 := yaml.Unmarshal(body, &arr); err2 != nil {
-			writeErr(w, http.StatusBadRequest, "bad_json", "expected a rules bundle or array (JSON/YAML)")
-			return
-		}
-		bundle.Rules = arr
+	rules, perr := rulepack.Parse(body)
+	if perr != nil {
+		writeErr(w, http.StatusBadRequest, "bad_json", "expected a rules bundle or array (JSON/YAML)")
+		return
 	}
 	dry := r.URL.Query().Get("dry_run") == "1" || r.URL.Query().Get("dry_run") == "true"
-	report, err := h.applyRuleBundle(r.Context(), bundle.Rules, dry)
+	report, err := h.applyRuleBundle(r.Context(), rules, dry)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, "db", err.Error())
 		return

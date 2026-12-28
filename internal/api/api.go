@@ -201,6 +201,17 @@ func writeMatchErr(w http.ResponseWriter, err error) {
 
 func (h *Handler) authed(next func(http.ResponseWriter, *http.Request)) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
+		// #132 B extension seam: authenticated callers carry an auditable
+		// Principal in context (single-admin full scope in v0.3; CLI/MCP may
+		// supply an actor label). Authorization behaviour is unchanged.
+		principal := auth.AdminPrincipal()
+		if actor := strings.TrimSpace(r.Header.Get("X-Bell-Actor")); actor != "" {
+			principal.Name = actor
+		}
+		if scope := strings.TrimSpace(r.Header.Get("X-Bell-Scope")); scope != "" {
+			principal.Scope = scope
+		}
+		r = r.WithContext(auth.WithPrincipal(r.Context(), principal))
 		// fnOS gateway path: identity headers are only trusted on the
 		// Unix-socket listener (GatewayAuthMiddleware mount point), where
 		// the gateway has already validated the fnOS desktop session. A
@@ -965,7 +976,7 @@ func (h *Handler) silences(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		now := time.Now()
-		s := &store.Silence{Match: req.Match, StartsAt: now, Comment: req.Comment, CreatedBy: "admin"}
+		s := &store.Silence{Match: req.Match, StartsAt: now, Comment: req.Comment, CreatedBy: auth.FromContext(r.Context()).Name}
 		if req.Global {
 			s.Match = rule.Match{} // explicit catch-all
 			if req.Comment == "" {
