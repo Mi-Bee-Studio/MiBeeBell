@@ -46,16 +46,18 @@
 
   // token step
   let tokSource = $state('');
-  let tokProtocols = $state(['webhook']); // protocol set for a new token
+  let tokMulti = $state(['webhook']); // collision-free protocols (lit tags)
+  let tokRobot = $state('');          // wecom ⊕ dingtalk radio, '' = none
   let tokSaving = $state(false);
   let tokCreated = $state('');    // full token — shown exactly once
   let tokRevealed = $state(null); // {token, protocols} resolved for an existing token
-  const PROTOCOLS = ['webhook', 'alertmanager', 'grafana', 'pagerduty', 'simple', 'bark', 'feishu', 'wecom', 'dingtalk'];
+  const MULTI_PROTOCOLS = ['webhook', 'alertmanager', 'grafana', 'pagerduty', 'simple', 'bark', 'feishu'];
+  const ROBOT_PROTOCOLS = ['wecom', 'dingtalk'];
 
   function toggleWizProto(p) {
-    tokProtocols = tokProtocols.includes(p)
-      ? tokProtocols.filter((x) => x !== p)
-      : [...tokProtocols, p];
+    tokMulti = tokMulti.includes(p)
+      ? tokMulti.filter((x) => x !== p)
+      : [...tokMulti, p];
   }
 
   // The seeded default token has no create moment, so its full URL comes
@@ -63,7 +65,7 @@
   async function wizShowUrls(tk) {
     try {
       const r = await api.revealIngestToken(tk.id);
-      tokRevealed = { token: r.token, protocols: tk.protocols?.length ? tk.protocols : PROTOCOLS };
+      tokRevealed = { token: r.token, protocols: tk.protocols?.length ? tk.protocols : [...MULTI_PROTOCOLS, ...ROBOT_PROTOCOLS] };
     } catch (e) { toast.bad(e.message); }
   }
 
@@ -139,7 +141,8 @@
     if (tokSaving) return;
     tokSaving = true;
     try {
-      const r = await api.createIngestToken({ ...wizardTokenBody({ source: tokSource }), protocols: tokProtocols });
+      const protocols = tokRobot ? [...tokMulti, tokRobot] : [...tokMulti];
+      const r = await api.createIngestToken({ ...wizardTokenBody({ source: tokSource }), protocols });
       tokCreated = r.token ?? '';
       tokRevealed = null;
       toast.ok(t(lang, 'saved'));
@@ -377,12 +380,21 @@
     {#if !tokCreated}
       <label class="lbl" for="wz-src" style="margin-top:10px">{t(lang, 'wizTokenSource')}</label>
       <input id="wz-src" bind:value={tokSource} placeholder="mibee-nvr" />
-      <label class="lbl" style="margin-top:10px">{t(lang, 'wizTokenProtocols')}</label>
-      <div class="pick" role="group" aria-label={t(lang, 'wizTokenProtocols')}>
-        {#each PROTOCOLS as p (p)}
-          <label class="pk" class:on={tokProtocols.includes(p)}>
-            <input type="checkbox" checked={tokProtocols.includes(p)} onchange={() => toggleWizProto(p)} />
+      <label class="lbl" style="margin-top:10px">{t(lang, 'protocols')}</label>
+      <div class="pick" role="group" aria-label={t(lang, 'protocols')}>
+        {#each MULTI_PROTOCOLS as p (p)}
+          <label class="pk" class:on={tokMulti.includes(p)}>
+            <input type="checkbox" checked={tokMulti.includes(p)} onchange={() => toggleWizProto(p)} />
             {p}
+          </label>
+        {/each}
+      </div>
+      <label class="lbl" style="margin-top:8px">{t(lang, 'robotProtocols')}</label>
+      <div class="row" role="radiogroup" aria-label={t(lang, 'robotProtocols')} style="gap:14px;margin:4px 0 0">
+        {#each ['', ...ROBOT_PROTOCOLS] as p (p)}
+          <label class="lbl" style="margin:0;display:inline-flex;align-items:center;gap:6px;cursor:pointer">
+            <input type="radio" name="wiz-robot-proto" checked={tokRobot === p} onchange={() => (tokRobot = p)} />
+            <span class="mono">{p === '' ? t(lang, 'robotNone') : p}</span>
           </label>
         {/each}
       </div>

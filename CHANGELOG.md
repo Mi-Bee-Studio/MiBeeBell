@@ -15,16 +15,19 @@ All notable changes to this project are documented here. The format follows
   path/JSON form, Feishu / WeCom / DingTalk robots) and the response is
   written back in the detected protocol's own envelope, so repointed
   senders' error handling keeps working. **Protocol sets are per token**
-  (migration 014 `ingest_tokens.protocols`): create/edit picks which
-  protocols the hook accepts for that credential (default `webhook` = the
-  MiBee internal envelope only); existing tokens backfill to ALL protocols
-  so upgrades change nothing. The byte-identical WeCom/DingTalk minimal
-  text/markdown case resolves via the token's enabled set (both enabled =
-  WeCom default, tagged `compat.ambiguous`); DingTalk sign mode and Feishu
-  X-Lark signature verification work unchanged on the hook. The seeded
-  default token never carries the token value into tags (Bark key leak
-  fixed by construction), and `/hook/***` + heartbeat paths join trace
-  url.path redaction.
+  (migration 014 `ingest_tokens.protocols`) and grouped by coexistence in
+  the UI: the seven protocols whose feature detection never collides
+  render as lit-up multi-select tags, while WeCom/DingTalk — whose minimal
+  text is byte-identical — form a radio pair (pick one, or neither).
+  Default `webhook` = the MiBee internal envelope only; existing tokens
+  backfill to ALL protocols so upgrades change nothing. The
+  byte-identical WeCom/DingTalk minimal text/markdown case resolves via
+  the token's enabled set (both enabled = WeCom default, tagged
+  `compat.ambiguous`); DingTalk sign mode and Feishu X-Lark signature
+  verification work unchanged on the hook. The seeded default token never
+  carries the token value into tags (Bark key leak fixed by
+  construction), and `/hook/***` + heartbeat paths join trace url.path
+  redaction.
 
 - **Built-in default ingest token on first boot**: a fresh install
   seeds `mibee` (source `mibee`, protocols `["webhook"]` — the MiBee
@@ -35,16 +38,21 @@ All notable changes to this project are documented here. The format follows
   create-time one-shot display is gone — in practice the seeded default).
   Settings/wizard rework: the token card shows the enabled protocol chips
   plus a "Show full URLs" reveal (universal hook URL, MiBee internal URL,
-  fixed robot entries, heartbeat) with per-URL copy; the ingest switches
-  card is gone with its endpoints.
+  heartbeat) with per-URL copy; the ingest switches card is gone with its
+  endpoints.
 
 ### Changed
 
-- **Removed the five unauthenticated global ingest endpoints** (v0.3
-  breaking): `POST /api/ingest/{alertmanager,pagerduty,simple,grafana}`
-  and the root-level Bark catch-all route are gone — repoint senders at
-  `/hook/{token}` (payload and response shapes are unchanged; enable the
-  matching protocol on that token). The `config.yaml` switches
+- **Removed the five unauthenticated global ingest endpoints and the
+  three fixed robot routes** (v0.3 breaking):
+  `POST /api/ingest/{alertmanager,pagerduty,simple,grafana}`, the
+  root-level Bark catch-all route, and
+  `/api/ingest/{feishu,wecom,dingtalk}-bot/{token}` (the #86 compat
+  entries, superseded by the hook's feishu/wecom/dingtalk protocols) are
+  gone — repoint senders at `/hook/{token}` (payload and response shapes
+  are unchanged; enable the matching protocol on that token; DingTalk
+  sign-mode senders keep the trailing `?` so appended sign params land in
+  the query). The `config.yaml` switches
   `ingest.{alertmanager,pagerduty,simple,grafana,bark_compat}` no longer
   exist (unknown yaml keys are ignored without error); the settings ingest
   section carries only the mqtt/token counts now. Bark path-form senders

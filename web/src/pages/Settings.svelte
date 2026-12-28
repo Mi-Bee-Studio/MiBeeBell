@@ -201,8 +201,12 @@
 
   // open-time snapshots for the two simple modals (password / token)
   function openPwd() { editPwd = { current: '', next: '', confirm: '' }; modalSnap = sortedStringify(editPwd); }
-  // The nine payload shapes /hook/{token} can decode (internal/ingest/protocol).
-  const PROTOCOLS = ['webhook', 'alertmanager', 'grafana', 'pagerduty', 'simple', 'bark', 'feishu', 'wecom', 'dingtalk'];
+  // The nine payload shapes /hook/{token} can decode (internal/ingest/protocol),
+  // split by how they can share one URL:
+  //  - MULTI_PROTOCOLS feature-detect without collisions → lit-up tag toggles
+  //  - wecom/dingtalk minimal text is byte-identical → a radio pair, one or none
+  const MULTI_PROTOCOLS = ['webhook', 'alertmanager', 'grafana', 'pagerduty', 'simple', 'bark', 'feishu'];
+  const ROBOT_PROTOCOLS = ['wecom', 'dingtalk'];
   function openToken() {
     editToken = { name: '', default_source: '', token: '', protocols: ['webhook'], heartbeat_timeout_s: 0, bot_secret: '', has_bot_secret: false, clear_bot_secret: false };
     modalSnap = sortedStringify(editToken);
@@ -225,19 +229,29 @@
   }
   // legacy rows (pre-migration-014) store no protocol set = everything on
   function tokenProtocols(tk) {
-    return tk.protocols?.length ? tk.protocols : PROTOCOLS;
+    return tk.protocols?.length ? tk.protocols : [...MULTI_PROTOCOLS, ...ROBOT_PROTOCOLS];
   }
   function toggleProtocol(p) {
     editToken.protocols = editToken.protocols.includes(p)
       ? editToken.protocols.filter((x) => x !== p)
       : [...editToken.protocols, p];
   }
+  // the wecom/dingtalk radio pair derives from and writes back into the
+  // flat protocol set; a legacy token that enabled BOTH displays wecom
+  // (the hook's default resolution) and saving converges the set
+  function robotPick() {
+    if (editToken.protocols.includes('wecom')) return 'wecom';
+    if (editToken.protocols.includes('dingtalk')) return 'dingtalk';
+    return '';
+  }
+  function setRobotPick(p) {
+    const rest = editToken.protocols.filter((x) => x !== 'wecom' && x !== 'dingtalk');
+    editToken.protocols = p ? [...rest, p] : rest;
+  }
   // ── ingest URLs: the addresses pasted into senders ─────────
-  // One universal hook URL decodes every enabled protocol; the fixed
-  // paths stay as pin-the-protocol fallbacks.
+  // One universal hook URL decodes every enabled protocol.
   function hookUrlOf(token) { return `${appBase()}hook/${encodeURIComponent(token)}`; }
   function internalUrlOf(token) { return `${appBase()}api/ingest/webhook/${encodeURIComponent(token)}`; }
-  function botUrlOf(kind, token) { return `${appBase()}api/ingest/${kind}-bot/${encodeURIComponent(token)}`; }
   function heartbeatUrlOf(token) { return `${appBase()}api/ingest/heartbeat/${encodeURIComponent(token)}`; }
   function copyText(text) {
     navigator.clipboard?.writeText(text);
@@ -248,7 +262,7 @@
   // reveal endpoint (in practice the seeded default mibee token, which
   // has no create moment left).
   function revealCreated(tk, protocols) {
-    revealed = { token: tk.token, protocols: protocols?.length ? protocols : PROTOCOLS, heartbeat: false, once: true };
+    revealed = { token: tk.token, protocols: protocols?.length ? protocols : [...MULTI_PROTOCOLS, ...ROBOT_PROTOCOLS], heartbeat: false, once: true };
   }
   async function showUrls(tk) {
     try {
@@ -677,7 +691,7 @@
 {/snippet}
 
 <!-- ingest tokens (ADR-034): one universal hook URL per token,
-     protocol set gated, fixed paths as pinned fallbacks -->
+     protocol set gated -->
 <div class="card" style="margin-bottom:14px">
   <div class="row" style="justify-content:space-between">
     <div>
@@ -740,20 +754,13 @@
       <p class="hint" style="margin:8px 0 0"><Icon name="key" size={12} /> {t(lang, 'internalUrl')} — <span>{t(lang, 'internalUrlHint')}</span></p>
       {@render urlRow(t(lang, 'internalUrl'), internalUrlOf(r.token))}
     {/if}
-    {#each [['feishu', 'feishuBot'], ['wecom', 'wecomBot'], ['dingtalk', 'dingtalkBot']] as [kind, label] (kind)}
-      {#if r.protocols.includes(kind)}
-        {@render urlRow(t(lang, label), botUrlOf(kind, r.token))}
-      {/if}
-    {/each}
     {#if r.heartbeat}
       {@render urlRow('heartbeat', heartbeatUrlOf(r.token))}
     {/if}
     {#if r.once}
       <p class="hint" style="margin:8px 0 0;color:var(--warn)"><Icon name="alert" size={12} /> {t(lang, 'tokenOnceHint')}</p>
-      {@render urlRow('token', r.token)}
-    {:else}
-      {@render urlRow('token', r.token)}
     {/if}
+    {@render urlRow('token', r.token)}
     <div class="row" style="margin-top:10px">
       <button class="sm" onclick={() => (revealed = null)}>{t(lang, 'close')}</button>
     </div>
@@ -942,11 +949,24 @@
     <label class="lbl" for="lf34">{t(lang, 'defaultSource')}</label>
     <input id="lf34" bind:value={editToken.default_source} placeholder={t(lang, 'tokenSourcePh')} />
     <label class="lbl" style="margin-top:8px">{t(lang, 'protocols')}</label>
+    <!-- lit-up tag toggles: protocols that feature-detect without
+         collisions all ride the one /hook URL together -->
     <div class="pick" role="group" aria-label={t(lang, 'protocols')}>
-      {#each PROTOCOLS as p (p)}
+      {#each MULTI_PROTOCOLS as p (p)}
         <label class="pk" class:on={editToken.protocols.includes(p)}>
           <input type="checkbox" checked={editToken.protocols.includes(p)} onchange={() => toggleProtocol(p)} />
           {p}
+        </label>
+      {/each}
+    </div>
+    <!-- radio pair: wecom/dingtalk minimal text is byte-identical, so the
+         two cannot ride the same URL unpinned — one, or neither -->
+    <label class="lbl" style="margin-top:8px">{t(lang, 'robotProtocols')}</label>
+    <div class="row" role="radiogroup" aria-label={t(lang, 'robotProtocols')} style="gap:14px;margin:4px 0 0">
+      {#each ['', ...ROBOT_PROTOCOLS] as p (p)}
+        <label class="lbl" style="margin:0;display:inline-flex;align-items:center;gap:6px;cursor:pointer">
+          <input type="radio" name="robot-proto" checked={robotPick() === p} onchange={() => setRobotPick(p)} />
+          <span class="mono">{p === '' ? t(lang, 'robotNone') : p}</span>
         </label>
       {/each}
     </div>

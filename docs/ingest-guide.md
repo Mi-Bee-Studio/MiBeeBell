@@ -13,7 +13,6 @@
 |---|---|---|---|---|
 | **通用智能入口** | `GET/POST /hook/{token}`（Bark 路径式再加 `/{标题}/{内容}`） | URL 内 token + **按令牌启用的协议集** | 自动识别：MiBee 信封 / Alertmanager / Grafana / PagerDuty / ntfy·Gotify / Bark / 飞书 / 企微 / 钉钉 | **一个 URL 给所有系统**——响应还按协议回写对应信封，发送方的错误处理照常工作 |
 | **MiBee 内部协议** | `POST /api/ingest/webhook/{token}` | URL 内 token | Bell 信封 JSON（纯信封，无识别） | Steward / NVR / 相机等 MiBee 系列的稳定契约；与通用入口对信封载荷等效 |
-| **固定协议入口**（兜底） | `POST /api/ingest/{feishu,wecom,dingtalk}-bot/{token}` | URL 内 token（可配平台签名密钥） | 对应 IM 机器人原生格式 | 极简同形载荷想钉死协议、或按平台分密钥时用 |
 | **源心跳** | `POST /api/ingest/heartbeat/{token}` | URL 内 token | 空 body | dead man's switch（见 §四点五） |
 | MQTT / 邮件 | broker 账号 / IMAP | 见 config | 生态内专用 |
 
@@ -21,9 +20,9 @@
 
 ### 通用入口怎么识别
 
-按载荷**特征级联**判定，唯一的不可判定点是企微/钉钉的极简 text/markdown（字节级同形）：按令牌启用集消歧（只启用其一归其一；双启用默认企微并在事件上打 `compat.ambiguous` 标签）；`at`/`link`/`actionCard`/`feedCard` 判钉钉、`news`/`template_card` 判企微、URL 带 `?timestamp=&sign=` 判钉钉加签。
+按载荷**特征级联**判定。七种协议（MiBee 信封 / Alertmanager / Grafana / PagerDuty / ntfy·Gotify / Bark / 飞书）特征互不冲突，可同时启用共存于同一个 URL——建令牌时以**点亮标签多选**；唯一的例外是企微/钉钉：两者极简 text/markdown 字节级同形、无法在同一 URL 无歧义共存，故 UI 为**单选框二选一**（可都不选）。存量升级令牌若同时启用了两者，识别按默认企微兜底并在事件上打 `compat.ambiguous` 标签，编辑令牌保存后即收敛。`at`/`link`/`actionCard`/`feedCard` 判钉钉、`news`/`template_card` 判企微、URL 带 `?timestamp=&sign=` 判钉钉加签。
 
-**建令牌时勾选启用协议**（默认只启用 `webhook` = MiBee 信封）——通用 URL 只识别并接受勾选的协议；未启用的协议按该协议自己的信封报错。给 Grafana 的令牌就只勾 grafana，给钉钉加签机器人的令牌勾 dingtalk 并配 `bot_secret`，互不串道。
+未启用的协议按该协议自己的信封报错（`protocol_disabled`）。给 Grafana 的令牌就只勾 grafana，给钉钉加签机器人的令牌选 dingtalk 并配 `bot_secret`，互不串道。**钉钉加签发送方注意**：发送方工具通常在 URL 后追加 `&timestamp=…&sign=…`，请把机器人 webhook 填成 `/hook/{令牌}?`（末尾带 `?`），追加参数才会落进 query 被校验。
 
 ## 二、MiBee 内部协议：Bell 信封契约
 
@@ -60,7 +59,7 @@ curl -X POST "http://192.0.2.10:9080/api/ingest/webhook/<你的token>" \
 | **一切内置 "Send to PagerDuty" 的工具** | 把 PD URL 换成 `http://192.0.2.10:9080/hook/<token>` | 改个 URL（`trigger/resolve` 经 `dedup_key` 自动配对，`acknowledge` 记 info 不打扰） |
 | **ntfy / Gotify 桥** | ntfy JSON（含 `topic`）或 Gotify（`title/message/priority`）POST 到 `/hook/<token>`；ntfy 头模式（纯文本 + `X-Title` 等头）同样受理 | 改个 URL |
 | **Bark 存量脚本** | 把原 `api.day.app/yourkey` 换成 `http://192.0.2.10:9080/hook/<令牌>`（`yourkey` = 你的 Bell 令牌） | 改个 URL |
-| **发往飞书/企微/钉钉群机器人的存量脚本** | 把机器人 webhook 换成对应固定入口（或直接发 `/hook/<token>`——响应仍按平台信封回写） | 改个 URL；钉钉加签模式配 `bot_secret` |
+| **发往飞书/企微/钉钉群机器人的存量脚本** | 把机器人 webhook 换成 `/hook/<token>`（响应仍按平台信封回写；钉钉加签末尾带 `?`） | 改个 URL；钉钉加签模式配 `bot_secret` |
 | **任意脚本 / cron / CI** | curl POST 信封（上文模板；severity 容忍 crit/down/fatal/sev1/… 同义词） | 一行 |
 | **Zabbix 6+** | 部署 `deploy/zabbix/`（官方 media 脚本，Zabbix 侧打包） | 一次配置 |
 | **Uptime Kuma / PRTG / syslog / SNMP trap** | 薄适配层映射成信封再 POST | 一个十几行的转换脚本 |
@@ -114,7 +113,7 @@ curl -H "Authorization: Bearer $TOKEN" "http://192.0.2.10:9080/api/v1/events?sou
 
 ## 五、v0.2.x → v0.3 迁移（breaking）
 
-- 五个免鉴权全局端点**已删除**：`POST /api/ingest/{alertmanager,pagerduty,simple,grafana}`、根路径 Bark 路由——一律改发 `/hook/{token}`（对应协议在该令牌上启用即可，载荷与响应形状完全不变）
+- 五个免鉴权全局端点与三个固定机器人路由**已删除**：`POST /api/ingest/{alertmanager,pagerduty,simple,grafana}`、根路径 Bark 路由、`/api/ingest/{feishu,wecom,dingtalk}-bot/{token}`——一律改发 `/hook/{token}`（对应协议在该令牌上启用即可，载荷与响应形状完全不变）
 - `config.yaml` 的 `ingest.{alertmanager,pagerduty,simple,grafana,bark_compat}` 开关键失效（忽略不报错）
 - Bark 存量脚本：`api.day.app/<key>/...` → `http://<bell>/hook/<令牌>/...`
 - 令牌协议集：升级时存量令牌自动回填为全协议（行为不变）；新令牌默认只启用 `webhook`
