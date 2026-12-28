@@ -217,7 +217,7 @@ Each rule = "which events from which sources → delivered to which channels + c
 
 ![Per-person subscriptions page](../images/subscriptions.webp)
 
-Rules decide "whether to alert"; subscriptions decide "who receives what, where, and when" — each person subscribes to just their own slice. This is a second delivery layer beyond rule channels: the alert first broadcasts to the channel per its rule, then fans out to individuals per their subscriptions.
+Rules decide "whether to alert, and into which shared channel"; subscriptions decide "which person gets an extra copy, over which private path, with which do-not-disturb hours": rules are layer one (event → channel broadcast), subscriptions are a second fan-out layered on top (notification → the person, optionally at a private address); dedup/cooldown run once per notification, so multiple subscriptions never multiply the noise.
 
 Each subscription = a name (person / role) × what to watch × where it goes × quiet hours:
 
