@@ -130,3 +130,9 @@ func Register(typeName string, f Factory)
 ## 渠道自动巡检（P0-2，默认关）
 
 设置 → 系统与留存 → 渠道自动巡检（`health_check:` 节）。启用后按间隔对每个 enabled 渠道发送巡检消息（与手动「测试」同路径，标题带 🩺 标记）；ok↔degraded 翻转产生 `mibee-bell/channel.unhealthy` 自告警（dedup key `channel-unhealthy-<名>` 配对 resolved），健康态写 `channels.health_status`（投递路径同样维护该列）。指标 `bell_channel_checks_total{channel,result}`。
+
+## 通用 URL 导入/导出与脚本通知（#129）
+
+- Channels 页「导入 URL」或 `POST /api/v1/channels/import` 接受每行一条 Apprise / Shoutrrr / `bell://` URL（`discord://`、`slack://`、`tgram://`、`ntfy://`、`bark://`、`pushover://`、`smtp://`、`webhook://`、`feishu://`、`wecom://`、`dingtalk://`、`line://`、`twilio://`、`pagerduty://`、`opsgenie://`）；不支持的 scheme 进入报告 `unsupported` 而不静默丢弃。
+- `GET /api/v1/channels/export?include_secrets=1` 导出 `bell://<type>?k=v` 往返格式；默认掩码凭据字段。
+- `POST /api/v1/channels/{name}/notify`（CLI `mibee-bell notify`）按任意标题/正文/级别经渠道发送；`mibee-bell import <file>` 支持渠道 URL 清单、规则包、Alertmanager、Grafana OnCall、Opsgenie 导入并输出可读未支持清单（见 [automation.md](automation.md)）。

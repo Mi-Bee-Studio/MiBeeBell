@@ -140,4 +140,3 @@ var HeartbeatState = promauto.NewGaugeVec(prometheus.GaugeOpts{
 	Name: "bell_heartbeat_state",
 	Help: "Current dead-man switch phase per source (unknown|healthy|late|down).",
 }, []string{"source", "state"})
-

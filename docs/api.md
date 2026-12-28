@@ -313,3 +313,12 @@ Bell 侧三件套中的两件（UDP 广播路径端口未登记，暂不实现�
 
 - 摄取端点（§1）从 v0.1 起视为**对外稳定契约**：字段只增不改语义。
 - `/api/v1/*` 在 v0.x 阶段允许破坏性调整（仅 Web UI 与生态内工具消费），v1.0 起冻结。
+
+## v0.3 新增管理接口（#128 #129 #130）
+
+- **摄取令牌心跳计划**（#128）：`POST/PUT /api/v1/ingest-tokens` 支持 `heartbeat_schedule`（`cron:0 9 * * *` / `oncalendar:*-*-* 09:00:00` / `daily|hourly|weekly` / `interval:30m`，也可用简写 `schedule`）、`heartbeat_timezone`（`timezone`）、`heartbeat_grace_s`（`grace_period_s`）、`heartbeat_missed_n`（`missed_n`）、`heartbeat_source_ref`（`expected_source_ref`）；列表 DTO `heartbeat` 回显 `schedule/timezone/grace_period_s/missed_n/expected_source_ref` 与 `state`（ok/late/alerted）。
+- **显式抑制**（#130）：`GET/POST /api/v1/inhibitions`、`GET/PUT/DELETE /api/v1/inhibitions/{id}`、`GET /api/v1/inhibitions/audit?limit=`。字段 `{name, source_match, triggers_on, suppress_match, expires_after_s, enabled}`；触发器事件（同 source + dedup_key）恢复时解除，被抑制事件保留在 events 表并写审计。
+- **命名时间窗**（#130）：`GET/POST /api/v1/mute-intervals`、`GET/PUT/DELETE /api/v1/mute-intervals/{id}`，字段 `{name, cron_expr:"HH:MM-HH:MM", timezone, exceptions:["YYYY-MM-DD"]}`；静默 `cron` 与订阅 `QuietHours` 可用 `@名称` 引用。
+- **规则包**（#130）：`GET /api/v1/rules/export[?format=yaml]`（versioned snake_case bundle）、`POST /api/v1/rules/import[?dry_run=1]`（差异报告 created/updated/unchanged/errors）、`POST /api/v1/rules/preview` 支持批量 `{rules:[{name,match,rule_id,priority}]}`。
+- **通用渠道/迁移导入**（#129）：`POST /api/v1/channels/import`、`GET /api/v1/channels/export?include_secrets=`、`POST /api/v1/channels/{name}/notify`、`POST /api/v1/import?format=auto|channels|rules|alertmanager|oncall|opsgenie&apply=1`（默认 dry-run）。
+- **审计扩展位**（#132）：管理 API 接受可选 `X-Bell-Actor` / `X-Bell-Scope` 标签写入请求 Principal 上下文；v0.3 恒为单管理员 full 权限。

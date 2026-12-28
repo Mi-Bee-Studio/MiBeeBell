@@ -136,3 +136,7 @@ limit 30/min; optional outbound proxy.
 ## Channel health check (P0-2, off by default)
 
 Settings → System & retention → Channel health probe (the `health_check:` section). When enabled, a probe message is sent to every enabled channel at the set interval (the same path as the manual "Send test", with a 🩺 marker in the title); an ok↔degraded flip raises the `mibee-bell/channel.unhealthy` self-alert (dedup key `channel-unhealthy-<name>`, paired with resolved), and the health state is written to `channels.health_status` (the delivery path maintains the same column). Metric `bell_channel_checks_total{channel,result}`.
+
+## Universal URL import/export & scripting (#129)
+
+Channels page "Import URLs" / `POST /api/v1/channels/import` accepts Apprise / Shoutrrr / `bell://` URLs (line per URL) and reports unsupported schemes explicitly; `GET /api/v1/channels/export?include_secrets=1` exports `bell://` URLs (credentials masked by default); `POST /api/v1/channels/{name}/notify` (CLI `mibee-bell notify`) sends arbitrary notifications. `mibee-bell import` migrates URL lists, rule packs, Alertmanager, Grafana OnCall and Opsgenie exports with a readable unsupported list — see [automation.md](automation.md).

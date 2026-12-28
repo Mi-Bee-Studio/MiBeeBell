@@ -22,7 +22,7 @@ export function pick(o, k) {
 export const TIERS = ['sources', 'rules', 'channels'];
 // Full-chain rails (#125): L0 gates and output fan-out sit outside the
 // three routing columns but share the same model, SSE bus and node ids.
-export const GATE_LIST = ['silence', 'persist_filter', 'dedup', 'cooldown', 'routing'];
+export const GATE_LIST = ['silence', 'inhibition', 'persist_filter', 'dedup', 'cooldown', 'routing'];
 export const gateId = (g) => `gate:${g}`;
 export const extraId = (x) => `x:${x}`;
 export const AGG = { sources: 'agg:sources', rules: 'agg:rules', channels: 'agg:channels' };
