@@ -5,7 +5,7 @@
   // channels are preselected, and the seeded default token can drive the
   // self-test through /reveal without creating another token.
   import { onDestroy } from 'svelte';
-  import { api, ingestWebhook, appBase } from '../lib/api.js';
+  import { api, ingestWebhook, appBase, friendlyMessage } from '../lib/api.js';
   import { t } from '../lib/i18n.js';
   import { toast } from '../lib/toast.js';
   import { live } from '../lib/live.js';
@@ -155,7 +155,7 @@
       await api.testChannel(name);
       chTest = 'ok';
     } catch (e) {
-      chTest = `fail:${e.message}`;
+      chTest = `fail:${e.friendly || friendlyMessage(e, lang)}`;
     } finally { chTesting = false; }
   }
 
@@ -261,7 +261,7 @@
       await ingestWebhook(token, testEvent(testSeq, lang));
     } catch (e) {
       testState = 'error';
-      testErr = e.message;
+      testErr = e.friendly || friendlyMessage(e, lang);
       diagnoseTest();
       return;
     }
@@ -410,7 +410,7 @@
       <label class="lbl" for="wz-ch-name">{t(lang, 'wizChannelName')}<span class="req">*</span></label>
       <input id="wz-ch-name" bind:value={chName} placeholder="ops-ntfy" />
       {#each schemaFor(chPicked)?.fields ?? [] as f}
-        <label class="lbl" for="wz-fld-{f.key}">{fieldLabel(f, lang)}{#if f.required || f.subLabel}<span class="req">*</span>{/if}</label>
+        <label class="lbl" for="wz-fld-{f.key}">{fieldLabel(f, lang, 'broadcast')}{#if f.required || f.subLabel}<span class="req">*</span>{/if}</label>
         {#if f.type === 'textarea'}
           <textarea id="wz-fld-{f.key}" class="code" rows="5" bind:value={chFields[f.key]}
             placeholder={f.placeholder ?? ''}></textarea>
@@ -578,7 +578,6 @@
       <button onclick={onclose}>{t(lang, 'wizLater')}</button>
       <button class="primary" onclick={next}>{t(lang, 'wizStart')}</button>
     {:else if step < STEP_KEYS.length - 1}
-      <button class="ghost" onclick={next}>{t(lang, 'wizSkip')}</button>
       <button class="primary" onclick={next}>{t(lang, 'wizNext')} →</button>
     {:else}
       <button class="primary" onclick={onclose}>{t(lang, 'wizDone')}</button>

@@ -30,4 +30,26 @@ describe('UI regression guards', () => {
     const text = src('pages/Settings.svelte');
     expect(text).toContain('ai.decision.embedded = true');
   });
+
+  it('copy never claims a restart is required (all settings apply hot)', () => {
+    const text = src('lib/i18n.js');
+    expect(text).not.toContain('保存后重启生效');
+    expect(text).not.toContain('restart after save');
+  });
+
+  it('wizard exposes no internal rule name and has no duplicate skip/next actions', () => {
+    const text = src('components/SetupWizard.svelte');
+    expect(text).not.toContain("wizSkip");
+    const i18nText = src('lib/i18n.js');
+    expect(i18nText).not.toContain('已存在 setup-default');
+    expect(i18nText).not.toContain('setup-default already exists');
+  });
+
+  it('trace view localizes outcomes, gates, severities and delivery states', () => {
+    const text = src('pages/History.svelte');
+    expect(text).toContain('outcomeLabel');
+    expect(text).toContain('gateLabel');
+    expect(text).toContain('recipientLabel');
+    expect(text).not.toContain("? 'pending'");
+  });
 });

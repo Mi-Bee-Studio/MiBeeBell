@@ -528,6 +528,16 @@
       default: return t(lang, 'aiStateBreakerOpen');
     }
   }
+  function aiReasonLabel(r) {
+    if (r === 'timeout') return t(lang, 'aiReasonTimeout');
+    if (r === 'error') return t(lang, 'aiReasonError');
+    return r || '';
+  }
+  function stageLabel(st) {
+    if (st === 'pre_route') return t(lang, 'stagePreRoute');
+    if (st === 'post_route') return t(lang, 'stagePostRoute');
+    return t(lang, 'stagePreDispatch');
+  }
   load();
 
   // Leave guard (#119): in-app route switches ask via App's nav guard and a
@@ -591,14 +601,14 @@
             <div class="ico" style="background:color-mix(in srgb, {aiStateClass(a)} 16%, transparent);color:{aiStateClass(a)}"><Icon name="bot" size={18} /></div>
             <div class="ttl">
               <div class="nm mono">{a.name}</div>
-              <div class="ty" style="color:{aiStateClass(a)}">● {aiStateLabel(a)} · T{a.tier}</div>
+              <div class="ty" style="color:{aiStateClass(a)}">● {aiStateLabel(a)} · {a.tier === 1 ? t(lang, 'aiTierLocal') : t(lang, 'aiTierCloud')}</div>
             </div>
           </div>
           <div class="body">
             {#if a.consecutive_errors > 0}
-              <span class="chip">{t(lang, 'aiConsecutiveFails')} ×{a.consecutive_errors}{#if a.last_reason} ({a.last_reason}){/if}</span>
+              <span class="chip">{t(lang, 'aiConsecutiveFails')} ×{a.consecutive_errors}{#if a.last_reason}（{aiReasonLabel(a.last_reason)}）{/if}</span>
             {/if}
-            {#if a.breaker_opens > 0}<span class="chip">breaker ×{a.breaker_opens}</span>{/if}
+            {#if a.breaker_opens > 0}<span class="chip">{tf(lang, 'aiBreakerLabel', { n: a.breaker_opens })}</span>{/if}
           </div>
           {#if a.last_error}
             <div class="foot"><span class="muted mono" style="font-size:11px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title={a.last_error}>{a.last_error}</span></div>
@@ -1061,7 +1071,7 @@
               <input type="checkbox" checked={!s.disabled} onchange={(e) => toggleEnrich(s, e.currentTarget.checked)} />
               <span class="knob"></span>
             </label>
-            <span class="muted" style="font-size:11px;display:inline-flex;align-items:center;gap:4px"><Icon name="clock" size={12} /> {s.timeout_seconds || 10}s{#if s.stage} · {s.stage}{/if}</span>
+            <span class="muted" style="font-size:11px;display:inline-flex;align-items:center;gap:4px"><Icon name="clock" size={12} /> {s.timeout_seconds || 10}s{#if s.stage} · {stageLabel(s.stage)}{/if}</span>
             <div class="right">
               <button class="sm" onclick={() => editS(s)}><Icon name="edit" size={12} /> {t(lang, 'edit')}</button>
               <button class="sm danger" onclick={() => (confirmDel = { kind: 'service', name: s.name })}>{t(lang, 'delete')}</button>
@@ -1240,9 +1250,9 @@
       <div>
         <label class="lbl" for="svc-stage">{t(lang, 'stage')}</label>
         <select id="svc-stage" bind:value={editService.stage}>
-          <option value="">pre_dispatch</option>
-          <option value="pre_route">pre_route</option>
-          <option value="post_route">post_route</option>
+          <option value="">{t(lang, 'stagePreDispatch')}</option>
+          <option value="pre_route">{t(lang, 'stagePreRoute')}</option>
+          <option value="post_route">{t(lang, 'stagePostRoute')}</option>
         </select>
       </div>
     </div>

@@ -1,5 +1,5 @@
 <script>
-  import { api } from '../lib/api.js';
+  import { api, friendlyMessage } from '../lib/api.js';
   import { t } from '../lib/i18n.js';
   import { toast } from '../lib/toast.js';
   import { channelSchemas, schemaFor, fieldLabel } from '../lib/channelSchema.js';
@@ -160,7 +160,7 @@
     const mode = editing.Mode || 'broadcast';
     return sch.fields
       .filter((f) => (f.required || (mode !== 'template' && !!f.subLabel)) && !(editing.jsonMode ? json[f.key] : editing.fields[f.key]))
-      .map((f) => fieldLabel(f, lang));
+      .map((f) => fieldLabel(f, lang, mode));
   }
 
   function safeJson() {
@@ -206,8 +206,9 @@
       testResult = { ...testResult, [c.Name]: 'ok' };
       toast.ok(`${c.Name}: ${t(lang, 'testOk')}`);
     } catch (e) {
-      testResult = { ...testResult, [c.Name]: `fail:${e.message}` };
-      toast.bad(`${c.Name}: ${e.message}`);
+      const msg = e.friendly || friendlyMessage(e, lang);
+      testResult = { ...testResult, [c.Name]: `fail:${msg}` };
+      toast.bad(`${c.Name}: ${msg}`);
     } finally { testing = ''; }
   }
 
@@ -378,7 +379,7 @@
 
     {#if !editing.jsonMode}
       {#each schemaFor(editing.Type)?.fields ?? [] as f}
-        <label class="lbl" for="fld-{f.key}">{fieldLabel(f, lang)}{#if f.required || ((editing.Mode || 'broadcast') !== 'template' && f.subLabel)}<span class="req">*</span>{/if}</label>
+        <label class="lbl" for="fld-{f.key}">{fieldLabel(f, lang, editing.Mode || 'broadcast')}{#if f.required || ((editing.Mode || 'broadcast') !== 'template' && f.subLabel)}<span class="req">*</span>{/if}</label>
         {#if f.type === 'textarea'}
           <textarea id="fld-{f.key}" class="code" rows="6"
             bind:value={editing.fields[f.key]}

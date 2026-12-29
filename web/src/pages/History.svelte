@@ -1,7 +1,7 @@
 <script>
   import { onDestroy } from 'svelte';
-  import { api, noteColor, noteIcon, deliveryLabel, sevLabel } from '../lib/api.js';
-  import { t, tf } from '../lib/i18n.js';
+  import { api, noteColor, noteIcon, deliveryLabel, sevLabel, outcomeLabel, recipientLabel, friendlyMessage } from '../lib/api.js';
+  import { t, tf, gateLabel } from '../lib/i18n.js';
   import { relTime, absTime, parseTs } from '../lib/time.js';
   import { toast } from '../lib/toast.js';
   import { live, liveChipState } from '../lib/live.js';
@@ -185,7 +185,7 @@ import FederationCard from '../components/FederationCard.svelte';
       api.aiStatus().then((x) => (aiStatus = x)).catch(() => {});
       loadOverview();
     } catch (e) {
-      error = e.message;
+      error = e.friendly || friendlyMessage(e, lang);
     } finally {
       loaded = true;
       // checklist fetch and this load race on mount: whichever finishes
@@ -524,7 +524,7 @@ import FederationCard from '../components/FederationCard.svelte';
   {/if}
   {#if aiSource}
     <button class="chip" onclick={() => (aiSource = '')} title={t(lang, 'exactSourceChip')}>
-      source: {aiSource} ×
+      {tf(lang, 'sourceChip', { name: aiSource })} ×
     </button>
   {/if}
   <button class="ghost sm" onclick={() => { aiAsk = true; }} title={t(lang, 'aiQueryTitle')}>
@@ -785,9 +785,9 @@ import FederationCard from '../components/FederationCard.svelte';
             <div style="font-size:12.5px">{c.cause}</div>
             <div class="row" style="gap:6px;margin-top:6px;flex-wrap:wrap">
               <span class="chip">{tf(lang, 'aiCorrelateSignals', { n: c.signals })}</span>
-              <span class="chip">{c.severity}</span>
+              <span class="chip">{sevLabel(lang, c.severity)}</span>
               {#each c.sources as s}<span class="chip">{s}</span>{/each}
-              <span class="muted" style="font-size:11px">{new Date(c.first_seen).toTimeString().slice(0, 5)}–{new Date(c.last_seen).toTimeString().slice(0, 5)}</span>
+              <span class="muted" style="font-size:11px">{absTime(c.first_seen)} – {absTime(c.last_seen)}</span>
             </div>
             {#if c.titles?.length}
               <div class="muted mono" style="font-size:11px;margin-top:4px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title={c.titles.join(' · ')}>
@@ -817,7 +817,7 @@ import FederationCard from '../components/FederationCard.svelte';
             <div class="row" style="gap:6px;flex-wrap:wrap">
               <span class="chip">{d.event.Source}</span>
               <span class="chip">{d.event.Type}</span>
-              <span class="chip">{d.event.Severity}</span>
+              <span class="chip">{sevLabel(lang, d.event.Severity)}</span>
               {#if d.event.SourceRef}<span class="mono" style="font-size:11px">{d.event.SourceRef}</span>{/if}
               <span class="muted mono" style="font-size:11px">{d.event.ID}</span>
             </div>
@@ -830,7 +830,7 @@ import FederationCard from '../components/FederationCard.svelte';
           {#if out}
             <div class="row" style="gap:6px;flex-wrap:wrap">
               <span class="chip {out.outcome === 'dropped' ? '' : 'accent'}" style={out.outcome === 'dropped' ? 'border-color:var(--warn)' : ''}>
-                {out.outcome === 'dropped' ? t(lang, 'traceSuppressed') : out.outcome} · {out.gate || '-'}
+                {outcomeLabel(lang, out.outcome)}{#if out.gate} · {gateLabel(lang, out.gate)}{/if}
               </span>
               {#if out.reason}<span class="muted" style="font-size:12px">{out.reason}</span>{/if}
             </div>
@@ -853,7 +853,7 @@ import FederationCard from '../components/FederationCard.svelte';
         <section>
           <div class="lbl">{t(lang, 'traceNotify')}</div>
           <div class="row" style="gap:6px;flex-wrap:wrap">
-            <span class="chip">{pascal(d.notification, 'Severity')}</span>
+            <span class="chip">{sevLabel(lang, pascal(d.notification, 'Severity'))}</span>
             <span>{pascal(d.notification, 'Title')}</span>
             {#if pascal(d.notification, 'Escalated')}<span class="chip accent">{t(lang, 'traceEscalation')}</span>{/if}
             {#if pascal(d.notification, 'AIStatus')}<span class="chip">{pascal(d.notification, 'AIStatus')}</span>{/if}
@@ -866,7 +866,7 @@ import FederationCard from '../components/FederationCard.svelte';
               <div class="row" style="gap:6px;font-size:12px">
                 <span class="dot {delivClass(dl.Status)}"></span>
                 <span class="mono">{dl.ChannelName}</span>
-                <span class="chip">{dl.Status}</span>
+                <span class="chip">{deliveryLabel(lang, dl.Status)}</span>
                 <span class="muted">×{dl.Attempt}</span>
                 {#if dl.Error}<span class="muted" style="font-size:11px">{dl.Error}</span>{/if}
               </div>
@@ -881,7 +881,7 @@ import FederationCard from '../components/FederationCard.svelte';
             {#each d.recipients as r (r.ID)}
               <div class="row" style="gap:6px;font-size:12px">
                 <span class="chip">{r.SubscriptionName || ('#' + r.SubscriptionID)}</span>
-                <span class="chip">{r.Outcome}</span>
+                <span class="chip">{recipientLabel(lang, r.Outcome)}</span>
               </div>
             {/each}
           </section>
@@ -891,9 +891,9 @@ import FederationCard from '../components/FederationCard.svelte';
             <div class="lbl">{t(lang, 'traceEscalation')}</div>
             {#each d.escalations as es (es.ID)}
               <div class="row" style="gap:6px;font-size:12px">
-                <span class="chip">{es.DedupKey}</span>
-                <span class="chip">{es.Fired ? t(lang, 'traceEscalation') : es.Cancelled ? t(lang, 'disabled') : 'pending'}</span>
-                <span class="muted">due {absTime(es.DueAt)}</span>
+                <span class="chip">{t(lang, 'traceDedupKey')}: {es.DedupKey}</span>
+                <span class="chip">{es.Fired ? t(lang, 'traceEscalation') : es.Cancelled ? t(lang, 'traceEscCancelled') : t(lang, 'traceEscPending')}</span>
+                <span class="muted">{tf(lang, 'tracePlannedAt', { t: absTime(es.DueAt) })}</span>
               </div>
             {/each}
           </section>

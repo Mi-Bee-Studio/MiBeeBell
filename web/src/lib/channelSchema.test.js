@@ -47,4 +47,12 @@ describe('channelSchemas required keys match backend factories', () => {
     expect(fieldLabel(f, 'zh-CN')).toBe('地址');
     expect(fieldLabel(f, 'en-US')).toBe('URL');
   });
+  it('recipient fields are unambiguous per channel mode (no "optional" on a required broadcast field)', () => {
+    const f = schemaFor('webhook').fields.find((x) => x.key === 'url');
+    expect(fieldLabel(f, 'zh-CN', 'broadcast')).toContain('广播渠道必填');
+    expect(fieldLabel(f, 'zh-CN', 'broadcast')).not.toContain('可留空');
+    expect(fieldLabel(f, 'zh-CN', 'template')).toContain('订阅模板可留空');
+    expect(fieldLabel(f, 'en-US', 'broadcast')).toContain('required for broadcast');
+    expect(fieldLabel(f, 'en-US', 'template')).toContain('optional in subscription template');
+  });
 });
