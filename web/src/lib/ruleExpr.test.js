@@ -9,7 +9,6 @@ import {
   exprBlocksSave,
   isExprError,
   previewView,
-  EXPR_EXAMPLES,
 } from './ruleExpr.js';
 import { parseTags } from './silenceForm.js';
 
@@ -121,12 +120,5 @@ describe('previewView', () => {
     const v = previewView({ scanned: 1, matched: 1 });
     expect(v.takenFrom).toEqual([]);
     expect(v.samples).toEqual([]);
-  });
-});
-
-describe('EXPR_EXAMPLES', () => {
-  it('offers a handful of copyable expressions', () => {
-    expect(EXPR_EXAMPLES.length).toBeGreaterThanOrEqual(3);
-    expect(EXPR_EXAMPLES[0]).toContain('and');
   });
 });

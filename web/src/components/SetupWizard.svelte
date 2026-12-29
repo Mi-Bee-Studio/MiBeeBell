@@ -478,7 +478,14 @@
     {/if}
     {#if !tokCreated}
       <label class="lbl" for="wz-src" style="margin-top:10px">{t(lang, 'wizTokenSource')}</label>
-      <input id="wz-src" bind:value={tokSource} placeholder="mibee-nvr" />
+      <input id="wz-src" bind:value={tokSource} placeholder={t(lang, 'tokenSourcePh')} />
+      {#if tokens.length}
+        <div class="suggest-row">
+          {#each [...new Set(tokens.map((x) => x.default_source || 'custom'))].slice(0, 6) as val (val)}
+            <button type="button" class="chip pick-val mono" onclick={() => (tokSource = val)}>{val}</button>
+          {/each}
+        </div>
+      {/if}
       <span class="lbl" style="display:block;margin-top:10px">{t(lang, 'protocols')}</span>
       <div class="pick" role="group" aria-label={t(lang, 'protocols')}>
         {#each MULTI_PROTOCOLS as p (p)}

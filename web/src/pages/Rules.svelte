@@ -5,7 +5,7 @@
   import { ruleSnapshot } from '../lib/editSnap.js';
   import { matchHints, selectorSentence } from '../lib/matchGuide.js';
   import {
-    formatTags, visibleTags, matchFromEditor, exprErrorView, exprBlocksSave, isExprError, previewView, EXPR_EXAMPLES,
+    formatTags, visibleTags, matchFromEditor, exprErrorView, exprBlocksSave, isExprError, previewView,
   } from '../lib/ruleExpr.js';
   import Modal from '../components/Modal.svelte';
   import ConfirmDialog from '../components/ConfirmDialog.svelte';
@@ -334,7 +334,7 @@
 
     <label class="lbl" for="lf8t">{t(lang, 'matchTags')}</label>
     <input id="lf8t" bind:value={editing.TagsText}
-      placeholder={hints.tags[0] ? hints.tags.slice(0, 2).join(', ') : 'zone=lab, rack=3'} aria-describedby="lf8t-hint" />
+      placeholder={hints.tags[0] ? hints.tags.slice(0, 2).join(', ') : 'k=v, k2=v2'} aria-describedby="lf8t-hint" />
     <p class="hint" id="lf8t-hint">{t(lang, 'matchTagsGuide')}</p>
     {#if hints.tags.length}<div class="suggest-row"><span class="suggest-lbl">{t(lang, 'hintsFromInstance')}</span>
       {#each hints.tags as val (val)}<button type="button" class="chip pick-val mono" onclick={() => pickHint('tag', val)}>{val}</button>{/each}
@@ -344,7 +344,7 @@
       <summary>{t(lang, 'matchExpr')}</summary>
       <textarea id="lf8x" rows="2" class="code" spellcheck="false" bind:value={editing.Match.expr}
         aria-label={t(lang, 'matchExpr')} aria-invalid={previewErr ? 'true' : undefined}
-        aria-describedby="lf8x-hint" placeholder="zone = lab and severity >= warning"></textarea>
+        aria-describedby="lf8x-hint" placeholder={hints.exprExamples[0] || ''}></textarea>
       {#if previewErr}
         <div class="expr-err" role="alert">
           <Icon name="alert" size={12} />
@@ -355,7 +355,7 @@
       <p class="hint" id="lf8x-hint">{t(lang, 'matchExprGuide')} {t(lang, 'matchExprHint')}</p>
       <div class="ex-row">
         <span class="hint">{t(lang, 'matchExprExamples')}</span>
-        {#each EXPR_EXAMPLES as ex}
+        {#each hints.exprExamples as ex}
           <button type="button" class="chip clickable mono" onclick={() => (editing.Match.expr = ex)}>{ex}</button>
         {/each}
       </div>

@@ -126,11 +126,3 @@ export function previewView(res) {
   view.allShadowed = view.ranked && view.matched > 0 && view.wins === 0;
   return view;
 }
-
-// EXPR_EXAMPLES feed the clickable hints under the expression box.
-export const EXPR_EXAMPLES = [
-  'zone = lab and severity >= warning',
-  'zone in (lab, office)',
-  'type =~ "health\\..*" and not camera_name = 前院',
-  'disk_pct > 90',
-];
