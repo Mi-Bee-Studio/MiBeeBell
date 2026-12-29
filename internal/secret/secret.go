@@ -29,7 +29,7 @@ const Prefix = "enc:"
 // credential half must be encrypted at rest like any other channel secret.
 // "accounts_json" (#72) is the smtp pool blob; it embeds per-mailbox
 // passwords, so the whole field encrypts at rest.
-var SensitiveKeys = []string{"key", "token", "secret", "password", "user", "webhook", "url", "devices", "accounts_json"}
+var SensitiveKeys = []string{"key", "token", "secret", "password", "secret_key", "user", "webhook", "url", "devices", "accounts_json"}
 
 var sensitive = map[string]bool{}
 

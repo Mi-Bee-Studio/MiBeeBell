@@ -38,6 +38,7 @@ import (
 	"github.com/Mi-Bee-Studio/MiBeeBell/internal/auth"
 	"github.com/Mi-Bee-Studio/MiBeeBell/internal/channel"
 	"github.com/Mi-Bee-Studio/MiBeeBell/internal/channelcheck"
+	"github.com/Mi-Bee-Studio/MiBeeBell/internal/clawpoll"
 	"github.com/Mi-Bee-Studio/MiBeeBell/internal/config"
 	"github.com/Mi-Bee-Studio/MiBeeBell/internal/desktop"
 	"github.com/Mi-Bee-Studio/MiBeeBell/internal/digest"
@@ -236,6 +237,7 @@ func runServe(args []string) int {
 	// and min-interval stamps are store-backed so they survive restarts —
 	// the provider side counts real sends regardless of restarts.
 	channel.SetMailQuota(db)
+	channel.SetClawSessions(db) // experimental clawbot reply contexts (store-backed)
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -730,6 +732,12 @@ func runServe(args []string) int {
 		logger.Info("channel health check enabled", "interval_s", iv)
 	}
 	startHealthCheck(cfg)
+
+	// Experimental clawbot session poller (research 2026-12): the stateful
+	// half of the clawbot channel -- polls each enabled bot's inbound stream
+	// so the adapter finds a live 24h reply context in the store. Core-owned
+	// loop; channel adapters stay stateless per the extension contract.
+	go clawpoll.NewRunner(db, logger).Run(ctx, 15*time.Second)
 
 	// MQTT + email ingest: restartable on settings save (#116 hot config).
 	var ingestCancel context.CancelFunc
