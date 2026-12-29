@@ -6,6 +6,7 @@ import { parseTs } from './time.js';
 // pascal reads a field that may arrive PascalCase (Go JSON) or
 // snake_case (re-encoded proxies).
 export function pascal(n, k) {
+  if (!n) return undefined;
   return n[k] ?? n[k.toLowerCase()];
 }
 
