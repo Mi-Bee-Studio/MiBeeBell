@@ -360,12 +360,14 @@ jobs:
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
-  # Docker Hub 镜像（组织共用凭据，对齐 MiBeeNvr）：ghcr 是事实源，skopeo
-  # 原样搬运多架构 index——`docker pull mibeestudio/mibee-bell` 免 registry
-  # 前缀、进 Hub 搜索面。OPT-IN：组织/仓库 Variable ENABLE_DOCKERHUB=true
-  # 且组织 Secrets DOCKERHUB_USERNAME/DOCKERHUB_TOKEN（组织级全仓共用，
-  # 后续项目直接可用）；凭据缺失只跳过本 job，绝不阻塞发版。
-  # DOCKERHUB_REPO 可用同名 Variable 覆盖（组织改名兜底）。
+  # Docker Hub 双镜像（组织共用凭据，对齐 MiBeeSteward）：ghcr 是事实源，
+  # skopeo 原样搬运多架构 index 到带连字符与无连字符两个 Hub 仓库
+  # （mibeestudio/mibee-bell + mibeestudio/mibeebell）——`docker pull
+  # mibeestudio/mibeebell` 免 registry 前缀、进 Hub 搜索面。OPT-IN：组织/
+  # 仓库 Variable ENABLE_DOCKERHUB=true 且组织 Secrets DOCKERHUB_USERNAME/
+  # DOCKERHUB_TOKEN（组织级全仓共用，后续项目直接可用）；凭据缺失只跳过
+  # 本 job，绝不阻塞发版。DOCKERHUB_REPOS（空格分隔多个仓库）或旧
+  # DOCKERHUB_REPO 可用 Variable 覆盖。
   mirror-to-dockerhub:
     needs: release
     timeout-minutes: 20
@@ -378,7 +380,7 @@ jobs:
         env:
           GHCR_USER: ${{ github.actor }}
           GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          DOCKERHUB_REPO: ${{ vars.DOCKERHUB_REPO || 'mibeestudio/mibee-bell' }}
+          HUB_REPOS: ${{ vars.DOCKERHUB_REPOS || vars.DOCKERHUB_REPO || 'mibeestudio/mibee-bell mibeestudio/mibeebell' }}
           DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
           DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
         run: |
@@ -393,15 +395,27 @@ jobs:
           else
             tags=("$VER" "$MINOR" latest)
           fi
-          for tag in "${tags[@]}"; do
-            echo "::group::Mirror tag ${tag}"
-            skopeo copy --all --retry-times 3 \
-              "docker://ghcr.io/mi-bee-studio/mibee-bell:${tag}" \
-              "docker://docker.io/${DOCKERHUB_REPO}:${tag}" \
-              --src-creds "${GHCR_USER}:${GHCR_TOKEN}" \
-              --dest-creds "${DOCKERHUB_USERNAME}:${DOCKERHUB_TOKEN}"
-            echo "::endgroup::"
+          failed=""
+          for repo in ${HUB_REPOS}; do
+            for tag in "${tags[@]}"; do
+              echo "::group::Mirror ${repo}:${tag}"
+              if skopeo copy --all --retry-times 3 \
+                "docker://ghcr.io/mi-bee-studio/mibee-bell:${tag}" \
+                "docker://docker.io/${repo}:${tag}" \
+                --src-creds "${GHCR_USER}:${GHCR_TOKEN}" \
+                --dest-creds "${DOCKERHUB_USERNAME}:${DOCKERHUB_TOKEN}"; then
+                echo "ok: docker.io/${repo}:${tag}"
+              else
+                echo "::warning::mirror failed for docker.io/${repo}:${tag}"
+                failed="${failed} ${repo}:${tag}"
+              fi
+              echo "::endgroup::"
+            done
           done
+          if [[ -n "${failed}" ]]; then
+            echo "::error::Docker Hub mirror failed for:${failed}"
+            exit 1
+          fi
 
   # ---- winget auto-submit -----------------------------------------------------
   # Auto-bump the MiBee.Bell package in microsoft/winget-pkgs so
