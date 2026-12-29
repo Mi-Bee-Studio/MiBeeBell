@@ -465,6 +465,10 @@ pre.snippet { background: var(--bg-raised); border: 1px solid var(--border); pad
   animation: hit-badge-pop 0.35s ease-out;
 }
 .ty.catch-all { color: var(--warn); }
+.compare { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin: 6px 0 10px; }
+.cmp-col { border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 8px 10px; min-width: 0; background: rgba(255,255,255,0.015); }
+.cmp-t { font-size: var(--fs-xs); font-weight: 600; color: var(--text-2); margin-bottom: 6px; }
+.compare .snippet { max-height: 180px; overflow: auto; }
 .flow-cols button { padding: 2px 5px; }
 
 .flow-svg-wrap {

@@ -67,6 +67,18 @@ func New(cfg Config) *Service {
 	return s
 }
 
+// SetLocale updates the quiet-hours timezone and render language hot.
+func (s *Service) SetLocale(loc *time.Location, lang string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if loc != nil {
+		s.loc = loc
+	}
+	if lang != "" {
+		s.lang = lang
+	}
+}
+
 // SetClaimGate wires the mesh claim lease (ADR-029) so that one node sends
 // a given quiet-hours summary; the others mark theirs as sent by a peer.
 func (s *Service) SetClaimGate(gate func(key string) bool, claim func(key string)) {

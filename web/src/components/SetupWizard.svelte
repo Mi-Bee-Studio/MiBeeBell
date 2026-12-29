@@ -76,7 +76,7 @@
     try {
       const r = await api.revealIngestToken(tk.id ?? tk.ID);
       tokRevealed = { token: r.token, protocols: tk.protocols?.length ? tk.protocols : [...MULTI_PROTOCOLS, ...ROBOT_PROTOCOLS] };
-    } catch (e) { toast.bad(e.message); }
+    } catch (e) { toast.bad(e.friendly || e.message); }
   }
 
   // finish step: the end-to-end test alert rides the real ingest →
@@ -109,7 +109,7 @@
         ruleSnap = snapRule();
         tokSnap = snapTok();
       }
-    } catch (e) { toast.bad(e.message); }
+    } catch (e) { toast.bad(e.friendly || e.message); }
   }
   loadState();
 
@@ -145,7 +145,7 @@
       toast.ok(t(lang, 'channelSaved'));
       await loadState();
       await testChannel(name);
-    } catch (e) { toast.bad(e.message); }
+    } catch (e) { toast.bad(e.friendly || e.message); }
     finally { chSaving = false; }
   }
 
@@ -181,7 +181,7 @@
       ruleJustSaved = true;
       ruleSnap = snapRule();
       await loadState();
-    } catch (e) { toast.bad(e.message); }
+    } catch (e) { toast.bad(e.friendly || e.message); }
     finally { ruleSaving = false; }
   }
 
@@ -196,7 +196,7 @@
       tokSnap = snapTok();
       toast.ok(t(lang, 'saved'));
       await loadState();
-    } catch (e) { toast.bad(e.message); }
+    } catch (e) { toast.bad(e.friendly || e.message); }
     finally { tokSaving = false; }
   }
 
@@ -411,12 +411,18 @@
       <input id="wz-ch-name" bind:value={chName} placeholder="ops-ntfy" />
       {#each schemaFor(chPicked)?.fields ?? [] as f}
         <label class="lbl" for="wz-fld-{f.key}">{fieldLabel(f, lang)}{#if f.required || f.subLabel}<span class="req">*</span>{/if}</label>
-        <input id="wz-fld-{f.key}"
-          type={f.type === 'secret' ? 'password' : 'text'}
-          bind:value={chFields[f.key]}
-          placeholder={f.placeholder ?? ''}
-          autocomplete="off"
-        />
+        {#if f.type === 'textarea'}
+          <textarea id="wz-fld-{f.key}" class="code" rows="5" bind:value={chFields[f.key]}
+            placeholder={f.placeholder ?? ''}></textarea>
+        {:else}
+          <input id="wz-fld-{f.key}"
+            type={f.type === 'secret' ? 'password' : 'text'}
+            bind:value={chFields[f.key]}
+            placeholder={f.placeholder ?? ''}
+            autocomplete="off"
+          />
+        {/if}
+        {#if f.type === 'secret' && chFields[f.key] === '***'}<p class="hint">{t(lang, 'maskHint')}</p>{/if}
       {/each}
       <div class="row" style="margin-top:12px;gap:8px">
         <button class="primary" onclick={saveChannel} disabled={chSaving || chTesting || !!chMissing.length || !chName.trim()}>

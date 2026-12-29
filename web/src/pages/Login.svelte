@@ -39,7 +39,7 @@
       else await login(password);
       onlogged?.(needsSetup);
     } catch (e) {
-      error = e.status === 401 ? t(lang, 'loginFailed') : e.message;
+      error = e.status === 401 ? t(lang, 'loginFailed') : (e.friendly || e.message);
     } finally {
       busy = false;
     }

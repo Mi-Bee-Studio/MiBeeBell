@@ -67,6 +67,7 @@ export async function request(method, path, body, token) {
     }
     const err = new Error(msg);
     err.status = 401;
+    err.friendly = friendlyMessage(err);
     throw err;
   }
   if (!resp.ok) {
@@ -82,6 +83,7 @@ export async function request(method, path, body, token) {
     // structured error ({code, message, ...extras}) for callers that render
     // more than the message — e.g. bad_expr carries expr_code/pos/detail
     err.body = body;
+    err.friendly = friendlyMessage(err);
     throw err;
   }
   return resp.json();
@@ -218,6 +220,82 @@ export const api = {
     request('POST', `/events/${encodeURIComponent(eventId)}/feedback`, { action: useful ? 'confirm' : 'false_positive' }),
 };
 
+
+// friendlyMessage turns raw backend codes/errors into plain user language.
+// The original error stays on err.message for the collapsible technical detail.
+const ERRORS = {
+  zh: [
+    [/wrong password|bad_credentials/i, '密码不正确，请重新输入'],
+    [/unauthorized|token.*(expired|invalid)/i, '登录已失效，请重新登录'],
+    [/no tier-2 LLM provider configured/i, '尚未配置云端 AI 分析器，请到「设置 → AI 与预算」新增'],
+    [/duration must be a positive Go duration/i, '时长格式应为 30m、1h 这样的写法'],
+    [/invalid_api_key|invalid API key/i, 'API Key 无效或已过期，请到供应商控制台重新创建'],
+    [/protocol_disabled/i, '该令牌未启用此协议，请在「设置 → 接入与令牌」勾选'],
+    [/unknown_token/i, '入口令牌不存在或已被删除'],
+    [/rate_limited/i, '请求过于频繁，请稍后再试'],
+    [/duplicate/i, '同名或同值记录已存在'],
+    [/not_found/i, '记录不存在或已被删除'],
+    [/already_configured/i, '管理员密码已设置，请直接登录'],
+    [/too_short/i, '密码长度不足（至少 8 位）'],
+  ],
+  en: [
+    [/wrong password|bad_credentials/i, 'Incorrect password'],
+    [/unauthorized|token.*(expired|invalid)/i, 'Session expired — please sign in again'],
+    [/no tier-2 LLM provider configured/i, 'No cloud AI analyzer configured yet — add one under Settings → AI'],
+    [/duration must be a positive Go duration/i, 'Use a duration like 30m or 1h'],
+    [/invalid_api_key|invalid API key/i, 'API key is invalid or expired'],
+    [/protocol_disabled/i, 'This token does not have that protocol enabled'],
+    [/unknown_token/i, 'Ingest token not found or deleted'],
+    [/rate_limited/i, 'Too many requests — please retry shortly'],
+    [/duplicate/i, 'A record with the same name/value already exists'],
+    [/not_found/i, 'Record not found or already deleted'],
+    [/already_configured/i, 'Admin password already set — sign in instead'],
+    [/too_short/i, 'Password too short (minimum 8 characters)'],
+  ],
+};
+
+export function friendlyMessage(err, lang = (typeof document !== 'undefined' ? document.documentElement.lang : 'zh-CN')) {
+  const code = String(err?.body?.code ?? '');
+  const raw = `${code} ${err?.message ?? ''}`;
+  const list = ERRORS[lang === 'en-US' ? 'en' : 'zh'];
+  const hit = list.find(([re]) => re.test(raw));
+  if (hit) return hit[1];
+  if (err?.status) return lang === 'en-US' ? `Request failed (${err.status}) — please retry` : `操作未能完成（${err.status}），请稍后重试`;
+  return lang === 'en-US' ? 'Something went wrong — please retry' : '操作未能完成，请稍后重试';
+}
+
+
+export function deliveryLabel(lang, status) {
+  const st = String(status ?? '');
+  const zh = lang !== 'en-US';
+  if (st === 'sent') return zh ? '已送达' : 'Sent';
+  if (st === 'failed') return zh ? '发送失败' : 'Failed';
+  if (st.startsWith('skipped')) {
+    const reason = st.slice(8);
+    const map = {
+      zh: {
+        cooldown: '冷却期暂缓', dedup: '去重合并', silence: '静默窗口跳过',
+        unknown_channel: '目标渠道不存在', bad_target: '目标渠道不可用',
+        queue_full: '投递队列已满', mesh_claim: '由集群其他节点投递',
+        mesh_lease: '由集群其他节点投递', disabled: '渠道已停用',
+      },
+      en: {
+        cooldown: 'Held by cooldown', dedup: 'Deduplicated', silence: 'Muted by silence',
+        unknown_channel: 'Target channel missing', bad_target: 'Target channel unavailable',
+        queue_full: 'Delivery queue full', mesh_claim: 'Delivered by another cluster node',
+        mesh_lease: 'Delivered by another cluster node', disabled: 'Channel disabled',
+      },
+    };
+    return map[zh ? 'zh' : 'en'][reason] ?? (zh ? `已跳过（${reason}）` : `Skipped (${reason})`);
+  }
+  return st;
+}
+export function sevLabel(lang, sev) {
+  const map = lang === 'en-US'
+    ? { info: 'INFO', warning: 'WARN', error: 'ERROR', critical: 'CRIT' }
+    : { info: '提示', warning: '警告', error: '错误', critical: '严重' };
+  return map[sev] ?? sev ?? '';
+}
 export function severityClass(sev) {
   return {
     info: 'sev-info',

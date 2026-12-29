@@ -64,7 +64,7 @@
         } catch { return [r.ID, null]; }
       }));
       perRule = Object.fromEntries(pairs);
-    } catch (e) { toast.bad(e.message); }
+    } catch (e) { toast.bad(e.friendly || e.message); }
     finally { loaded = true; }
   }
 
@@ -127,7 +127,7 @@
         draft.Match.type = ev.Type ?? '';
       } catch (e) {
         if (e.status === 404) toast.info(t(lang, 'rulePrefillNoEvent'));
-        else toast.bad(e.message);
+        else toast.bad(e.friendly || e.message);
       }
     }
     open(draft);
@@ -199,7 +199,7 @@
         previewErr = exprErrorView(e.body, body.Match.expr);
         exprOpen = exprOpen || !!body.Match.expr;
         toast.bad(t(lang, 'exprErrGeneric'));
-      } else toast.bad(e.message);
+      } else toast.bad(e.friendly || e.message);
     }
     finally { saving = false; }
   }
@@ -210,7 +210,7 @@
       await api.updateRule(r.ID, { ...r, Enabled: next });
       r.Enabled = next;
       rules = rules;
-    } catch (e) { toast.bad(e.message); }
+    } catch (e) { toast.bad(e.friendly || e.message); }
   }
 
   async function doDelete() {
@@ -219,7 +219,7 @@
       confirmDel = null;
       toast.ok(t(lang, 'deleted'));
       await load();
-    } catch (e) { toast.bad(e.message); }
+    } catch (e) { toast.bad(e.friendly || e.message); }
   }
 
   // card label: source · type · visible tags; "*" only when the rule truly
@@ -418,7 +418,8 @@
       </div>
       <div>
         <label class="lbl" for="lf8">{t(lang, 'priority')}</label>
-        <input id="lf8" type="number" bind:value={editing.Priority} />
+        <input id="lf8" type="number" bind:value={editing.Priority} aria-describedby="lf8-hint" />
+        <p class="hint" id="lf8-hint">{t(lang, 'rulePriorityHint')}</p>
       </div>
     </div>
 
@@ -524,15 +525,18 @@
     <div class="field-grid" style="margin-top:12px">
       <div>
         <label class="lbl" for="lf9">{t(lang, 'cooldown')}</label>
-        <input id="lf9" type="number" bind:value={editing.CooldownSeconds} min="0" />
+        <input id="lf9" type="number" bind:value={editing.CooldownSeconds} min="0" aria-describedby="lf9-hint" />
+        <p class="hint" id="lf9-hint">{t(lang, 'ruleCooldownHint')}</p>
       </div>
       <div>
         <label class="lbl" for="lf10">{t(lang, 'dedupWindow')}</label>
-        <input id="lf10" type="number" bind:value={editing.DedupSeconds} min="0" />
+        <input id="lf10" type="number" bind:value={editing.DedupSeconds} min="0" aria-describedby="lf10-hint" />
+        <p class="hint" id="lf10-hint">{t(lang, 'ruleDedupHint')}</p>
       </div>
       <div>
         <label class="lbl" for="lf11">{t(lang, 'escalateAfter')}</label>
-        <input id="lf11" type="number" bind:value={editing.EscalateAfterSeconds} min="0" />
+        <input id="lf11" type="number" bind:value={editing.EscalateAfterSeconds} min="0" aria-describedby="lf11-hint" />
+        <p class="hint" id="lf11-hint">{t(lang, 'ruleEscalateHint')}</p>
       </div>
       <div>
         <label class="lbl" for="lf12">{t(lang, 'persistFilter')}</label>

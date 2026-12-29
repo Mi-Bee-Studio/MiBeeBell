@@ -41,6 +41,7 @@ type Handler struct {
 	pwMu            sync.Mutex                       // guards password / baseCfg.Auth.PasswordHash
 	password        string                           // bcrypt hash (guarded by pwMu)
 	onReload        func()                           // dispatcher reload hook (may be nil)
+	onConfigChanged func(section, name string)       // hot settings apply hook (may be nil)
 	onSilenceChange func(op string, s store.Silence) // mesh sync hook (may be nil)
 	meshStatusFn    func() any                       // /api/v1/mesh source (may be nil)
 	aiStatusFn      func() pipeline.AIStatusSnapshot // /api/v1/ai/status source (may be nil)
@@ -67,6 +68,7 @@ type Config struct {
 	Hub                *Hub
 	Password           string                           // bcrypt hash from config
 	OnReload           func()                           // called after rule/channel mutations (dispatcher reload)
+	OnConfigChanged    func(section, name string)          // called after settings saves (hot apply)
 	OnSilenceChange    func(op string, s store.Silence) // mesh sync hook
 	MeshStatus         func() any                       // /api/v1/mesh source
 	AIStatus           func() pipeline.AIStatusSnapshot // /api/v1/ai/status source
@@ -91,7 +93,7 @@ func New(cfg Config) *Handler {
 		mu = &sync.RWMutex{}
 	}
 	return &Handler{db: cfg.DB, auth: cfg.Auth, hub: cfg.Hub, password: cfg.Password,
-		onReload: cfg.OnReload, onSilenceChange: cfg.OnSilenceChange, meshStatusFn: cfg.MeshStatus,
+		onReload: cfg.OnReload, onConfigChanged: cfg.OnConfigChanged, onSilenceChange: cfg.OnSilenceChange, meshStatusFn: cfg.MeshStatus,
 		aiStatusFn: cfg.AIStatus, aiQueryFn: cfg.AIQuery, querySessions: cfg.QuerySessions, aiCorrelateFn: cfg.AICorrelate, ingestTokensReg: cfg.IngestTokens,
 		baseCfg: cfg.BaseCfg, cfgPath: cfg.CfgPath, loginLimiter: newLoginLimiter(), digestTick: cfg.DigestTick,
 		identity: cfg.Identity, federationSitesFn: cfg.FederationSites, onSilenceFederated: cfg.OnSilenceFederated,
@@ -1187,6 +1189,15 @@ func (h *Handler) publish(kind string, payload any) {
 // configChanged broadcasts a configuration mutation so live topology
 // consumers refresh immediately instead of waiting for the 120s poll (#125/#130).
 func (h *Handler) configChanged(section, action string, id int64, name string) {
+	if h.onConfigChanged != nil {
+		// Async: callers may still hold CfgMu.Lock() during the save, so a
+		// synchronous RLock inside the hook would self-deadlock.
+		hot := section
+		if section == "settings" {
+			hot = name
+		}
+		go h.onConfigChanged(section, hot)
+	}
 	h.publish("config", map[string]any{
 		"section": section, "action": action, "id": id, "name": name, "at": time.Now().UnixMilli(),
 	})

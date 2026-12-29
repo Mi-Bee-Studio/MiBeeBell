@@ -47,7 +47,7 @@ func TestSettingsTelemetryRoundTrip(t *testing.T) {
 		`{"enabled":true,"endpoint":"col:4317","protocol":"grpc","insecure":true,"sample_ratio":0.5,
 		 "headers":{"authorization":"Bearer real-secret"}}`)
 	require.Equal(t, http.StatusOK, w.Code)
-	assert.Equal(t, true, got["restart_required"])
+	assert.Equal(t, false, got["restart_required"])
 
 	// read back: header value masked
 	w2, body := sectionReq(t, mux, token, http.MethodGet, "/api/v1/settings/telemetry", "")
@@ -82,7 +82,7 @@ func TestSettingsIngestPreservesLists(t *testing.T) {
 
 	w, got := sectionReq(t, mux, token, http.MethodPut, "/api/v1/settings/ingest", `{}`)
 	require.Equal(t, http.StatusOK, w.Code)
-	assert.Equal(t, true, got["restart_required"])
+	assert.Equal(t, false, got["restart_required"])
 
 	after, err := os.ReadFile(cfgPath)
 	require.NoError(t, err)

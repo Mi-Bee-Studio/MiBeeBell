@@ -104,6 +104,13 @@ func NewRunner(db *store.DB, bus Publisher, node string, log *slog.Logger, timeo
 	return &Runner{db: db, bus: bus, node: node, log: log, timeout: timeout, clock: time.Now}
 }
 
+// SetTimeout updates the per-probe timeout hot (settings save).
+func (r *Runner) SetTimeout(timeout time.Duration) {
+	if timeout > 0 {
+		r.timeout = timeout
+	}
+}
+
 // WithClock injects a deterministic clock (tests).
 func (r *Runner) WithClock(fn func() time.Time) *Runner { r.clock = fn; return r }
 

@@ -1,6 +1,6 @@
 <script>
   import { onDestroy } from 'svelte';
-  import { api, noteColor, noteIcon } from '../lib/api.js';
+  import { api, noteColor, noteIcon, deliveryLabel, sevLabel } from '../lib/api.js';
   import { t, tf } from '../lib/i18n.js';
   import { relTime, absTime, parseTs } from '../lib/time.js';
   import { toast } from '../lib/toast.js';
@@ -17,6 +17,7 @@
 import FederationCard from '../components/FederationCard.svelte';
   import { checklistFrom, checklistDone } from '../lib/setupGuide.js';
   import { scopedMatchFrom, SILENCE_SCOPED_DURATIONS } from '../lib/silenceForm.js';
+  import { visibleTags } from '../lib/ruleExpr.js';
 
   let { lang = 'zh-CN', setupVersion = 0, onopenwizard, onnav, oncreateRule,
     deeplink = '', ondeeplinkconsumed } = $props();
@@ -57,7 +58,7 @@ import FederationCard from '../components/FederationCard.svelte';
       aiResult = r;
       aiConv = r?.conversation_id || '';
     } catch (e) {
-      toast.bad(e.message);
+      toast.bad(e.friendly || e.message);
     } finally {
       aiBusy = false;
     }
@@ -85,7 +86,7 @@ import FederationCard from '../components/FederationCard.svelte';
     const id = pascal(n, 'ID');
     traceOpen = n; traceData = null; traceBusy = true;
     try { traceData = await api.notificationTrace(id); }
-    catch (e) { toast.bad(e.message); }
+    catch (e) { toast.bad(e.friendly || e.message); }
     finally { traceBusy = false; }
   }
   async function openTraceById(id) {
@@ -106,7 +107,7 @@ import FederationCard from '../components/FederationCard.svelte';
       const r = await api.aiCorrelate(corrHours);
       corrClusters = r.clusters ?? [];
     } catch (e) {
-      toast.bad(e.message);
+      toast.bad(e.friendly || e.message);
       corrClusters = [];
     } finally {
       corrBusy = false;
@@ -119,6 +120,10 @@ import FederationCard from '../components/FederationCard.svelte';
   }
   let expanded = $state(null);     // notification id
   let deliveries = $state([]);
+  let eventDetails = $state({});  // notification ID → original ingested event
+  let failedNotifs = $state({});  // notification ID → has failed delivery (SSE + detail)
+  let loadingMore = $state(false);
+  let sentinel = $state(null);
   let freshIds = $state([]);
   let pendingSilence = $state(null); // duration key → confirm dialog (mis-click guard)
   let tested = new Set();          // feedback already sent (event ids)
@@ -225,7 +230,18 @@ import FederationCard from '../components/FederationCard.svelte';
     if (expanded === id) { expanded = null; return; }
     expanded = id;
     deliveries = [];
-    api.deliveries(id).then((d) => { if (expanded === id) deliveries = d.deliveries ?? []; }).catch(() => {});
+    api.deliveries(id).then((d) => {
+      if (expanded !== id) return;
+      deliveries = d.deliveries ?? [];
+      const bad = deliveries.some((x) => (x.Status ?? x.status) === 'failed');
+      if (bad) failedNotifs = { ...failedNotifs, [id]: true };
+    }).catch((e) => toast.bad(e.friendly || e.message));
+    const evId = pascal(n, 'EventID');
+    if (evId && !eventDetails[id]) {
+      api.getEvent(evId).then((ev) => {
+        if (expanded === id) eventDetails = { ...eventDetails, [id]: ev };
+      }).catch(() => {});
+    }
     if (!pascal(n, 'ReadAt')) markRead(n);
   }
 
@@ -251,7 +267,7 @@ import FederationCard from '../components/FederationCard.svelte';
       live.emit({ kind: 'local-read', count: Number(r.count ?? 0) });
       loadOverview();
       toast.ok(t(lang, 'saved'));
-    } catch (e) { toast.bad(e.message); }
+    } catch (e) { toast.bad(e.friendly || e.message); }
   }
 
   async function sendFeedback(n, useful) {
@@ -263,7 +279,7 @@ import FederationCard from '../components/FederationCard.svelte';
       toast.ok(t(lang, 'feedbackThanks'));
     } catch (e) {
       tested.delete(ev);
-      toast.bad(e.message);
+      toast.bad(e.friendly || e.message);
     }
   }
 
@@ -278,7 +294,7 @@ import FederationCard from '../components/FederationCard.svelte';
       await api.quickSilence('all', duration);
       toast.ok(t(lang, 'silenceCreated'));
       await load();
-    } catch (e) { toast.bad(e.message); }
+    } catch (e) { toast.bad(e.friendly || e.message); }
   }
 
   async function liftSilence(id) {
@@ -286,7 +302,7 @@ import FederationCard from '../components/FederationCard.svelte';
       await api.deleteSilence(id);
       toast.ok(t(lang, 'silenceDeleted'));
       await load();
-    } catch (e) { toast.bad(e.message); }
+    } catch (e) { toast.bad(e.friendly || e.message); }
   }
 
   // Scoped "silence this" — mutes only this notification's source+type for
@@ -315,7 +331,7 @@ import FederationCard from '../components/FederationCard.svelte';
       });
       toast.ok(t(lang, 'silenceCreated'));
       await load();
-    } catch (e) { toast.bad(e.message); }
+    } catch (e) { toast.bad(e.friendly || e.message); }
   }
 
   function copyTrace(id) {
@@ -353,6 +369,10 @@ import FederationCard from '../components/FederationCard.svelte';
         }
       }
     }
+    if (ev.kind === 'delivery' && ev.data?.status === 'failed' && ev.data?.notification_id) {
+      const nid = String(ev.data.notification_id);
+      if (!failedNotifs[nid]) failedNotifs = { ...failedNotifs, [nid]: true };
+    }
     if (ev.kind === 'delivery' && expanded && ev.data?.notification_id === expanded) {
       api.deliveries(expanded).then((x) => (deliveries = x.deliveries ?? [])).catch(() => {});
     }
@@ -372,6 +392,22 @@ import FederationCard from '../components/FederationCard.svelte';
       });
     }
     ondeeplinkconsumed?.();
+  });
+
+  // Seamless infinite scroll: load the next page as the sentinel enters the
+  // viewport instead of growing an explicit "load more" button row.
+  async function loadNextPage() {
+    if (loadingMore || notifications.length < limit) return;
+    loadingMore = true;
+    try { limit += 50; await load(); } finally { loadingMore = false; }
+  }
+  $effect(() => {
+    if (!sentinel || typeof IntersectionObserver === 'undefined') return;
+    const io = new IntersectionObserver((entries) => {
+      if (entries.some((e) => e.isIntersecting)) loadNextPage();
+    }, { rootMargin: '300px' });
+    io.observe(sentinel);
+    return () => io.disconnect();
   });
 
   load();
@@ -471,7 +507,7 @@ import FederationCard from '../components/FederationCard.svelte';
   </button>
 </div>
 
-{#if error}<p class="form-err">{error}</p>{/if}
+{#if error}<p class="form-err">{error} <button class="sm" onclick={() => load()}>{t(lang, 'retry')}</button></p>{/if}
 
 {#if !loaded && !error}
   <!-- first load: skeleton rows instead of flashing the empty state -->
@@ -525,8 +561,9 @@ import FederationCard from '../components/FederationCard.svelte';
             {#if pascal(n, 'Resolved')}
               <span class="badge resolved"><Icon name="check" size={11} /> {t(lang, 'resolvedBadge')}</span>
             {:else}
-              <SeverityBadge sev={pascal(n, 'Severity')} />
+              <SeverityBadge sev={pascal(n, 'Severity')} {lang} />
             {/if}
+            {#if failedNotifs[pascal(n, 'ID')]}<span class="badge" style="color:var(--bad);border-color:var(--bad)"><Icon name="alert" size={11} /> {t(lang, 'deliveryFailedBadge')}</span>{/if}
             {#if pascal(n, 'Escalated')}<span class="badge esc"><Icon name="chevronsUp" size={11} /> {t(lang, 'escalated')}</span>{/if}
             {#if pascal(n, 'AIStatus')}<span class="badge ai-degraded" title={pascal(n, 'AIStatus')}><Icon name="bot" size={11} /> {t(lang, 'aiDegraded')}</span>{/if}
           </div>
@@ -551,7 +588,38 @@ import FederationCard from '../components/FederationCard.svelte';
                   <span class="k">{t(lang, 'snapshotKey')}</span><span class="v"><a href={pascal(n, 'SnapshotURL')} target="_blank" rel="noopener">{pascal(n, 'SnapshotURL')}</a></span>
                 {/if}
               </div>
-              {#if prettyBody(n)}<pre class="snippet">{prettyBody(n)}</pre>{/if}
+              <p class="hint" style="margin:8px 0 6px"><Icon name="activity" size={12} /> {t(lang, 'compareTitle')}</p>
+              <div class="compare">
+                <div class="cmp-col">
+                  <div class="cmp-t">{t(lang, 'compareRaw')}</div>
+                  {#if eventDetails[pascal(n, 'ID')]}
+                    {@const ev = eventDetails[pascal(n, 'ID')]}
+                    <div class="kv">
+                      <span class="k">{t(lang, 'source')}</span><span class="v mono">{pascal(ev, 'Source') || '—'}</span>
+                      <span class="k">{t(lang, 'matchType')}</span><span class="v mono">{pascal(ev, 'Type') || '—'}</span>
+                      <span class="k">{t(lang, 'severity')}</span><span class="v">{pascal(ev, 'Severity') || '—'}</span>
+                      <span class="k">{t(lang, 'eventKey')}</span><span class="v mono">{pascal(ev, 'SourceRef') || '—'}</span>
+                    </div>
+                    {#if prettyBody(ev)}<pre class="snippet">{prettyBody(ev)}</pre>{/if}
+                    {#if ev.Tags && Object.keys(visibleTags(ev.Tags)).length}
+                      <div class="row" style="flex-wrap:wrap;gap:4px;margin-top:6px">
+                        {#each Object.entries(visibleTags(ev.Tags)) as [k, v] (k)}<span class="chip mono">{k}={v}</span>{/each}
+                      </div>
+                    {/if}
+                  {:else}
+                    <p class="hint">{t(lang, 'comparePruned')}</p>
+                  {/if}
+                </div>
+                <div class="cmp-col">
+                  <div class="cmp-t">{t(lang, 'compareOut')}</div>
+                  <div class="kv">
+                    <span class="k">{t(lang, 'severity')}</span><span class="v">{pascal(n, 'Resolved') ? t(lang, 'resolvedBadge') : pascal(n, 'Severity') || '—'}</span>
+                    <span class="k">{t(lang, 'compareRule')}</span><span class="v mono">#{pascal(n, 'RuleID') || '—'}</span>
+                    <span class="k">AI</span><span class="v" style="color:{pascal(n, 'AIStatus') ? 'var(--warn)' : 'var(--ok)'}">{pascal(n, 'AIStatus') || t(lang, 'compareAiOk')}</span>
+                  </div>
+                  {#if prettyBody(n)}<pre class="snippet">{prettyBody(n)}</pre>{/if}
+                </div>
+              </div>
 
               <div class="muted" style="font-size:12px;margin:8px 0 4px">{t(lang, 'deliveries')}</div>
               {#if deliveries.length}
@@ -561,7 +629,7 @@ import FederationCard from '../components/FederationCard.svelte';
                       <span class="dot {delivClass(d.Status ?? d.status)}"></span>
                       <span class="chn">{d.ChannelName ?? d.channel_name}</span>
                       <span class="meta">
-                        {(d.Status ?? d.status).startsWith('skipped') ? (d.Status ?? d.status).slice(8) : t(lang, (d.Status ?? d.status) === 'sent' ? 'sent' : 'failed')}
+                        {deliveryLabel(lang, d.Status ?? d.status)}
                         ×{d.Attempt ?? d.attempt}
                         {#if d.Error ?? d.error}· {d.Error ?? d.error}{/if}
                       </span>
@@ -600,8 +668,9 @@ import FederationCard from '../components/FederationCard.svelte';
     {/each}
   </div>
   {#if notifications.length >= limit}
-    <div class="loadmore">
-      <button onclick={async () => { limit += 50; await load(); }}>{t(lang, 'loadMore')}</button>
+    <div class="loadmore" bind:this={sentinel}>
+      {#if loadingMore}<span class="hint">{t(lang, 'loadingMore')}</span>
+      {:else}<button onclick={loadNextPage}>{t(lang, 'loadMore')}</button>{/if}
     </div>
   {/if}
 {/if}

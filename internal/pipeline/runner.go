@@ -37,6 +37,7 @@ type Runner struct {
 	esc      *Service
 	onNotify func(ctx context.Context, n *store.Notification, ev *bellapi.Event, r *rule.Rule)
 
+	procMu    sync.RWMutex // guards procs map for hot AI reload
 	ruleMu    sync.Mutex
 	rules     []rule.Rule
 	rulesAt   time.Time
@@ -160,10 +161,37 @@ func (r *Runner) State() *State { return r.state }
 // GET /api/v1/ai/status (nil-safe: empty snapshot when AI is not mounted).
 func (r *Runner) AIStatus() AIStatusSnapshot {
 	snap := AIStatusSnapshot{}
-	if eg, ok := r.procs["enrich"].(*enrichGate); ok {
-		snap = eg.Status()
+	if p, ok := r.processor("enrich"); ok {
+		if eg, ok := p.(*enrichGate); ok {
+			snap = eg.Status()
+		}
 	}
 	return snap
+}
+
+func (r *Runner) processor(name string) (bellapi.Processor, bool) {
+	r.procMu.RLock()
+	defer r.procMu.RUnlock()
+	p, ok := r.procs[name]
+	return p, ok
+}
+
+// SetLang changes the notification language hot (render settings save).
+func (r *Runner) SetLang(lang string) {
+	r.runMu.Lock()
+	r.lang = lang
+	r.runMu.Unlock()
+}
+
+// ReloadAI swaps the AI analyzers, budget, cache and breaker settings hot
+// without restarting the process or dropping in-flight events.
+func (r *Runner) ReloadAI(cfg AIConfig, eventBudget time.Duration) {
+	r.runMu.Lock()
+	defer r.runMu.Unlock()
+	r.procMu.Lock()
+	r.procs["enrich"] = newEnrichGate(cfg)
+	r.procMu.Unlock()
+	r.budget = eventBudget
 }
 
 // Handle processes one event. It must not panic: recovery falls back to a

@@ -10,7 +10,7 @@ import (
 // settingsAI serves GET/PUT /api/v1/settings/ai — the frontend AI
 // configuration page. AI analyzers and enrich processors are assembled at
 // startup, so a successful PUT persists to the yaml and reports
-// restart_required (no hot reload for this axis).
+// applied hot via OnConfigChanged (no restart required).
 func (h *Handler) settingsAI(w http.ResponseWriter, r *http.Request) {
 	switch r.Method {
 	case http.MethodGet:
@@ -309,7 +309,7 @@ func (h *Handler) settingsAIPut(w http.ResponseWriter, r *http.Request) {
 	h.baseCfg.AI = newAI
 	h.baseCfg.Enrich = newEnrich
 	h.configChanged("settings", "updated", 0, "ai")
-	writeJSON(w, http.StatusOK, map[string]any{"status": "saved", "restart_required": true})
+	writeJSON(w, http.StatusOK, map[string]any{"status": "saved", "restart_required": false})
 }
 
 // rewriteStylesDTO / rewriteStylesCfg convert between the wire shape and the

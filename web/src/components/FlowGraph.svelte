@@ -17,6 +17,7 @@
   import { onDestroy } from 'svelte';
   import { api } from '../lib/api.js';
   import { t, tf } from '../lib/i18n.js';
+  import { deliveryLabel } from '../lib/api.js';
   import { live } from '../lib/live.js';
   import {
     buildFlow, scopeFlow, collapseTiers, layoutFlow, pulsesFor, remapId, focusSet,
@@ -618,7 +619,7 @@
           <div class="flow-kbd" aria-label={t(lang, 'flowKeyboardNodes')}>
             {#each layout.nodes.filter((n) => n.kind !== 'ai') as n (n.id)}
               <button class="sm ghost" aria-pressed={focus === n.id} onclick={() => toggleFocus(n.id)}>
-                {n.label || n.id}<span class="mono"> · {n.count}</span>
+                {n.agg ? `${tierLabel(n.tier)} ×${n.agg}` : (n.label || n.id)}<span class="mono"> · {n.count}</span>
               </button>
             {/each}
           </div>
@@ -640,7 +641,7 @@
           {/if}
           {#if lastEvent}
             {#key lastEvent.at}
-              <span class="mono last"><i class="dot {lastEvent.tone}"></i>{t(lang, 'flowLast')} {new Date(lastEvent.at).toTimeString().slice(0, 8)} · {lastEvent.from}{#if lastEvent.to} → {lastEvent.to}{/if}{#if lastEvent.kind !== 's2r'} · {lastEvent.status}{/if}</span>
+              <span class="mono last"><i class="dot {lastEvent.tone}"></i>{t(lang, 'flowLast')} {new Date(lastEvent.at).toTimeString().slice(0, 8)} · {lastEvent.from}{#if lastEvent.to} → {lastEvent.to}{/if}{#if lastEvent.kind !== 's2r' && lastEvent.status} · {deliveryLabel(lang, lastEvent.status)}{/if}</span>
             {/key}
           {:else}
             <span>{t(lang, 'flowFocusHint')}</span>
