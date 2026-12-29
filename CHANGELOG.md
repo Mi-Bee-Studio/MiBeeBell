@@ -4,6 +4,46 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [semantic versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+
+- **13 new notification channels** (v0.4 batch): `qqbot` (QQ official bot
+  active push to group/user openids, token cache + permanent/retryable err_code
+  classification), `gotify` (self-hosted push, severity→priority, recovery caps
+  at 3), `home_assistant` (notify service with per-person target), `mqtt_out`
+  (outbound MQTT publish — one-shot connect→publish→disconnect, severity→QoS,
+  closes the LAN loop), `matrix` (txnId idempotent sends), `dingtalk_app` /
+  `feishu_app` (enterprise-app direct-to-member, cached app tokens with
+  refresh-once), `apprise_api` (thin bridge to a user-run Apprise instance —
+  200+ formats without breaking the single-binary rule), `sms_tencent`
+  (TC3-HMAC-SHA256 signed, pure stdlib, no SDK), `wechat_mp` (mini-program
+  subscribe message — one authorization delivers one message, template field
+  mapping with placeholders), `twilio_voice` (TwiML voice calls for the
+  escalation chain), `issue` (GitHub/GitLab auto-filing: faults open
+  `[<dedup_key>]` issues, recoveries comment + close the matching one), and the
+  experimental `clawbot`.
+- **Experimental `clawbot` channel** (research 2026-12, the ClawBot/iLink
+  reply-context model): the only channel that cannot cold-start — the platform
+  lets a bot reply only inside a window the user opens by messaging it first
+  (24h, ~10 replies per inbound). The stateful half lives in the core: the
+  `internal/clawpoll` runner polls each enabled bot inbound stream and
+  persists reply contexts into the new `claw_sessions` table (migration 018,
+  sqlite+postgres); the adapter stays stateless (consume one quota slot, send,
+  refund on failure) through the injected `SetClawSessions` store — the same
+  pattern as the SMTP quota limiter. Private chat only, single binding per
+  bot; pair it with a real delivery channel.
+- **Per-channel daily budget** (the `daily_budget_events` config key, now
+  implemented): channels trip at N delivered events per local day — the
+  dispatcher counts distinct sent notifications from the deliveries ledger,
+  skips + audits (`skipped:daily_budget`) without blocking other channels, and
+  fails open on ledger errors. UI fields added on the paid channels (twilio,
+  twilio_voice, sms_aliyun, sms_tencent, wechat_mp).
+- All new channels follow the plugin framework (manifest + factory + recipient
+  keys + plugintest conformance); `secret_key` joined the at-rest encryption
+  key list; UI schemas, the interface conformance suite and the bilingual
+  channel docs cover the whole batch.
+
 ## [0.3.0] — 2026-12-29
 
 ### Added

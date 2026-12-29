@@ -72,7 +72,7 @@ All three support the `proxy` outbound proxy and self-hosted server overrides.
 | `opsgenie` | Opsgenie | 60 / 60s | `GenieKey` header; severity→P1 (critical)/P2 (error)/P3 (warning)/P4 (info); alerts are created with `alias` = dedup_key (repeat notifications for an unclosed alert are merged and counted on the Opsgenie side); **recovery = close by alias** (`POST /v2/alerts/{alias}/close?identifierType=alias`); **recommended for `escalate_to` only** |
 | `line` | LINE Messaging API | 60 / 60s | Bearer-token text push (truncated at 5000 characters); `to` = user/group ID |
 
-All five support the `proxy` outbound proxy and `api_base` overrides. With this, every v0.1–v0.3 roadmap channel (8+3+5 = 16 types) is wired; with the plugin channel `sms_aliyun` and `bell-forward` there are 18 registered types; the long tail is extended separately via nikoksr/notify fallback adapters (Send is delegated to the library, while retry/audit stay in our own hands; see survey §2.3).
+All five support the `proxy` outbound proxy and `api_base` overrides. With this, every v0.1–v0.3 roadmap channel (8+3+5 = 16 types) is wired; with the plugin channel `sms_aliyun` and `bell-forward` there are 18 registered types; the long tail is extended separately via nikoksr/notify fallback adapters (Send is delegated to the library, while retry/audit stay in our own hands; see survey §2.3). The v0.4 batch adds 13 more types (see 2d), for 31 registered types (plus the hidden legacy `scout` placeholder).
 
 ## 2c. Plugin-framework channels (#73, 2026-12-15)
 
@@ -80,13 +80,39 @@ All five support the `proxy` outbound proxy and `api_base` overrides. With this,
 |---|---|---|---|
 | `sms_aliyun` | Aliyun SMS (plugin pilot) | 30 / 60s | Dysmsapi SendSms signed GET (HMAC-SHA1, pure Go, no SDK); template `${content}` variable = rendered title+body (500-char truncation, recoveries prefixed 【已恢复】); errors pass through only the API Code/Message; `api_base`/`proxy` supported. Built on the plugin manifest contract — see [plugin-dev spec](plugin-dev.md).
 
+## 2d. v0.4 channel batch (13 channels, 2026-12-30)
+
+| type | Channel | Rate-limit declaration | Notes |
+|---|---|---|---|
+| `qqbot` | QQ official bot | 20 / 60s | Open-platform Bot API v2 active messages (group group_openid / single-chat user openid — **not QQ numbers**); `app_id`+`secret` for the token (7200s cache; the token endpoint follows an `api_base` override); platform caps: 20 msgs/min and 1000/day per relationship; err_code 40034105 (active-message switch off) / 40054013 (user refused) / 40034101 (not a group member) / 40054004 (no friend relation) are permanent, never retried; URLs in the body must be registered in the console |
+| `gotify` | Gotify | 60 / 60s | Self-hosted push; severity→priority: info 3 / warning 5 / error 7 / critical 9, **recoveries fixed at 3**; `token` is per-person (the bark-key pattern) |
+| `home_assistant` | Home Assistant | 30 / 60s | `POST /api/services/<service>` with a long-lived Bearer token; `service` is per-person (each subscriber's own notify target); payload carries severity/dedup_key/resolved — pairs naturally with voice, screens and lights |
+| `mqtt_out` | MQTT outbound | 30 / 60s | One-shot connect→publish→disconnect (honors the "adapters keep no long-lived connections" contract); severity→QoS (info 0, everything else 1); optional `retain`; `topic` is per-person; payload mirrors the webhook channel |
+| `matrix` | Matrix | 30 / 60s | `PUT m.room.message` with txnId = event_id idempotency (the server deduplicates retries); `room_id` is per-person |
+| `dingtalk_app` | DingTalk app message | 60 / 60s | Cached gettoken + asyncsend_v2 (agent_id + userid_list); `to_user` is per-person; errcode 60103/40014/42001 refresh-and-retry once |
+| `feishu_app` | Feishu app message | 60 / 60s | Cached tenant_access_token + im/v1 text; `receive_id` is per-person (open_id/user_id/union_id/email); code 9999166x refresh-and-retry once |
+| `apprise_api` | Apprise bridge | 30 / 60s | The operator runs caronc/apprise-api; Bell stays single-binary and dependency-free; `POST /notify/{key}`; type maps to info/success/warning/failure; `key` is per-person |
+| `sms_tencent` | Tencent Cloud SMS | 30 / 60s | TC3-HMAC-SHA256 signing (pure stdlib, no SDK); the template's first param = rendered title+body (500-char truncation, recoveries prefixed); Limit/TryAgain codes stay retryable, everything else permanent; **paid — pair with `daily_budget_events`** |
+| `wechat_mp` | WeChat mini-program subscribe message | 30 / 60s | The official WeChat path for personal mini-programs; **one authorization = one message** (accounted per openid×template_id) — pair with critical low-frequency rules and `daily_budget_events`; `data` is a required JSON template map with `${title}/${body}/${content}/${severity}/${time}` placeholders; 43101 (user refused) is permanent; the mini program must offer a subscribe entry and collect openids |
+| `twilio_voice` | Twilio voice call | 10 / 60s | TwiML `<Say>` speaks title + body (zh→zh-CN); **paid — escalation chains only, pair with `daily_budget_events`** |
+| `issue` | GitHub/GitLab issue | 10 / 60s | Faults auto-file issues titled `[<dedup_key>]`; recoveries search by the marker, comment and close (no match = harmless skip); `provider` github\|gitlab; not an incident manager — keep PagerDuty/Opsgenie on the escalation chain |
+| `clawbot` | ⚠️ Experimental ClawBot | 10 / 60s | See the section below |
+
+### Experimental channel: clawbot (WeChat ClawBot session channel)
+
+**The only channel that cannot cold-start**: the platform lets a bot reply only inside a window the user opens by messaging it first (24h, roughly ten replies per inbound message). Unattended alerting **must not** depend on it — pair it with a real delivery channel (`wecom_app`, `qqbot`, ...) and treat it as a convenience echo while someone is around.
+
+- **Architecture (the stateful session layer lives in the core)**: the `internal/clawpoll` runner polls each enabled clawbot channel's `getupdates` stream and persists (app_id, openid) → reply-context token + remaining quota into the new `claw_sessions` table (migration 018, sqlite/postgres); the adapter stays stateless — `ConsumeClawSession` atomically reserves one quota slot and returns the context at send time, `RefundClawSession` gives the slot back on a failed send (the SMTP quota Refund rule). Injection mirrors the SMTP limiter: `channel.SetClawSessions(db)` wired in main.
+- **Platform limits**: private chat only, no groups, single binding per bot; openids cannot be collected automatically (the core poller registers them from inbound messages, or an operator fills them into subscription overrides).
+- **Error semantics**: no session / expired window / exhausted quota → permanent errors (`http 400`, never retried) whose text names the fix ("message the bot first").
+- **Health probing caveat**: probes consume reply quota; with no live session the channel honestly shows degraded — which is its true state.
 ## 3. Dispatcher responsibilities (what adapters do not handle)
 
 1. **Retry**: exponential backoff (1s/2s/4s/8s/16s), at most 5 attempts; 4xx (except 429) is not retried (retrying a configuration error is pointless).
 2. **Rate limiting**: per-channel token bucket (parameters take the smaller of `RateLimit()` and the configuration).
 3. **Audit**: every attempt lands in `deliveries` (status/attempt/response code/error digest).
 4. **Health probing**: 5 consecutive failures → `channels.health_status=degraded` → UI marker + optional admin notification that "it is time to switch channels" (survey strategy report principle 5: the default configuration always has ≥2 channels).
-5. **Daily budget**: paid channels trip on `daily_budget_events` (at the cap → skip and record an audit entry, without blocking other channels).
+5. **Daily budget** (implemented in v0.4): a channel configured with `daily_budget_events: N` trips once it delivered N distinct events for the local day (COUNT(DISTINCT notification_id) with status=sent from the deliveries ledger, since local midnight) — the dispatcher skips and audits (`skipped:daily_budget`) without blocking other channels, and fails open when the ledger query errors (a broken counter must never silence alerts). Recommended for paid channels.
 
 ## 4. Message rendering (the render package)
 
