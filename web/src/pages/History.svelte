@@ -354,7 +354,10 @@ import FederationCard from '../components/FederationCard.svelte';
   }
   function aiText(n) {
     const state = aiState(n);
-    if (state === 'degraded') return String(pascal(n, 'AIStatus') ?? '') || t(lang, 'aiDegraded');
+    if (state === 'degraded') {
+      const st = String(pascal(n, 'AIStatus') ?? '').trim();
+      return st ? `${t(lang, 'aiDegraded')}：${st}` : t(lang, 'aiDegraded');
+    }
     return state === 'applied' ? t(lang, 'aiAppliedSummary') : t(lang, 'aiNotApplied');
   }
   function aiColor(n) {
@@ -496,7 +499,7 @@ import FederationCard from '../components/FederationCard.svelte';
   <div class="seg">
     <button class:on={!sevFilter} onclick={() => (sevFilter = '')}>{t(lang, 'all')}</button>
     {#each SEVS as sv}
-      <button class:on={sevFilter === sv} onclick={() => (sevFilter = sv)}>{sv}</button>
+      <button class:on={sevFilter === sv} onclick={() => (sevFilter = sv)}>{sevLabel(lang, sv)}</button>
     {/each}
   </div>
   {#if subsList.length}
@@ -625,7 +628,7 @@ import FederationCard from '../components/FederationCard.svelte';
                     <div class="kv">
                       <span class="k">{t(lang, 'source')}</span><span class="v mono">{pascal(ev, 'Source') || '—'}</span>
                       <span class="k">{t(lang, 'matchType')}</span><span class="v mono">{pascal(ev, 'Type') || '—'}</span>
-                      <span class="k">{t(lang, 'severity')}</span><span class="v">{pascal(ev, 'Severity') || '—'}</span>
+                      <span class="k">{t(lang, 'severity')}</span><span class="v">{pascal(ev, 'Severity') ? sevLabel(lang, pascal(ev, 'Severity')) : '—'}</span>
                       <span class="k">{t(lang, 'eventKey')}</span><span class="v mono">{pascal(ev, 'SourceRef') || '—'}</span>
                     </div>
                     {#if prettyBody(ev)}<pre class="snippet">{prettyBody(ev)}</pre>{/if}
@@ -641,7 +644,7 @@ import FederationCard from '../components/FederationCard.svelte';
                 <div class="cmp-col">
                   <div class="cmp-t">{t(lang, 'compareOut')}</div>
                   <div class="kv">
-                    <span class="k">{t(lang, 'severity')}</span><span class="v">{pascal(n, 'Resolved') ? t(lang, 'resolvedBadge') : pascal(n, 'Severity') || '—'}</span>
+                    <span class="k">{t(lang, 'severity')}</span><span class="v">{pascal(n, 'Resolved') ? t(lang, 'resolvedBadge') : pascal(n, 'Severity') ? sevLabel(lang, pascal(n, 'Severity')) : '—'}</span>
                     <span class="k">{t(lang, 'compareRule')}</span><span class="v mono">#{pascal(n, 'RuleID') || '—'}</span>
                     <span class="k" title={aiStatusLine()}>AI</span><span class="v" style="color:{aiColor(n)}">{aiText(n)}</span>
                   </div>
@@ -744,7 +747,7 @@ import FederationCard from '../components/FederationCard.svelte';
         <p class="hint">{t(lang, 'aiQueryParsed')}:</p>
         <div style="display:flex;gap:6px;flex-wrap:wrap">
           {#if aiResult.filter.since_hours}<span class="chip"><Icon name="clock" size={11} /> {aiResult.filter.since_hours}h</span>{/if}
-          {#if aiResult.filter.severity}<span class="chip">{aiResult.filter.severity}</span>{/if}
+          {#if aiResult.filter.severity}<span class="chip">{sevLabel(lang, aiResult.filter.severity)}</span>{/if}
           {#if aiResult.filter.source}<span class="chip">{aiResult.filter.source}</span>{/if}
           {#if aiResult.filter.keyword}<span class="chip">“{aiResult.filter.keyword}”</span>{/if}
           {#if aiResult.filter.unread}<span class="chip">{t(lang, 'filterUnread')}</span>{/if}

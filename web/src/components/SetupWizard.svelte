@@ -5,7 +5,7 @@
   // channels are preselected, and the seeded default token can drive the
   // self-test through /reveal without creating another token.
   import { onDestroy } from 'svelte';
-  import { api, ingestWebhook, appBase, friendlyMessage } from '../lib/api.js';
+  import { api, ingestWebhook, appBase, friendlyMessage, sevLabel } from '../lib/api.js';
   import { t } from '../lib/i18n.js';
   import { toast } from '../lib/toast.js';
   import { live } from '../lib/live.js';
@@ -452,7 +452,7 @@
       <label class="lbl" for="wz-sev" style="margin-top:12px">{t(lang, 'wizRuleSev')}</label>
       <select id="wz-sev" bind:value={ruleSev} style="max-width:200px">
         {#each SEVS as sv}
-          <option value={sv}>{sv || `— (${t(lang, 'all')})`}</option>
+          <option value={sv}>{sv ? sevLabel(lang, sv) : `— (${t(lang, 'all')})`}</option>
         {/each}
       </select>
       <div class="row" style="margin-top:12px">

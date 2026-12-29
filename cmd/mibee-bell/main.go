@@ -74,6 +74,42 @@ func listenTCP(addr string) (net.Listener, error) {
 	return new(net.ListenConfig).Listen(context.Background(), config.ListenNetwork(addr), addr)
 }
 
+// aiRunnerConfig builds the pipeline AI config plus the operational
+// self-alert hooks. Both initial wiring and hot settings reload use this
+// function so a reloaded analyzer can never silently lose its breaker
+// notification hook.
+func aiRunnerConfig(cfg config.Config, analyzers []bellapi.Analyzer, bus *eventbus.Bus, node string) pipeline.AIConfig {
+	budget := cfg.AI.DailyBudget
+	return pipeline.AIConfig{
+		Analyzers: analyzers, DailyBudget: budget,
+		CacheTTL:         time.Duration(cfg.AI.CacheTTLSeconds) * time.Second,
+		BreakerThreshold: cfg.AI.BreakerFailureThreshold,
+		BreakerCooldown:  time.Duration(cfg.AI.BreakerCooldownSeconds) * time.Second,
+		OnBudgetExhausted: func(at time.Time) {
+			// research §6.5 mechanism 5: trip notification flows through the
+			// same pipeline as any source (deduped per day)
+			bus.Publish(&bellapi.Event{
+				Source: "mibee-bell", Type: "ai.budget_exhausted", Severity: bellapi.SeverityWarning,
+				Title: "AI 日预算已熔断", Body: fmt.Sprintf("今日 %d 次云分析（tier-2）预算耗尽，已停用云分析；本地 tier-1 模型不受影响。", budget),
+				DedupKey: "ai-budget-" + at.UTC().Format("2006-01-02"), Node: node,
+				FiredAt: at, CreatedAt: time.Now(),
+			})
+		},
+		OnAnalyzerDegraded: func(name, reason string) {
+			// ADR-032 self-alert: the AI layer ringing its own bell — an
+			// analyzer whose breaker opened is an operational incident,
+			// discoverable like any other alert (needs a matching rule
+			// to notify, see docs/observability.md §runbook).
+			bus.Publish(&bellapi.Event{
+				Source: "mibee-bell", Type: "ai.analyzer_degraded", Severity: bellapi.SeverityError,
+				Title: "AI 分析器熔断", Body: fmt.Sprintf("分析器 %s 连续失败已熔断（原因 %s）；告警管道不受影响，该分析器进入冷却后自动试探恢复。", name, reason),
+				DedupKey: "ai-degraded-" + name, Node: node,
+				FiredAt: time.Now(), CreatedAt: time.Now(),
+			})
+		},
+	}
+}
+
 func main() {
 	os.Exit(run(os.Args[1:]))
 }
@@ -573,34 +609,7 @@ func runServe(args []string) int {
 				hub.Publish("gate", o)
 			}
 		},
-		AI: pipeline.AIConfig{
-			Analyzers: analyzers, DailyBudget: cfg.AI.DailyBudget,
-			CacheTTL:         time.Duration(cfg.AI.CacheTTLSeconds) * time.Second,
-			BreakerThreshold: cfg.AI.BreakerFailureThreshold,
-			BreakerCooldown:  time.Duration(cfg.AI.BreakerCooldownSeconds) * time.Second,
-			OnBudgetExhausted: func(at time.Time) {
-				// research §6.5 mechanism 5: trip notification flows through the
-				// same pipeline as any source (deduped per day)
-				bus.Publish(&bellapi.Event{
-					Source: "mibee-bell", Type: "ai.budget_exhausted", Severity: bellapi.SeverityWarning,
-					Title: "AI 日预算已熔断", Body: fmt.Sprintf("今日 %d 次云分析（tier-2）预算耗尽，已停用云分析；本地 tier-1 模型不受影响。", cfg.AI.DailyBudget),
-					DedupKey: "ai-budget-" + at.UTC().Format("2006-01-02"), Node: node,
-					FiredAt: at, CreatedAt: time.Now(),
-				})
-			},
-			OnAnalyzerDegraded: func(name, reason string) {
-				// ADR-032 self-alert: the AI layer ringing its own bell — an
-				// analyzer whose breaker opened is an operational incident,
-				// discoverable like any other alert (needs a matching rule
-				// to notify, see docs/observability.md §runbook).
-				bus.Publish(&bellapi.Event{
-					Source: "mibee-bell", Type: "ai.analyzer_degraded", Severity: bellapi.SeverityError,
-					Title: "AI 分析器熔断", Body: fmt.Sprintf("分析器 %s 连续失败已熔断（原因 %s）；告警管道不受影响，该分析器进入冷却后自动试探恢复。", name, reason),
-					DedupKey: "ai-degraded-" + name, Node: node,
-					FiredAt: time.Now(), CreatedAt: time.Now(),
-				})
-			},
-		},
+		AI:       aiRunnerConfig(cfg, analyzers, bus, node),
 		PreRoute: preChain, PostRoute: postChain, PreDispatch: preDispatch,
 		OnNotify: func(nctx context.Context, n *store.Notification, ev *bellapi.Event, rl *rule.Rule) {
 			metrics.NotificationsTotal.WithLabelValues(n.Severity).Inc()
@@ -813,20 +822,9 @@ func runServe(args []string) int {
 						logger.Error("hot AI reload failed", "err", err)
 						return
 					}
-					runner.ReloadAI(pipeline.AIConfig{
-						Analyzers: an, DailyBudget: cur.AI.DailyBudget,
-						CacheTTL:         time.Duration(cur.AI.CacheTTLSeconds) * time.Second,
-						BreakerThreshold: cur.AI.BreakerFailureThreshold,
-						BreakerCooldown:  time.Duration(cur.AI.BreakerCooldownSeconds) * time.Second,
-						OnBudgetExhausted: func(at time.Time) {
-							bus.Publish(&bellapi.Event{
-								Source: "mibee-bell", Type: "ai.budget_exhausted", Severity: bellapi.SeverityWarning,
-								Title:    "AI 日预算已熔断",
-								Body:     fmt.Sprintf("今日 %d 次云分析（tier-2）预算耗尽，已停用云分析；本地 tier-1 模型不受影响。", cur.AI.DailyBudget),
-								DedupKey: "ai.budget_exhausted", FiredAt: at, CreatedAt: at,
-							})
-						},
-					}, budget)
+					// Reuse the exact startup AI config builder so hot-reloaded
+					// analyzers keep the breaker self-alert and budget hooks (#149).
+					runner.ReloadAI(aiRunnerConfig(cur, an, bus, node), budget)
 					l2Mu.Lock()
 					l2Providers = l2s
 					l2Mu.Unlock()

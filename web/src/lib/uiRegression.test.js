@@ -45,6 +45,22 @@ describe('UI regression guards', () => {
     expect(i18nText).not.toContain('setup-default already exists');
   });
 
+  it('severity values are shown as localized labels, never raw codes', () => {
+    const hist = src('pages/History.svelte');
+    expect(hist).not.toContain('>{sv}</button>');
+    expect(hist).not.toContain("{pascal(ev, 'Severity') || '—'}");
+    const rules = src('pages/Rules.svelte');
+    expect(rules).not.toMatch(/<option value=\{sv\}>\{sv \|\|/);
+    const subs = src('pages/Subscriptions.svelte');
+    expect(subs).not.toMatch(/<option value=\{sv\}>\{sv \|\|/);
+  });
+
+  it('comparison headers do not claim AI enrichment when none was applied', () => {
+    const text = src('lib/i18n.js');
+    expect(text).not.toContain('处理后通知（含 AI 增强）');
+    expect(text).not.toContain('compareTitle: \'原始输入 → 处理后输出（含 AI 增强）\'');
+  });
+
   it('trace view localizes outcomes, gates, severities and delivery states', () => {
     const text = src('pages/History.svelte');
     expect(text).toContain('outcomeLabel');

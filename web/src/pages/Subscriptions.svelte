@@ -3,7 +3,7 @@
   // notifications, where and when. Rules stay the broadcast face; every
   // subscription narrows the stream to one person's slice, delivered to
   // their own address on an existing channel, with quiet hours.
-  import { api } from '../lib/api.js';
+  import { api, sevLabel } from '../lib/api.js';
   import { t, tf } from '../lib/i18n.js';
   import { toast } from '../lib/toast.js';
   import { matchHints, selectorSentence } from '../lib/matchGuide.js';
@@ -286,7 +286,7 @@
         <label class="lbl" for="sf-sev">{t(lang, 'matchSeverity')}</label>
         <select id="sf-sev" bind:value={editing.Match.severity_gte}>
           {#each SEVS as sv}
-            <option value={sv}>{sv || `— (${t(lang, 'all')})`}</option>
+            <option value={sv}>{sv ? sevLabel(lang, sv) : `— (${t(lang, 'all')})`}</option>
           {/each}
         </select>
       </div>
