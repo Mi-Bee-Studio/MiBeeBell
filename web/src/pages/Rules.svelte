@@ -1,6 +1,6 @@
 <script>
   import { onDestroy } from 'svelte';
-  import { api, sevColor } from '../lib/api.js';
+  import { api, sevColor, sevLabel } from '../lib/api.js';
   import { live } from '../lib/live.js';
   import { hitFromSSE } from '../lib/rulesHit.js';
   import { t, tf } from '../lib/i18n.js';
@@ -412,7 +412,7 @@
         <label class="lbl" for="lf7">{t(lang, 'matchSeverity')}</label>
         <select id="lf7" bind:value={editing.Match.severity_gte}>
           {#each SEVS as sv}
-            <option value={sv}>{sv || `— (${t(lang, 'all')})`}</option>
+            <option value={sv}>{sv ? sevLabel(lang, sv) : `— (${t(lang, 'all')})`}</option>
           {/each}
         </select>
       </div>

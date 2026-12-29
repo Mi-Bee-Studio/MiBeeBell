@@ -32,7 +32,7 @@
 | 3.1 | 新增 L2 分析器（OpenAI 兼容） | 保存后 `/api/v1/ai/status` 立即出现该 analyzer；API Key 回显 `***`；有「显示密码」切换 |
 | 3.2 | 启用本地决策模型 L1 | 勾选启用时默认选中「内嵌模型」；若后端收到 enabled 且既非 embedded 又无 base_url 必须 400 拒绝；`min_confidence` 有白话说明与 0.6/0.7/0.85 预设 |
 | 3.3 | AI 正常介入 | 真实告警进入后通知正文前出现点明来源+对象+问题+排查方向的 AI 摘要；`ai_status` 为空；tier2_used_today +1 |
-| 3.4 | AI 降级 / 熔断 | 上游超时/401 时通知保留原文并标注 `[AI增强降级]`；熔断后生成引擎通知可正常展开；管道照常投递 |
+| 3.4 | AI 降级 / 熔断 | 上游超时/401 时通知保留原文并标注 `[AI增强降级]`，通知中心 AI 行显示「AI 降级：…」；连续失败触发熔断后生成「AI 分析器熔断」引擎通知并可在通知中心正常展开；管道照常投递 |
 | 3.5 | 其余设置 | 遥测 / 摄取 / 渲染语言时区 / 留存 / 健康巡检 / 日报 保存均返回 `restart_required=false`，行为立即生效或下一 tick 生效 |
 
 ## 4. 回归防线（自动化）
@@ -45,6 +45,7 @@
 | `go test ./internal/api -run TestOverviewAndFlowStatsEndpoints` | 全表计数与 flow/stats 端点 |
 | `go test ./internal/api -run TestMarkAllReadEndpointClearsAuthoritativeUnread` | 全部已读与权威未读一致 |
 | `go test ./internal/pipeline -run TestRunnerHotReloadAIAndLang` | AI 配置与语言热更新 |
+| `go test ./cmd/mibee-bell -run TestAIRunnerConfigKeepsSelfAlertsAfterReloadShape` | 热更新 AI 配置后仍保留熔断自告警与预算熔断钩子（干净验收发现：热重载漏挂 `OnAnalyzerDegraded` 导致熔断通知消失） |
 | `npx vitest run src/lib/notifFilter.test.js` | `pascal(undefined)` 安全；`aiStateOf/aiSummaryOf` 逐条 AI 真值 |
 | `npx vitest run src/lib/uiRegression.test.js` | ToastHost 不得遮蔽 `t()`；History 使用共享 AI 真值；设置启用 L1 默认 embedded |
 | `npx vitest run src/lib/matchGuide.test.js` | 选择器提示只来自本实例真实数据 |
