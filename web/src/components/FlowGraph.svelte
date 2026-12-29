@@ -55,6 +55,10 @@
   // Renderer mode (#133): 2D is the default lightweight SVG view; 3D is an
   // explicit opt-in loaded as its own lazy chunk (never in the main bundle).
   let mode = $state(saved.mode === '3d' ? '3d' : '2d');
+  let fullscreen = $state(false);
+  let autoRotate = $state(false);
+  function toggleFullscreen() { fullscreen = !fullscreen; }
+  function toggleAutoRotate() { autoRotate = !autoRotate; flow3dRef?.setAutoRotate(autoRotate); }
   let Flow3D = $state(null);
   let flow3dRef = $state(null);
   let webglFail = $state('');
@@ -456,6 +460,13 @@
     };
   });
 
+  function onKey(e) { if (e.key === 'Escape' && fullscreen) fullscreen = false; }
+  $effect(() => {
+    if (typeof globalThis.addEventListener !== 'function') return;
+    globalThis.addEventListener('keydown', onKey);
+    return () => globalThis.removeEventListener('keydown', onKey);
+  });
+
   onDestroy(() => {
     offLive(); offBus();
     clearInterval(topoTimer);
@@ -467,7 +478,7 @@
   const C = { info: 'var(--info)', ok: 'var(--ok)', bad: 'var(--bad)', muted: 'var(--muted)' };
 </script>
 
-<section class="flow card" class:folded={!open} class:scope-rules={subject === 'rules'} class:scope-channels={subject === 'channels'} bind:clientWidth={cw}>
+<section class="flow card" class:folded={!open} class:fullscreen={fullscreen} class:scope-rules={subject === 'rules'} class:scope-channels={subject === 'channels'} bind:clientWidth={cw}>
   <header class="flow-head">
     <button class="ghost sm fold" onclick={toggleOpen} aria-expanded={open} aria-controls="flow-body">
       <Icon name={open ? 'chevronDown' : 'chevronRight'} size={15} />
@@ -486,11 +497,17 @@
       </div>
       {#if mode === '3d' && Flow3D}
         <div class="seg flow-cam" role="group" aria-label={t(lang, 'flowCameraPreset')}>
-          <button class="sm" onclick={() => flow3dRef?.setView('panoramic')}>{t(lang, 'flowCamPanoramic')}</button>
+          <button class="sm" onclick={() => flow3dRef?.setView('panoramic')} title={t(lang, 'flowResetView')}>{t(lang, 'flowCamPanoramic')}</button>
           <button class="sm" onclick={() => flow3dRef?.setView('top')}>{t(lang, 'flowCamTop')}</button>
           <button class="sm" onclick={() => flow3dRef?.setView('focus')} disabled={!focus && !railSel}>{t(lang, 'flowCamFocus')}</button>
+          <button class="sm" onclick={() => flow3dRef?.zoomBy(0.8)} aria-label={t(lang, 'flowZoomIn')} title={t(lang, 'flowZoomIn')}>+</button>
+          <button class="sm" onclick={() => flow3dRef?.zoomBy(1.25)} aria-label={t(lang, 'flowZoomOut')} title={t(lang, 'flowZoomOut')}>−</button>
+          <button class="sm" class:on={autoRotate} onclick={toggleAutoRotate} title={t(lang, 'flowAutoRotate')}>{t(lang, 'flowAutoRotate')}</button>
         </div>
       {/if}
+      <button class="ghost sm" onclick={toggleFullscreen} title={t(lang, fullscreen ? 'flowExitFullscreen' : 'flowFullscreen')}>
+        <Icon name={fullscreen ? 'minimize' : 'maximize'} size={13} /> {t(lang, fullscreen ? 'flowExitFullscreen' : 'flowFullscreen')}
+      </button>
     {/if}
   </header>
 

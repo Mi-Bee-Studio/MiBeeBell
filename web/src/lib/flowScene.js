@@ -209,7 +209,7 @@ export function attachRails(scene, rails) {
     const n = list?.length ?? 0;
     list?.forEach((item, i) => {
       const x = n === 1 ? 0 : ((i / (n - 1)) - 0.5) * span;
-      nodes.push({ ...item, x, y, z, w: 3.6, h: 1.15 });
+      nodes.push({ ...item, x, y, z, w: 5.2, h: 1.55 });
     });
   };
   place(rails.gates, (scene.hw ?? 12) + 2.2, 0);

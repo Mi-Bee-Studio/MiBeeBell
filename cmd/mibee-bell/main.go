@@ -540,7 +540,6 @@ func runServe(args []string) int {
 	// (pipeline.Budget) — a cloud L2 analyzer legitimately taking 10-30s
 	// must not be clamped. It bounds every run: bus events (sink below) and
 	// deferred deliveries (the runner's own sweep).
-	evtBudget = pipeline.Budget(5*time.Second, analyzers)
 
 	// Mesh status fingerprint publisher: SSE mesh panel refreshes when the
 	// member/claim view changes (and once at startup).
@@ -805,12 +804,9 @@ func runServe(args []string) int {
 				cfgMu.RLock()
 				cur := cfg
 				cfgMu.RUnlock()
-				if hot == "otel" {
-					hot = "telemetry"
-				} else if hot == "healthchk" {
-					hot = "health_check"
-				}
 				switch hot {
+				case "otel", "telemetry":
+					applyTelemetryHot(ctx, cur, &otelShutdown)
 				case "ai":
 					an, l2s, budget, err := buildAIResources(cur, dbCrypto, logger)
 					if err != nil {
@@ -846,9 +842,7 @@ func runServe(args []string) int {
 					runner.SetLang(cur.Render.DefaultLang)
 					subsSvc.SetLocale(timezoneLocation(cur.Render.Timezone, logger), cur.Render.DefaultLang)
 					logger.Info("render settings applied hot", "lang", cur.Render.DefaultLang)
-				case "telemetry":
-					applyTelemetryHot(ctx, cur, &otelShutdown)
-				case "health_check":
+				case "healthchk", "health_check":
 					startHealthCheck(cur)
 				case "ingest":
 					startIngest(cur)

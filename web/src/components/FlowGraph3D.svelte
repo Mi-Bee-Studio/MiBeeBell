@@ -135,7 +135,7 @@
     g.fillStyle = tone;
     g.beginPath(); g.arc(34, H / 2, 9, 0, Math.PI * 2); g.fill();
     g.fillStyle = CSS.text;
-    g.font = '600 52px ui-monospace, "Cascadia Code", Consolas, "PingFang SC", "Microsoft YaHei", monospace';
+    g.font = '700 64px ui-monospace, "Cascadia Code", Consolas, "PingFang SC", "Microsoft YaHei", monospace';
     g.textBaseline = 'middle';
     const maxW = W - 70 - 110;
     let label = String(n.label ?? '');
@@ -484,9 +484,22 @@
   // the switchyard squares up to the track stack, the towers get a
   // low angle that makes height comparison natural.
   function camFor(s) {
-    if (s.kind === 'switchyard') return { pos: [0, Math.max(3, s.hw * 0.28), Math.max(38, s.hw * 3.6)], target: [0, 0, 0] };
-    if (s.kind === 'towers') return { pos: [0, 7, Math.max(32, s.hw * 0.8)], target: [0, 3.5, 0] };
-    return { pos: [s.ww * 0.28, s.hw * 0.45 + 5, 46], target: [0, 0, 0] };
+    if (s.kind === 'switchyard') return { pos: [0, Math.max(2, s.hw * 0.22), Math.max(28, s.hw * 2.8)], target: [0, 0, 0] };
+    if (s.kind === 'towers') return { pos: [0, 6, Math.max(26, s.hw * 0.65)], target: [0, 3.5, 0] };
+    return { pos: [s.ww * 0.22, s.hw * 0.35 + 4, 32], target: [0, 0, 0] };
+  }
+
+  // Explicit zoom for the toolbar (+ / - buttons); wheel zoom also works.
+  export function zoomBy(factor) {
+    if (!camera || !controls) return;
+    const v = camera.position.clone().sub(controls.target);
+    const next = Math.min(controls.maxDistance, Math.max(controls.minDistance, v.length() * factor));
+    camera.position.copy(controls.target).add(v.setLength(next));
+    controls.update();
+  }
+
+  export function setAutoRotate(on) {
+    if (controls) controls.autoRotate = !!on;
   }
 
   // Camera presets (#133): panoramic overview, top-down routing order, and
@@ -536,16 +549,14 @@
     controls.target.set(...cam.target);
     controls.enableDamping = true;
     controls.dampingFactor = 0.08;
-    controls.autoRotate = !reduceMotion;
-    controls.autoRotateSpeed = 0.55;
-    controls.minDistance = 8;
-    controls.maxDistance = 160;
-    controls.addEventListener('start', () => { controls.autoRotate = false; clearTimeout(idleTimer); });
-    controls.addEventListener('end', () => {
-      clearTimeout(idleTimer);
-      if (reduceMotion) return;
-      idleTimer = setTimeout(() => { if (controls) controls.autoRotate = true; }, 9000);
-    });
+    controls.enablePan = true;           // right-drag / Shift+drag pans up-down & left-right
+    controls.screenSpacePanning = true;
+    controls.enableZoom = true;          // wheel / pinch zoom
+    controls.autoRotate = false;         // off by default so labels stay readable
+    controls.autoRotateSpeed = 0.4;
+    controls.minDistance = 4;
+    controls.maxDistance = 180;
+    controls.addEventListener('start', () => { clearTimeout(idleTimer); });
 
     raycaster = new THREE.Raycaster();
     pointer = new THREE.Vector2();
@@ -599,5 +610,5 @@
 
 <div class="flow-3d" bind:this={host} role="img" aria-label={t(lang, 'flowAria3D')}>
   <div class="tip3d" bind:this={tipEl}></div>
-  <span class="hint3d muted">{t(lang, scene.kind === 'switchyard' ? 'flowHint3DSwitch' : scene.kind === 'towers' ? 'flowHint3DTowers' : 'flowHint3D')}</span>
+  <span class="hint3d muted">{t(lang, 'flow3DHint')}</span>
 </div>
