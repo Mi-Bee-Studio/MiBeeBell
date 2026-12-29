@@ -31,6 +31,14 @@ describe('UI regression guards', () => {
     expect(text).toContain('ai.decision.embedded = true');
   });
 
+  it('breaker knobs explain the 0 = default semantics', () => {
+    const text = src('lib/i18n.js');
+    expect(text).toContain('0 = 使用默认 3 次');
+    expect(text).toContain('0 = 使用默认 60 秒');
+    expect(text).not.toContain('熔断冷却（秒）');
+    expect(text).not.toContain('今日 tier-2 用量');
+  });
+
   it('copy never claims a restart is required (all settings apply hot)', () => {
     const text = src('lib/i18n.js');
     expect(text).not.toContain('保存后重启生效');
