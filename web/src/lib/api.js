@@ -226,6 +226,9 @@ export const api = {
 const ERRORS = {
   zh: [
     [/wrong password|bad_credentials/i, '密码不正确，请重新输入'],
+    [/context deadline exceeded|i\/o timeout|timed out|timeout/i, '目标在限定时间内没有响应，请检查网络后重试'],
+    [/connection refused|dial tcp|no such host|network is unreachable/i, '无法连接目标地址，请检查地址和网络'],
+    [/x509|certificate|tls:/i, 'HTTPS 证书校验失败，请检查证书配置'],
     [/unauthorized|token.*(expired|invalid)/i, '登录已失效，请重新登录'],
     [/no tier-2 LLM provider configured/i, '尚未配置云端 AI 分析器，请到「设置 → AI 与预算」新增'],
     [/duration must be a positive Go duration/i, '时长格式应为 30m、1h 这样的写法'],
@@ -240,6 +243,9 @@ const ERRORS = {
   ],
   en: [
     [/wrong password|bad_credentials/i, 'Incorrect password'],
+    [/context deadline exceeded|i\/o timeout|timed out|timeout/i, 'Target did not respond in time — check the network and retry'],
+    [/connection refused|dial tcp|no such host|network is unreachable/i, 'Cannot reach the target — check the address and network'],
+    [/x509|certificate|tls:/i, 'HTTPS certificate verification failed — check the certificate'],
     [/unauthorized|token.*(expired|invalid)/i, 'Session expired — please sign in again'],
     [/no tier-2 LLM provider configured/i, 'No cloud AI analyzer configured yet — add one under Settings → AI'],
     [/duration must be a positive Go duration/i, 'Use a duration like 30m or 1h'],
@@ -289,6 +295,25 @@ export function deliveryLabel(lang, status) {
     return map[zh ? 'zh' : 'en'][reason] ?? (zh ? `已跳过（${reason}）` : `Skipped (${reason})`);
   }
   return st;
+}
+// outcomeLabel names a pipeline verdict from the trace endpoint.
+export function outcomeLabel(lang, outcome) {
+  const zh = lang !== 'en-US';
+  const map = zh
+    ? { notified: '已放行，生成通知', dropped: '被闸门拦下', stored: '仅入库，未生成通知', degraded: '管道降级，已发降级通知' }
+    : { notified: 'Passed — notification created', dropped: 'Blocked by a gate', stored: 'Stored only — no notification', degraded: 'Pipeline degraded — fallback notification sent' };
+  return map[outcome] ?? outcome ?? '—';
+}
+
+// recipientLabel names a per-subscriber ledger outcome in the trace modal.
+export function recipientLabel(lang, outcome) {
+  const zh = lang !== 'en-US';
+  const st = String(outcome ?? '');
+  if (st.startsWith('skipped')) return deliveryLabel(lang, st);
+  const map = zh
+    ? { queued: '待发送', delivered: '已发送', failed: '发送失败', held: '免打扰暂存', 'dropped:quiet': '免打扰期间未发送' }
+    : { queued: 'Queued', delivered: 'Delivered', failed: 'Failed', held: 'Held for quiet hours', 'dropped:quiet': 'Dropped during quiet hours' };
+  return map[st] ?? st ?? '—';
 }
 export function sevLabel(lang, sev) {
   const map = lang === 'en-US'

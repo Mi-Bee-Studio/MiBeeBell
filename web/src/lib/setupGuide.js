@@ -3,6 +3,7 @@
 // through the regular management APIs (channels/rules/ingest-tokens),
 // so this module only derives shapes: never fetches, never mutates.
 import { appBase } from './api.js';
+import { gateLabel } from './i18n.js';
 
 // The four onboarding milestones. `route` is where the user lands when
 // clicking a pending item (matches App.svelte NAV hashes).
@@ -70,12 +71,12 @@ export function diagnoseText(diag, lang = 'zh-CN') {
         : `The event reached the notification center (notification ${o.notification_id || ''}) — if no channel message arrived, check the channel config.`;
     case 'dropped':
       return zh
-        ? `事件被闸门 ${o.gate || '?'} 拦下：${o.reason || '未知原因'}`
-        : `The event was dropped by gate ${o.gate || '?'}: ${o.reason || 'unknown reason'}`;
+        ? `事件被「${gateLabel(lang, o.gate) || '未知'}」闸门拦下：${o.reason || '原因未知'}`
+        : `The event was blocked by the ${gateLabel(lang, o.gate) || 'unknown'} gate: ${o.reason || 'unknown reason'}`;
     case 'degraded':
       return zh
-        ? `管道发生降级（${o.reason || 'panic'}），已走降级通知。`
-        : `The pipeline degraded (${o.reason || 'panic'}) and used the degraded notification path.`;
+        ? `管道发生降级，已改发降级通知（原因：${o.reason || '内部错误'}）。`
+        : `The pipeline degraded and sent a fallback notification (reason: ${o.reason || 'internal error'}).`;
     case 'stored':
       return zh
         ? '事件已入库，但进程重启后不再保留诊断结论；检查规则与静默窗口。'

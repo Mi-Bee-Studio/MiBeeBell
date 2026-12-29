@@ -160,10 +160,10 @@ describe('#108 setup guide helpers', () => {
   });
   it('diagnoses a silenced self-test with the exact gate and reason', () => {
     const zh = diagnoseText({ found: true, outcome: { outcome: 'dropped', gate: 'silence', reason: 'silence #1' } }, 'zh-CN');
-    expect(zh).toContain('silence');
+    expect(zh).toContain('静默');
     expect(zh).toContain('silence #1');
     const en = diagnoseText({ found: true, outcome: { outcome: 'dropped', gate: 'cooldown', reason: 'cooldown 5s' } }, 'en-US');
-    expect(en).toContain('cooldown');
+    expect(en).toContain('Cooldown');
     expect(diagnoseText({ found: false }, 'zh-CN')).toContain('尚未进入管道');
     expect(diagnoseText({ found: true, outcome: { outcome: 'notified', notification_id: 'n1' } }, 'en-US')).toContain('n1');
   });
