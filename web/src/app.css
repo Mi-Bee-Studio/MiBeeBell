@@ -555,6 +555,7 @@ pre.snippet { background: var(--bg-raised); border: 1px solid var(--border); pad
 
 .flow-foot { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; font-size: var(--fs-xs); margin-top: 8px; }
 .flow-foot .lg { display: inline-flex; align-items: center; gap: 5px; }
+.flow-foot .lg.ai-leg { border: 1px dashed var(--ai); border-radius: 4px; padding: 0 6px; color: var(--ai); }
 .flow-foot .lg.ingress { color: var(--text-2); padding-left: 10px; border-left: 1px solid var(--border); }
 .flow-foot i { display: inline-block; width: 8px; height: 8px; border-radius: 2px; }
 .flow-foot i.line { width: 16px; height: 0; border-radius: 0; border-top: 2px solid var(--border-strong); }
@@ -586,10 +587,10 @@ pre.snippet { background: var(--bg-raised); border: 1px solid var(--border); pad
 .flow-3d .tip3d.on { display: block; }
 .flow-3d .hint3d { position: absolute; right: 10px; bottom: 8px; font-size: var(--fs-xs); pointer-events: none; }
 .flow-3d-wait { display: flex; align-items: center; justify-content: center; gap: 8px; height: 140px; font-size: var(--fs-sm); }
-.flow-rails { display: flex; flex-wrap: wrap; gap: 6px 14px; margin: 4px 0 8px; }
-.flow-rails .rail-row { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; }
-.flow-rails .rail-k { font-size: var(--fs-xs); text-transform: uppercase; letter-spacing: .04em; margin-right: 2px; }
-.flow-rails .rail-node { display: inline-flex; gap: 5px; align-items: center; padding: 2px 8px; border-radius: 999px; border: 1px solid var(--border); background: var(--bg-raised); color: var(--text2); font-size: var(--fs-xs); cursor: pointer; }
+.flow-rails { display: flex; flex-wrap: wrap; gap: 8px 16px; margin: 6px 0 10px; padding: 8px 10px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: rgba(255,255,255,0.015); }
+.flow-rails .rail-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.flow-rails .rail-k { font-size: 12px; font-weight: 700; color: var(--text-2); margin-right: 4px; letter-spacing: 0; text-transform: none; }
+.flow-rails .rail-node { display: inline-flex; justify-content: space-between; gap: 10px; align-items: center; min-width: 94px; padding: 6px 10px; border-radius: 6px; border: 1px solid color-mix(in srgb, var(--warn) 45%, var(--border)); background: var(--card); color: var(--text); font-size: 12px; cursor: pointer; }
 .flow-rails .rail-node b { color: var(--text); font-weight: 600; }
 .flow-rails .rail-node:hover, .flow-rails .rail-node.on { border-color: var(--accent); color: var(--text); }
 .flow-rails .rail-node.silence { border-left: 3px solid var(--warn); }
