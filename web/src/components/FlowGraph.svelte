@@ -57,7 +57,7 @@
   let mode = $state(saved.mode === '3d' ? '3d' : '2d');
   let fullscreen = $state(false);
   let autoRotate = $state(false);
-  function toggleFullscreen() { fullscreen = !fullscreen; }
+  function toggleFullscreen() { fullscreen = !fullscreen; if (fullscreen && mode === '3d') queueMicrotask(() => flow3dRef?.setView('panoramic')); }
   function toggleAutoRotate() { autoRotate = !autoRotate; flow3dRef?.setAutoRotate(autoRotate); }
   let Flow3D = $state(null);
   let flow3dRef = $state(null);

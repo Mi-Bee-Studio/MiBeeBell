@@ -486,7 +486,7 @@
   function camFor(s) {
     if (s.kind === 'switchyard') return { pos: [0, Math.max(2, s.hw * 0.22), Math.max(28, s.hw * 2.8)], target: [0, 0, 0] };
     if (s.kind === 'towers') return { pos: [0, 6, Math.max(26, s.hw * 0.65)], target: [0, 3.5, 0] };
-    return { pos: [s.ww * 0.22, s.hw * 0.35 + 4, 32], target: [0, 0, 0] };
+    return { pos: [s.ww * 0.22, s.hw * 0.35 + 5, 36], target: [0, (s.hw ?? 12) * 0.12, 0] };
   }
 
   // Explicit zoom for the toolbar (+ / - buttons); wheel zoom also works.
