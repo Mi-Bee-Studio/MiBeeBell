@@ -382,6 +382,10 @@ curl -X POST http://<bell>:9080/hook/<令牌> \
 
 设置 → AI 与预算 → 打开「本地决策模型」。内嵌蒸馏模型编译在二进制里，进程内推理，**不连任何外部服务**：对每条通知做默认分诊（该不该发、该归哪类），纯本地、不计预算。
 
+- **用的是什么模型**：内置分诊问题由 **Laya 多语种决策模型（mmBERT-base 322M，Apache 2.0）** 当老师离线蒸馏出的学生 `embedded/triage-v1`——hashed n-gram（词 uni+bigram、字符 3/4-gram，FNV-1a 映射到 2^17 桶）+ softmax 线性分类器，权重约 1.5MB（`internal/ai/embedded/triage_model.bin`，BTR1 格式），推理微秒级；18 例中文定向安全集 18/18、零高危错判。远端形态（`embedded: false` + `base_url`）则直接连 LAN 上的 laya-serve 使用原版 Laya 权重，并支持自定义分诊问题。
+- **什么时候内嵌**：**Go 编译期**通过 `internal/ai/embedded/embedded.go` 的 `//go:embed triage_model.bin` 打进单二进制；启动时 `embedded.Load()` 解析进内存（+1.5MB RSS），不在运行时从网络或磁盘加载。
+- **能否自行下载替换**：**运行时不能**——没有配置指向外部模型文件，也没有在线下载入口（零云依赖、防篡改）。要换模型：用 `tools/train-triage/` 三步（gen_corpus.py → label.py → train.py）基于自己的真实告警重训，替换 `triage_model.bin` 并通过 `TestTriageEval18SafetyGate`（零高危）后**重新编译二进制**；若要换原版 Laya checkpoint 或自定义分诊问题，改用远端 laya-serve 形态。详见 `docs/decision-model.md`。
+
 ### 6.2 云端 AI 分析器（L2，可选）
 
 「新增分析器」接入任意 OpenAI 兼容端点（DeepSeek/通义/OpenAI/远程 Ollama），为事件生成人话摘要、语义打标、级别降级建议（**只降不升**——AI 永远不会把告警调得更严重）。L2 调用计入**每日预算**（默认 100 次/天，0=关闭 AI），预算触顶自动停用并发 `budget_exhausted` 事件；连续失败自动**熔断**，冷却后半开试探。
