@@ -94,16 +94,6 @@ func (t *feishuAppToken) invalidate() {
 	t.mu.Unlock()
 }
 
-// feishuTokenInvalid reports the tenant-token-expired code family
-// (heuristic refresh set, mirrors wecom 40014/42001).
-func feishuTokenInvalid(code int) bool {
-	switch code {
-	case 99991661, 99991662, 99991663, 99991664:
-		return true
-	}
-	return false
-}
-
 type feishuAppChannel struct {
 	appID         string
 	secret        string

@@ -141,7 +141,7 @@ func (s *smsTencent) sendOne(ctx context.Context, phone, content string) error {
 	if err != nil {
 		return fmt.Errorf("sms_tencent: payload: %w", err)
 	}
-	hdr := tc3Headers(s.secretID, s.secretKey, s.host, s.region, "sms", "SendSms", string(payload), time.Now().Unix())
+	hdr := tc3Headers(s.secretID, s.secretKey, s.host, s.region, "SendSms", string(payload), time.Now().Unix())
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, s.apiBase+"/", strings.NewReader(string(payload)))
 	if err != nil {
 		return fmt.Errorf("sms_tencent: build request: %w", err)
@@ -198,10 +198,10 @@ func tc3Classify(code, message string) error {
 // tc3Headers builds the TC3-HMAC-SHA256 signing headers (canonical request
 // over content-type/host/x-tc-action, three-step key derivation). Pure
 // stdlib: no vendor SDK in a single-binary build.
-func tc3Headers(secretID, secretKey, host, region, service, action, payload string, ts int64) map[string]string {
+func tc3Headers(secretID, secretKey, host, region, action, payload string, ts int64) map[string]string {
+	const service = "sms"
 	date := time.Unix(ts, 0).UTC().Format("2006-01-02")
-	hx := func(b []byte) string { return hex.EncodeToString(b) }
-	sum := func(s string) string { x := sha256.Sum256([]byte(s)); return hx(x[:]) }
+	sum := func(s string) string { x := sha256.Sum256([]byte(s)); return hex.EncodeToString(x[:]) }
 	canonicalReq := "POST\n/\n\n" +
 		"content-type:application/json\n" +
 		"host:" + host + "\n" +
@@ -219,7 +219,7 @@ func tc3Headers(secretID, secretKey, host, region, service, action, payload stri
 	kDate := hm([]byte("TC3"+secretKey), date)
 	kService := hm(kDate, service)
 	kRequest := hm(kService, "tc3_request")
-	signature := hx(hm(kRequest, stringToSign))
+	signature := hex.EncodeToString(hm(kRequest, stringToSign))
 	return map[string]string{
 		"Content-Type":   "application/json",
 		"Host":           host,

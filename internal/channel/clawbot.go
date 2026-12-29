@@ -39,7 +39,7 @@ const ClawDefaultQuota = 10
 
 const (
 	clawDefaultAPIBase  = "https://api.sgroup.qq.com"
-	clawDefaultTokenURL = "https://api.bot.qq.com/app/getAppAccessToken"
+	clawDefaultTokenURL = "https://api.bot.qq.com/app/getAppAccessToken" // #nosec G101 -- URL endpoint constant, not a credential
 )
 
 // clawSessionStore serves live reply contexts. Implemented by *store.DB and

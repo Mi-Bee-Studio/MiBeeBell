@@ -19,7 +19,7 @@ func TestTencentSMSSignature(t *testing.T) {
 	secretID, secretKey := "AKIDtest", "ksecret"
 	payload := `{"PhoneNumberSet":["13800000000"]}`
 	ts := int64(1767000000)
-	hdr := tc3Headers(secretID, secretKey, "sms.tencentcloudapi.com", "ap-guangzhou", "sms", "SendSms", payload, ts)
+	hdr := tc3Headers(secretID, secretKey, "sms.tencentcloudapi.com", "ap-guangzhou", "SendSms", payload, ts)
 
 	auth := hdr["Authorization"]
 	date := time.Unix(ts, 0).UTC().Format("2006-01-02")
@@ -37,13 +37,13 @@ func TestTencentSMSSignature(t *testing.T) {
 
 	// determinism and sensitivity: identical inputs re-sign identically;
 	// timestamp, action, payload and credential each move the signature.
-	again := tc3Headers(secretID, secretKey, "sms.tencentcloudapi.com", "ap-guangzhou", "sms", "SendSms", payload, ts)
+	again := tc3Headers(secretID, secretKey, "sms.tencentcloudapi.com", "ap-guangzhou", "SendSms", payload, ts)
 	assert.Equal(t, auth, again["Authorization"], "signing is deterministic")
 	for name, other := range map[string]map[string]string{
-		"timestamp":  tc3Headers(secretID, secretKey, "sms.tencentcloudapi.com", "ap-guangzhou", "sms", "SendSms", payload, ts+1),
-		"action":     tc3Headers(secretID, secretKey, "sms.tencentcloudapi.com", "ap-guangzhou", "sms", "SendStatus", payload, ts),
-		"payload":    tc3Headers(secretID, secretKey, "sms.tencentcloudapi.com", "ap-guangzhou", "sms", "SendSms", `{"PhoneNumberSet":["13900000000"]}`, ts),
-		"credential": tc3Headers("AKIDother", secretKey, "sms.tencentcloudapi.com", "ap-guangzhou", "sms", "SendSms", payload, ts),
+		"timestamp":  tc3Headers(secretID, secretKey, "sms.tencentcloudapi.com", "ap-guangzhou", "SendSms", payload, ts+1),
+		"action":     tc3Headers(secretID, secretKey, "sms.tencentcloudapi.com", "ap-guangzhou", "SendStatus", payload, ts),
+		"payload":    tc3Headers(secretID, secretKey, "sms.tencentcloudapi.com", "ap-guangzhou", "SendSms", `{"PhoneNumberSet":["13900000000"]}`, ts),
+		"credential": tc3Headers("AKIDother", secretKey, "sms.tencentcloudapi.com", "ap-guangzhou", "SendSms", payload, ts),
 	} {
 		assert.NotEqual(t, auth, other["Authorization"], "%s participates in the signature", name)
 	}

@@ -27,7 +27,7 @@ import (
 
 const (
 	qqbotDefaultAPIBase  = "https://api.sgroup.qq.com"
-	qqbotDefaultTokenURL = "https://api.bot.qq.com/app/getAppAccessToken"
+	qqbotDefaultTokenURL = "https://api.bot.qq.com/app/getAppAccessToken" // #nosec G101 -- URL endpoint constant, not a credential
 )
 
 func init() {
