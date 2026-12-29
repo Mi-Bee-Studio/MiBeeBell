@@ -646,6 +646,7 @@
           <span class="lg"><i style="background:{C.info}"></i>{tierLabel('sources')} → <i style="background:var(--accent)"></i>{tierLabel('rules')} → <i style="background:{C.ok}"></i>{tierLabel('channels')}</span>
           <span class="lg"><i class="line"></i>{t(lang, 'flowLegendPlain')} · <i class="line dashed"></i>{t(lang, 'flowLegendEsc')}</span>
           <span class="lg"><i style="background:{C.bad}"></i>{t(lang, 'failed')}</span>
+          <span class="lg ai-leg" title={t(lang, 'flowAI')}>{t(lang, 'flowAI')}</span>
           <span class="lg ingress" title={countScope + ' · ' + t(lang, 'flowHistoryHint')}>{tf(lang, 'flowIngressSummary', {
             tokens: tokens.length, sources: configuredSources, extra: unconfiguredSources,
           })}</span>
