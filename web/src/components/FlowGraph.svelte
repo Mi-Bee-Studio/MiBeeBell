@@ -45,6 +45,9 @@
   const saved = readLS();
   let open = $state(saved.open ?? (globalThis.innerWidth ?? 1200) > 640);
   let collapsedUser = $state(saved.collapsed ?? {});   // tiers the user folded/unfolded explicitly
+  // Historical sources without an ingest token are folded away by default so
+  // the Sources column count matches Settings' configured entry sources.
+  let showHistory = $state(saved.showHistory === true);
   let focus = $state(null);
   let cw = $state(1000);                               // container width (bind:clientWidth)
   let lastEvent = $state(null);
@@ -58,7 +61,7 @@
   let railSel = $state(null);
 
   function persist() {
-    try { globalThis.localStorage?.setItem(lsKey(), JSON.stringify({ open, mode, collapsed: collapsedUser })); } catch { /* quota */ }
+    try { globalThis.localStorage?.setItem(lsKey(), JSON.stringify({ open, mode, collapsed: collapsedUser, showHistory })); } catch { /* quota */ }
   }
 
   // ── topology + notification window ──────────────────────────────
@@ -137,18 +140,28 @@
 
   const AUTO_FOLD = 7; // tiers larger than this fold until the user says otherwise
   const flow = $derived(scopeFlow(buildFlow({ rules, channels, notifications: notes, tokens, stats }), scope));
-  // Entry truth: tokens configured in Settings → distinct default sources.
-  // Observed sources without a token (deleted token, legacy event) are kept
-  // visible and explicitly marked unconfigured rather than silently dropped.
-  const configuredSources = $derived(flow.sources.filter((s) => s.configured).length);
-  const unconfiguredSources = $derived(flow.sources.length - configuredSources);
+  // Entry truth: tokens configured in Settings → distinct default sources are
+  // the primary Sources tier (exact same count as Settings). Sources seen only
+  // in historical events or rule selectors are separated behind an explicit
+  // toggle instead of inflating the headline count.
+  const configuredList = $derived(flow.sources.filter((s) => s.configured));
+  const historyList = $derived(flow.sources.filter((s) => !s.configured));
+  const configuredSources = $derived(configuredList.length);
+  const unconfiguredSources = $derived(historyList.length);
+  const configuredIds = $derived(new Set(configuredList.map((s) => s.id)));
+  const shownFlow = $derived(showHistory || !historyList.length ? flow : {
+    ...flow,
+    sources: configuredList,
+    s2r: flow.s2r.filter((e) => configuredIds.has(e.from)),
+  });
+  function toggleHistory() { showHistory = !showHistory; persist(); }
   const countScope = $derived(stats
     ? t(lang, 'flowScopeAll')
     : tf(lang, 'flowScopeWindow', { n: notes.length }));
   const collapsed = $derived.by(() => {
     const out = {};
     for (const tier of TIERS) {
-      const auto = tier === subject ? false : flow[tier].length > AUTO_FOLD;
+      const auto = tier === subject ? false : shownFlow[tier].length > AUTO_FOLD;
       out[tier] = tier in collapsedUser ? !!collapsedUser[tier] : auto;
     }
     return out;
@@ -163,18 +176,18 @@
   }
   $effect(() => { notes; stats; liveBump = new Map(); });
   const flowLive = $derived.by(() => {
-    if (!liveBump.size) return flow;
+    if (!liveBump.size) return shownFlow;
     // A folded aggregate must sum every member's live bumps, not look up
     // its own (never-bumped) aggregate id.
-    const sum = (tier) => flow[tier].reduce((acc, n) => acc + (liveBump.get(n.id) ?? 0), 0);
+    const sum = (tier) => shownFlow[tier].reduce((acc, n) => acc + (liveBump.get(n.id) ?? 0), 0);
     const mix = (list, tier) => list.map((n) => ({
       ...n, count: n.count + (n.agg ? sum(tier) : (liveBump.get(n.id) ?? 0)),
     }));
     return {
-      ...flow,
-      sources: mix(flow.sources, 'sources'),
-      rules: mix(flow.rules, 'rules'),
-      channels: mix(flow.channels, 'channels'),
+      ...shownFlow,
+      sources: mix(shownFlow.sources, 'sources'),
+      rules: mix(shownFlow.rules, 'rules'),
+      channels: mix(shownFlow.channels, 'channels'),
     };
   });
   const view = $derived(collapseTiers(flowLive, collapsed));
@@ -491,14 +504,18 @@
             <div class="col {tier}">
               <span class="sw"></span>
               <span class="nm">{tierLabel(tier)}</span>
-              <span class="n mono">{flow[tier].length}</span>
+              <span class="n mono">{shownFlow[tier].length}</span>
               {#if tier === 'sources'}
                 <span class="chip sm entry" title={tf(lang, 'flowIngressSummary', {
-                  tokens: tokens.length, sources: configuredSources,
-                  total: flow.sources.length, extra: unconfiguredSources,
-                })}>{tf(lang, 'flowEntryCount', { n: configuredSources })}</span>
+                  tokens: tokens.length, sources: configuredSources, extra: unconfiguredSources,
+                }) + ' · ' + t(lang, 'flowHistoryHint')}>{tf(lang, 'flowEntryCount', { n: configuredSources })}</span>
+                {#if unconfiguredSources}
+                  <button type="button" class="chip sm history" title={t(lang, 'flowHistoryHint')} onclick={toggleHistory}>
+                    {tf(lang, showHistory ? 'flowHistoryExpanded' : 'flowHistorySources', { n: unconfiguredSources })}
+                  </button>
+                {/if}
               {/if}
-              {#if flow[tier].length > 1}
+              {#if shownFlow[tier].length > 1}
                 <button class="ghost sm" onclick={() => toggleTier(tier)} title={t(lang, collapsed[tier] ? 'flowExpandTier' : 'flowCollapseTier')}>
                   <Icon name={collapsed[tier] ? 'maximize' : 'minimize'} size={13} />
                 </button>
@@ -611,9 +628,8 @@
           <span class="lg"><i style="background:{C.info}"></i>{tierLabel('sources')} → <i style="background:var(--accent)"></i>{tierLabel('rules')} → <i style="background:{C.ok}"></i>{tierLabel('channels')}</span>
           <span class="lg"><i class="line"></i>{t(lang, 'flowLegendPlain')} · <i class="line dashed"></i>{t(lang, 'flowLegendEsc')}</span>
           <span class="lg"><i style="background:{C.bad}"></i>{t(lang, 'failed')}</span>
-          <span class="lg ingress" title={countScope}>{tf(lang, 'flowIngressSummary', {
-            tokens: tokens.length, sources: configuredSources,
-            total: flow.sources.length, extra: unconfiguredSources,
+          <span class="lg ingress" title={countScope + ' · ' + t(lang, 'flowHistoryHint')}>{tf(lang, 'flowIngressSummary', {
+            tokens: tokens.length, sources: configuredSources, extra: unconfiguredSources,
           })}</span>
           {#if stats?.pruned_sources}
             <span class="lg" title={tf(lang, 'flowPrunedTitle', { days: 30 })}>{tf(lang, 'flowPruned', { n: stats.pruned_sources })}</span>

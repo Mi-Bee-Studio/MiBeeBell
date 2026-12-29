@@ -3,6 +3,7 @@
   import { t, tf } from '../lib/i18n.js';
   import { toast } from '../lib/toast.js';
   import { ruleSnapshot } from '../lib/editSnap.js';
+  import { matchHints, selectorSentence } from '../lib/matchGuide.js';
   import {
     formatTags, visibleTags, matchFromEditor, exprErrorView, exprBlocksSave, isExprError, previewView, EXPR_EXAMPLES,
   } from '../lib/ruleExpr.js';
@@ -12,7 +13,8 @@
   import Icon from '../components/Icon.svelte';
   import FlowGraph from '../components/FlowGraph.svelte';
 
-  let { lang = 'zh-CN', prefill = null, onprefillconsumed } = $props();
+  let { lang = 'zh-CN', prefill = null, onprefillconsumed, onnav } = $props();
+  let hints = $state({ sources: [], types: [], tags: [] });
 
   let rules = $state([]);
   let channels = $state([]);   // available channel names for the picker
@@ -38,9 +40,14 @@
 
   async function load() {
     try {
-      const [r, c] = await Promise.all([api.listRules(), api.listChannels()]);
+      const [r, c, ev, tk] = await Promise.all([
+        api.listRules(), api.listChannels(),
+        api.events('?limit=200').catch(() => ({})),
+        api.listIngestTokens().catch(() => ({})),
+      ]);
       rules = r.rules ?? [];
       channels = (c.channels ?? []).filter((x) => (x.Mode ?? 'broadcast') !== 'template').map((x) => x.Name);
+      hints = matchHints({ events: ev.events ?? [], tokens: tk.tokens ?? [], rules: rules });
     } catch (e) { toast.bad(e.message); }
     finally { loaded = true; }
   }
@@ -63,6 +70,18 @@
   }
 
   function startNew() { open(blank()); }
+
+  function pickHint(kind, val) {
+    if (!editing) return;
+    if (kind === 'source') editing.Match.source = val;
+    else if (kind === 'type') editing.Match.type = val;
+    else if (kind === 'tag') {
+      const cur = editing.TagsText.split(',').map((x) => x.trim()).filter(Boolean);
+      const key = val.split('=')[0];
+      editing.TagsText = [...cur.filter((x) => x.split('=')[0] !== key), val].join(', ');
+    }
+  }
+  let currentSelector = $derived(editing ? selectorSentence(editing.Match, editing.TagsText, lang) : '');
 
   function edit(r) {
     const draft = JSON.parse(JSON.stringify(r));
@@ -283,10 +302,20 @@
     <input id="lf4" bind:value={editing.Name} placeholder="night-duty" />
 
     <label class="lbl" for="lf5">{t(lang, 'matchSource')}</label>
-    <input id="lf5" bind:value={editing.Match.source} placeholder={`mibee-nvr · ${t(lang, 'anyPlaceholder')}`} />
+    <input id="lf5" bind:value={editing.Match.source} aria-describedby="lf5-hint"
+      placeholder={hints.sources[0] ? `${hints.sources[0]} · ${t(lang, 'anyPlaceholder')}` : t(lang, 'anyPlaceholder')} />
+    <p class="hint" id="lf5-hint">{t(lang, 'matchSourceHint')}</p>
+    {#if hints.sources.length}<div class="suggest-row"><span class="suggest-lbl">{t(lang, 'hintsFromInstance')}</span>
+      {#each hints.sources as val (val)}<button type="button" class="chip pick-val mono" onclick={() => pickHint('source', val)}>{val}</button>{/each}
+    </div>{/if}
 
     <label class="lbl" for="lf6">{t(lang, 'matchType')}</label>
-    <input id="lf6" bind:value={editing.Match.type} placeholder={`health.lost · ${t(lang, 'anyPlaceholder')}`} />
+    <input id="lf6" bind:value={editing.Match.type} aria-describedby="lf6-hint"
+      placeholder={hints.types[0] ? `${hints.types[0]} · ${t(lang, 'anyPlaceholder')}` : t(lang, 'anyPlaceholder')} />
+    <p class="hint" id="lf6-hint">{t(lang, 'matchTypeHint')}</p>
+    {#if hints.types.length}<div class="suggest-row"><span class="suggest-lbl">{t(lang, 'hintsFromInstance')}</span>
+      {#each hints.types as val (val)}<button type="button" class="chip pick-val mono" onclick={() => pickHint('type', val)}>{val}</button>{/each}
+    </div>{/if}
 
     <div class="field-grid">
       <div>
@@ -304,8 +333,12 @@
     </div>
 
     <label class="lbl" for="lf8t">{t(lang, 'matchTags')}</label>
-    <input id="lf8t" bind:value={editing.TagsText} placeholder="zone=lab, rack=3" aria-describedby="lf8t-hint" />
-    <p class="hint" id="lf8t-hint">{t(lang, 'matchTagsHint')}</p>
+    <input id="lf8t" bind:value={editing.TagsText}
+      placeholder={hints.tags[0] ? hints.tags.slice(0, 2).join(', ') : 'zone=lab, rack=3'} aria-describedby="lf8t-hint" />
+    <p class="hint" id="lf8t-hint">{t(lang, 'matchTagsGuide')}</p>
+    {#if hints.tags.length}<div class="suggest-row"><span class="suggest-lbl">{t(lang, 'hintsFromInstance')}</span>
+      {#each hints.tags as val (val)}<button type="button" class="chip pick-val mono" onclick={() => pickHint('tag', val)}>{val}</button>{/each}
+    </div>{/if}
 
     <details class="expr-box" bind:open={exprOpen}>
       <summary>{t(lang, 'matchExpr')}</summary>
@@ -319,7 +352,7 @@
           <code class="caret">{previewErr.before}<mark>▸</mark>{previewErr.after}</code>
         </div>
       {/if}
-      <p class="hint" id="lf8x-hint">{t(lang, 'matchExprHint')}</p>
+      <p class="hint" id="lf8x-hint">{t(lang, 'matchExprGuide')} {t(lang, 'matchExprHint')}</p>
       <div class="ex-row">
         <span class="hint">{t(lang, 'matchExprExamples')}</span>
         {#each EXPR_EXAMPLES as ex}
@@ -329,6 +362,11 @@
     </details>
 
     <div class="pv" aria-live="polite">
+      <div class="pv-logic">
+        <div class="pv-logic-t">{t(lang, 'previewLogicTitle')}</div>
+        <p class="hint">{t(lang, 'previewLogicDesc')}</p>
+        <p class="hint">{tf(lang, 'previewCurrent', { expr: currentSelector })}</p>
+      </div>
       <div class="pv-head">
         <Icon name="eye" size={13} /> {t(lang, 'previewTitle')}
         {#if preview && preview.scanned}<span class="hint">· {tf(lang, 'previewScope', { n: preview.scanned })}</span>{/if}
@@ -379,7 +417,8 @@
          individually labelled by their channel name -->
     <p class="lbl" id="lbl-target-ch">{t(lang, 'targetChannels')}</p>
     {#if channels.length === 0}
-      <p class="hint">{t(lang, 'noChannelsYet')}</p>
+      <p class="hint">{t(lang, 'channelMissingGuide')}</p>
+      <button type="button" onclick={() => onnav?.('/channels')}>{t(lang, 'goCreateChannel')}</button>
     {:else}
       <p class="hint">{t(lang, 'pickChannelHint')}</p>
       <div class="pick" role="group" aria-labelledby="lbl-target-ch">
