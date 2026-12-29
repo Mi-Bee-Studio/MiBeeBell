@@ -227,9 +227,9 @@
     </header>
     <main class="shell">
       {#if route === '/rules'}
-        <Rules {lang} prefill={rulePrefill} onprefillconsumed={() => (rulePrefill = null)} />
+        <Rules {lang} prefill={rulePrefill} onprefillconsumed={() => (rulePrefill = null)} onnav={nav} />
       {:else if route === '/subscriptions'}
-        <Subscriptions {lang} />
+        <Subscriptions {lang} onnav={nav} />
       {:else if route === '/channels'}
         <Channels {lang} />
       {:else if route === '/settings'}

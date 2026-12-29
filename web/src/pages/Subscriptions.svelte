@@ -6,6 +6,7 @@
   import { api } from '../lib/api.js';
   import { t, tf } from '../lib/i18n.js';
   import { toast } from '../lib/toast.js';
+  import { matchHints, selectorSentence } from '../lib/matchGuide.js';
   import { sortedStringify } from '../lib/editSnap.js';
   import { visibleTags, matchFromEditor, exprErrorView, exprBlocksSave, isExprError, EXPR_EXAMPLES } from '../lib/ruleExpr.js';
   import {
@@ -17,7 +18,8 @@
   import EmptyState from '../components/EmptyState.svelte';
   import Icon from '../components/Icon.svelte';
 
-  let { lang = 'zh-CN' } = $props();
+  let { lang = 'zh-CN', onnav } = $props();
+  let hints = $state({ sources: [], types: [], tags: [] });
 
   let subs = $state([]);
   let channels = $state([]);      // [{Name, Type, Enabled}]
@@ -41,11 +43,16 @@
 
   async function load() {
     try {
-      const [s, c] = await Promise.all([api.listSubscriptions(), api.listChannels()]);
+      const [s, c, ev, tk] = await Promise.all([
+        api.listSubscriptions(), api.listChannels(),
+        api.events('?limit=200').catch(() => ({})),
+        api.listIngestTokens().catch(() => ({})),
+      ]);
       subs = s.subscriptions ?? [];
       recipientKeys = s.recipient_keys ?? {};
       stats = s.stats ?? {};
       channels = (c.channels ?? []).map((x) => ({ Name: x.Name, Type: x.Type, Enabled: x.Enabled, Mode: x.Mode || 'broadcast' }));
+      hints = matchHints({ events: ev.events ?? [], tokens: tk.tokens ?? [], rules: [] });
     } catch (e) { toast.bad(e.message); }
     finally { loaded = true; }
   }
@@ -56,6 +63,18 @@
   let fields = $derived(editing ? recipientFieldsFor(typeOf(editing.Channel), recipientKeys) : []);
   let chMode = $derived(editing ? (channels.find((c) => c.Name === editing.Channel)?.Mode ?? 'broadcast') : 'broadcast');
   let exprBlocked = $derived(editing && exprBlocksSave(exprErr, editing.Match?.expr));
+
+  function pickHint(kind, val) {
+    if (!editing) return;
+    if (kind === 'source') editing.Match.source = val;
+    else if (kind === 'type') editing.Match.type = val;
+    else if (kind === 'tag') {
+      const cur = editing.TagsText.split(',').map((x) => x.trim()).filter(Boolean);
+      const key = val.split('=')[0];
+      editing.TagsText = [...cur.filter((x) => x.split('=')[0] !== key), val].join(', ');
+    }
+  }
+  let currentSelector = $derived(editing ? selectorSentence(editing.Match, editing.TagsText, lang) : '');
 
   function open(draft) {
     hits = null;
@@ -245,11 +264,21 @@
     <div class="field-grid">
       <div>
         <label class="lbl" for="sf-src">{t(lang, 'matchSource')}</label>
-        <input id="sf-src" bind:value={editing.Match.source} placeholder={`mibee-nvr · ${t(lang, 'anyPlaceholder')}`} />
+        <input id="sf-src" bind:value={editing.Match.source} aria-describedby="sf-src-hint"
+          placeholder={hints.sources[0] ? `${hints.sources[0]} · ${t(lang, 'anyPlaceholder')}` : t(lang, 'anyPlaceholder')} />
+        <p class="hint" id="sf-src-hint">{t(lang, 'matchSourceHint')}</p>
+        {#if hints.sources.length}<div class="suggest-row">
+          {#each hints.sources.slice(0, 6) as val (val)}<button type="button" class="chip pick-val mono" onclick={() => pickHint('source', val)}>{val}</button>{/each}
+        </div>{/if}
       </div>
       <div>
         <label class="lbl" for="sf-type">{t(lang, 'matchType')}</label>
-        <input id="sf-type" bind:value={editing.Match.type} placeholder={`health.lost · ${t(lang, 'anyPlaceholder')}`} />
+        <input id="sf-type" bind:value={editing.Match.type} aria-describedby="sf-type-hint"
+          placeholder={hints.types[0] ? `${hints.types[0]} · ${t(lang, 'anyPlaceholder')}` : t(lang, 'anyPlaceholder')} />
+        <p class="hint" id="sf-type-hint">{t(lang, 'matchTypeHint')}</p>
+        {#if hints.types.length}<div class="suggest-row">
+          {#each hints.types.slice(0, 6) as val (val)}<button type="button" class="chip pick-val mono" onclick={() => pickHint('type', val)}>{val}</button>{/each}
+        </div>{/if}
       </div>
     </div>
     <div class="field-grid">
@@ -263,14 +292,20 @@
       </div>
       <div>
         <label class="lbl" for="sf-tags">{t(lang, 'matchTags')}</label>
-        <input id="sf-tags" bind:value={editing.TagsText} placeholder="zone=lab, rack=3" />
+        <input id="sf-tags" bind:value={editing.TagsText} aria-describedby="sf-tags-hint"
+          placeholder={hints.tags[0] ? hints.tags.slice(0, 2).join(', ') : 'zone=lab, rack=3'} />
+        <p class="hint" id="sf-tags-hint">{t(lang, 'matchTagsGuide')}</p>
+        {#if hints.tags.length}<div class="suggest-row">
+          {#each hints.tags.slice(0, 6) as val (val)}<button type="button" class="chip pick-val mono" onclick={() => pickHint('tag', val)}>{val}</button>{/each}
+        </div>{/if}
       </div>
     </div>
     <details class="expr-box" bind:open={exprOpen}>
       <summary>{t(lang, 'matchExpr')}</summary>
       <textarea rows="2" class="code" spellcheck="false" bind:value={editing.Match.expr}
         aria-label={t(lang, 'matchExpr')} aria-invalid={exprErr ? 'true' : undefined}
-        placeholder="zone = lab and severity >= error"></textarea>
+        aria-describedby="sf-expr-hint" placeholder={hints.tags[0] ? `${hints.tags[0]} and severity >= error` : 'zone = lab and severity >= error'}></textarea>
+      <p class="hint" id="sf-expr-hint">{t(lang, 'matchExprGuide')}</p>
       {#if exprErr}
         <div class="expr-err" role="alert">
           <Icon name="alert" size={12} />
@@ -285,13 +320,17 @@
         {/each}
       </div>
     </details>
-    <p class="hint">{t(lang, 'subSelectorHint')}</p>
+    <p class="hint">{t(lang, 'subSelectorHint')} {tf(lang, 'previewCurrent', { expr: currentSelector })}</p>
     {#if hits}
       <p class="hint hits" aria-live="polite"><Icon name="eye" size={12} /> {tf(lang, 'previewSub', { n: hits.scanned, m: hits.matched })}</p>
     {/if}
 
     <p class="sec">{t(lang, 'subWhere')}</p>
     <label class="lbl" for="sf-ch">{t(lang, 'navChannels')}<span class="req">*</span></label>
+    {#if channels.length === 0}
+      <p class="hint">{t(lang, 'channelMissingGuide')}</p>
+      <button type="button" onclick={() => onnav?.('/channels')}>{t(lang, 'goCreateChannel')}</button>
+    {/if}
     <select id="sf-ch" bind:value={editing.Channel}>
       <option value="">{t(lang, 'subChannelPick')}</option>
       {#each channels as c (c.Name)}
