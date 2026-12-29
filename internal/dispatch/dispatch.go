@@ -9,6 +9,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -437,6 +439,28 @@ func (d *Dispatcher) deliver(key string, j job) {
 		}
 	}
 
+	// Per-channel daily budget (docs/channels.md, dispatch responsibilities):
+	// paid channels trip on daily_budget_events -- skip and audit, never
+	// block the other channels. Counts DISTINCT sent notifications for the
+	// local day; fails open on store errors (a broken counter must not
+	// silence alerts).
+	if budget := d.dailyBudget(name); budget > 0 {
+		now := d.clock()
+		dayStart := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location())
+		sent, err := d.store.CountChannelSentSince(dctx, name, dayStart.UnixMilli())
+		if err != nil {
+			d.logger.WarnContext(dctx, "daily budget count failed, failing open", "channel", name, "err", err)
+		} else if sent >= int64(budget) {
+			berr := fmt.Errorf("daily budget of %d events reached", budget)
+			d.audit(&j, 0, 0, "skipped:daily_budget", berr)
+			d.recordResult(&j, "skipped:daily_budget")
+			span.SetAttributes(attribute.String("bell.channel.result", "skipped:daily_budget"))
+			d.logger.WarnContext(dctx, "daily budget reached, skipping", "channel", name, "budget", budget, "notification_id", j.notification.ID)
+			finish(nil)
+			return
+		}
+	}
+
 	var msg bellapi.RenderedMessage
 	if j.rendered != nil {
 		msg = *j.rendered
@@ -617,6 +641,23 @@ func (d *Dispatcher) audit(j *job, attempt, code int, status string, err error) 
 	if aerr := d.store.InsertDelivery(context.Background(), dl); aerr != nil {
 		d.logger.Warn("delivery audit insert failed", "err", aerr)
 	}
+}
+
+// dailyBudget returns the channel row's daily_budget_events cap
+// (0 = none / unparsable). Paid channels use it to trip at N events per
+// local day (docs/channels.md).
+func (d *Dispatcher) dailyBudget(name string) int {
+	d.mu.Lock()
+	row, ok := d.rows[name]
+	d.mu.Unlock()
+	if !ok {
+		return 0
+	}
+	n, err := strconv.Atoi(strings.TrimSpace(row.cfg["daily_budget_events"]))
+	if err != nil || n < 0 {
+		return 0
+	}
+	return n
 }
 
 // retryable decides whether an error is worth retrying: network errors and
