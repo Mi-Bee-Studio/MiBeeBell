@@ -296,12 +296,23 @@ jobs:
           SIGNING_KEY: ${{ secrets.RELEASE_SIGNING_KEY }}
         run: |
           VER="${GITHUB_REF_NAME#v}"
-          # Emit basename-only checksum lines so install.sh can match them
-          # (a "dist/" prefix silently broke grep + sha256sum -c on empty input).
-          (cd dist && find . -type f \( -name "mibee-bell-*" -o -name "mibee-bell-windows-amd64.exe" \) -printf "%P\n" | xargs -r sha256sum) > checksums.txt
+          # Emit basename-only checksum lines so install.sh can match them.
+          # goreleaser's dist layout nests binaries under linux_linux_amd64_v1/
+          # etc., so strip the directory after hashing (a path prefix silently
+          # broke install.sh's "[ *]asset$" grep on v0.3.0).
+          (cd dist && find . -type f \( -name "mibee-bell-*" -o -name "mibee-bell-windows-amd64.exe" \) -print0 \
+            | xargs -0 -r sha256sum \
+            | awk '{n=split($2,a,"/"); print $1"  "a[n]}' | sort -k2) > checksums.txt
           # 全量校验和覆盖所有发布资产（goreleaser 的 checksums 只覆盖二进制）
           sha256sum deploy/fnos/out/*.fpk mibee-bell_*.deb mibee-bell-*.rpm \
-            docs/user-guide.md deploy/install.sh >> checksums.txt
+            docs/user-guide.md deploy/install.sh \
+            | awk '{n=split($2,a,"/"); print $1"  "a[n]}' | sort -k2 >> checksums.txt
+          # Fail before upload if any install.sh-matched asset line is missing.
+          for asset in mibee-bell-amd64 mibee-bell-arm64 mibee-bell-armv6 \
+              mibee-bell-windows-amd64.exe mibee-bell-fnos-${VER}-amd64.fpk \
+              mibee-bell-fnos-${VER}-arm64.fpk; do
+            grep -q "[ *]${asset}\$" checksums.txt || { echo "::error::checksum entry missing for ${asset}"; exit 1; }
+          done
           cat checksums.txt
           if [ -n "${SIGNING_KEY}" ]; then
             printf '%s' "$SIGNING_KEY" | base64 -d > "$RUNNER_TEMP/release-signing.key"
