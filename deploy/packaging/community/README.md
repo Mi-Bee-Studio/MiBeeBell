@@ -23,7 +23,7 @@ the project. Both names are intentional — do not "fix" one into the other:
 |---|---|
 | GitHub repo / main release tags | `MiBeeBell` / `vX.Y.Z`, assets `mibee-bell-*` |
 | Legacy release tags (install.sh fallback) | `mibeebell-vX.Y.Z` |
-| Container image (published today) | `ghcr.io/mi-bee-studio/mibee-bell`, `mibeestudio/mibee-bell` (alias) |
+| Container image (published today) | `ghcr.io/mi-bee-studio/mibee-bell`; Docker Hub `mibeestudio/mibeebell` (alias `mibeestudio/mibee-bell`) |
 | Chocolatey / fleet plugin id | `mibeebell` (canonical) |
 | AUR / Homebrew / Nix / fnOS | `mibee-bell-bin`, `mibee-bell`, `mibee-bell`, `mibee-bell` |
 | winget | `Mi-Bee-Studio.MiBeeBell`, moniker `mibee-bell` |

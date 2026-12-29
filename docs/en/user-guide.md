@@ -78,7 +78,7 @@ Naming note: `mibeebell` is the canonical product name; `mibee-bell` is the
 search-safe alias used for the container image and release assets, so both
 spellings point to the same project.
 
-Official image `ghcr.io/mi-bee-studio/mibee-bell` (linux/amd64 · arm64 · armv6, pushed with every release; tags `X.Y.Z` / `X.Y` / `latest`; Docker Hub mirror `mibeestudio/mibee-bell` carries the same tags — faster to pull in some regions):
+Official image `ghcr.io/mi-bee-studio/mibee-bell` (linux/amd64 · arm64 · armv6, pushed with every release; tags `X.Y.Z` / `X.Y` / `latest`; Docker Hub mirrors `mibeestudio/mibeebell` (alias `mibeestudio/mibee-bell`) carry the same tags — faster to pull in some regions):
 
 ```bash
 docker run -d --name mibee-bell --restart unless-stopped \
