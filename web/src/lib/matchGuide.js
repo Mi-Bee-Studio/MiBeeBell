@@ -48,6 +48,17 @@ export function parseTagsText(text) {
 // subscription form can show clickable examples instead of generic guesses.
 // Configured ingest sources are weighted first (they represent live entries),
 // then observed events, then rule selectors.
+// Expression examples are generated from the same real instance values as
+// the field chips — no hardcoded source/type/tag literals anywhere in the UI.
+function exprExamplesFrom(types, tags, sources) {
+  const out = [];
+  const [k, v] = String(tags[0] ?? '').split('=');
+  if (k && v !== undefined) out.push(`${k} = "${v}" and severity >= warning`);
+  if (types[0]) out.push(`type = "${types[0]}"`);
+  if (sources[0]) out.push(`source = "${sources[0]}" and severity >= error`);
+  return out.slice(0, 3);
+}
+
 export function matchHints({ events = [], tokens = [], rules = [] } = {}) {
   const sources = new Map();
   const types = new Map();
@@ -68,9 +79,11 @@ export function matchHints({ events = [], tokens = [], rules = [] } = {}) {
     bump(sources, pick(m, 'source'));
     bump(types, pick(m, 'type'));
   }
-  return { sources: top(sources), types: top(types), tags: top(tags) };
+  const s = top(sources);
+  const t = top(types);
+  const g = top(tags);
+  return { sources: s, types: t, tags: g, exprExamples: exprExamplesFrom(t, g, s) };
 }
-
 // selectorSentence spells out AND semantics in one readable line.
 export function selectorSentence(match = {}, tagsText = '', lang = 'zh-CN') {
   const zh = lang !== 'en-US';

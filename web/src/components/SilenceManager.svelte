@@ -8,6 +8,7 @@
   import { toast } from '../lib/toast.js';
   import { api } from '../lib/api.js';
   import { validateSilenceForm } from '../lib/silenceForm.js';
+  import { matchHints } from '../lib/matchGuide.js';
   import { matchFromEditor, visibleTags, exprErrorView, exprBlocksSave, isExprError } from '../lib/ruleExpr.js';
   import Modal from './Modal.svelte';
   import Icon from './Icon.svelte';
@@ -16,6 +17,21 @@
 
   // create form (absolute window by default; daily window alternative)
   const now = Date.now();
+  Promise.all([
+    api.events('?limit=200').catch(() => ({})),
+    api.listIngestTokens().catch(() => ({})),
+  ]).then(([ev, tk]) => {
+    hints = matchHints({ events: ev.events ?? [], tokens: tk.tokens ?? [] });
+  });
+  function pickHint(kind, val) {
+    if (kind === 'source') form.source = val;
+    else if (kind === 'type') form.type = val;
+    else if (kind === 'tag') {
+      const cur = form.tagsText.split(',').map((x) => x.trim()).filter(Boolean);
+      const key = val.split('=')[0];
+      form.tagsText = [...cur.filter((x) => x.split('=')[0] !== key), val].join(', ');
+    } else if (kind === 'expr') form.expr = val;
+  }
   let form = $state({
     source: '', type: '', tagsText: '', expr: '',
     mode: 'abs',
@@ -24,6 +40,7 @@
     comment: '',
     federate: false,
   });
+  let hints = $state({ sources: [], types: [], tags: [], exprExamples: [] });
   let saving = $state(false);
   let removing = $state(0); // silence id being deleted
 
@@ -144,18 +161,38 @@
   <div class="field-grid">
     <div>
       <label class="lbl" for="sm-src">{t(lang, 'matchSource')}</label>
-      <input id="sm-src" bind:value={form.source} placeholder={`mibee-nvr · ${t(lang, 'anyPlaceholder')}`} />
+      <input id="sm-src" bind:value={form.source} aria-describedby="sm-src-hint"
+        placeholder={hints.sources[0] ? `${hints.sources[0]} · ${t(lang, 'anyPlaceholder')}` : t(lang, 'anyPlaceholder')} />
+      <p class="hint" id="sm-src-hint">{t(lang, 'matchSourceHint')}</p>
+      {#if hints.sources.length}<div class="suggest-row">
+        {#each hints.sources.slice(0, 6) as val (val)}<button type="button" class="chip pick-val mono" onclick={() => pickHint('source', val)}>{val}</button>{/each}
+      </div>{/if}
     </div>
     <div>
       <label class="lbl" for="sm-type">{t(lang, 'matchType')}</label>
-      <input id="sm-type" bind:value={form.type} placeholder={`health.lost · ${t(lang, 'anyPlaceholder')}`} />
+      <input id="sm-type" bind:value={form.type} aria-describedby="sm-type-hint"
+        placeholder={hints.types[0] ? `${hints.types[0]} · ${t(lang, 'anyPlaceholder')}` : t(lang, 'anyPlaceholder')} />
+      <p class="hint" id="sm-type-hint">{t(lang, 'matchTypeHint')}</p>
+      {#if hints.types.length}<div class="suggest-row">
+        {#each hints.types.slice(0, 6) as val (val)}<button type="button" class="chip pick-val mono" onclick={() => pickHint('type', val)}>{val}</button>{/each}
+      </div>{/if}
     </div>
   </div>
   <label class="lbl" for="sm-tags">{t(lang, 'silenceTags')}</label>
-  <input id="sm-tags" bind:value={form.tagsText} placeholder="zone=lab, rack=3" />
+  <input id="sm-tags" bind:value={form.tagsText} aria-describedby="sm-tags-hint"
+    placeholder={hints.tags[0] ? hints.tags.slice(0, 2).join(', ') : 'k=v, k2=v2'} />
+  <p class="hint" id="sm-tags-hint">{t(lang, 'matchTagsGuide')}</p>
+  {#if hints.tags.length}<div class="suggest-row">
+    {#each hints.tags.slice(0, 6) as val (val)}<button type="button" class="chip pick-val mono" onclick={() => pickHint('tag', val)}>{val}</button>{/each}
+  </div>{/if}
   <label class="lbl" for="sm-expr">{t(lang, 'matchExpr')}</label>
   <input id="sm-expr" class="mono" bind:value={form.expr} spellcheck="false"
-    aria-invalid={exprErr ? 'true' : undefined} placeholder="zone in (lab, office) and severity <= warning" />
+    aria-describedby="sm-expr-hint" aria-invalid={exprErr ? 'true' : undefined}
+    placeholder={hints.exprExamples[0] || ''} />
+  <p class="hint" id="sm-expr-hint">{t(lang, 'matchExprGuide')}</p>
+  {#if hints.exprExamples.length}<div class="suggest-row">
+    {#each hints.exprExamples as val (val)}<button type="button" class="chip pick-val mono" onclick={() => pickHint('expr', val)}>{val}</button>{/each}
+  </div>{/if}
   {#if exprErr}
     <p class="hint sm-err" role="alert">
       {tf(lang, exprErr.key, { detail: exprErr.detail })} · {tf(lang, 'exprErrAt', { col: exprErr.col })}
