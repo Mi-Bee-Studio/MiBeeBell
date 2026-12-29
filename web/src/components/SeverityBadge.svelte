@@ -1,7 +1,6 @@
 <script>
-  import { severityClass } from '../lib/api.js';
-  let { sev = 'info' } = $props();
-  const label = { info: 'INFO', warning: 'WARN', error: 'ERROR', critical: 'CRIT' };
+  import { severityClass, sevLabel } from '../lib/api.js';
+  let { sev = 'info', lang = 'zh-CN' } = $props();
 </script>
 
-<span class="badge {severityClass(sev)}">{label[sev] ?? sev.toUpperCase()}</span>
+<span class="badge {severityClass(sev)}">{sevLabel(lang, sev)}</span>

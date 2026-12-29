@@ -53,7 +53,7 @@
       stats = s.stats ?? {};
       channels = (c.channels ?? []).map((x) => ({ Name: x.Name, Type: x.Type, Enabled: x.Enabled, Mode: x.Mode || 'broadcast' }));
       hints = matchHints({ events: ev.events ?? [], tokens: tk.tokens ?? [], rules: [] });
-    } catch (e) { toast.bad(e.message); }
+    } catch (e) { toast.bad(e.friendly || e.message); }
     finally { loaded = true; }
   }
 
@@ -132,7 +132,7 @@
         exprErr = exprErrorView(e.body, body.Match.expr);
         exprOpen = true;
         toast.bad(t(lang, 'exprErrGeneric'));
-      } else toast.bad(e.message);
+      } else toast.bad(e.friendly || e.message);
     } finally { saving = false; }
   }
 
@@ -142,7 +142,7 @@
     try {
       await api.updateSubscription(s.ID, bodyFrom(draft, typeOf(s.Channel), recipientKeys));
       await load();
-    } catch (e) { toast.bad(e.message); }
+    } catch (e) { toast.bad(e.friendly || e.message); }
   }
 
   async function sendTest(s) {
@@ -150,7 +150,7 @@
     try {
       await api.testSubscription(s.ID);
       toast.ok(tf(lang, 'subTestSent', { name: s.Name }));
-    } catch (e) { toast.bad(e.message); }
+    } catch (e) { toast.bad(e.friendly || e.message); }
     finally { testing = 0; }
   }
 
@@ -160,7 +160,7 @@
       confirmDel = null;
       toast.ok(t(lang, 'deleted'));
       await load();
-    } catch (e) { toast.bad(e.message); }
+    } catch (e) { toast.bad(e.friendly || e.message); }
   }
 
   function selectorLabel(s) {

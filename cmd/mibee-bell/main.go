@@ -151,6 +151,7 @@ func runServe(args []string) int {
 	// surface. Observability must never take availability hostage — a bad
 	// endpoint or an unreachable collector degrades to "no traces", never
 	// a refuse-to-start.
+	var otelShutdown telemetry.ShutdownFunc
 	otelShutdown, terr := telemetry.Setup(context.Background(), telemetry.Options{
 		Enabled: cfg.Otel.Enabled, Endpoint: cfg.Otel.Endpoint, Protocol: cfg.Otel.Protocol,
 		Insecure: cfg.Otel.Insecure, Headers: cfg.Otel.Headers, SampleRatio: cfg.Otel.SampleRatio,
@@ -362,6 +363,11 @@ func runServe(args []string) int {
 		close(subsDone)
 	}()
 
+	// Shared config lock for hot settings (#116): every runtime loop reads
+	// live config under cfgMu so settings PUTs take effect without restart.
+	cfgMu := &sync.RWMutex{}
+	hotMu := &sync.Mutex{}
+
 	// Retention: daily prune per ADR-020, windows configurable via
 	// storage.retention ("30d" style, "0" = keep forever; defaults
 	// events 30d / notifications 90d / deliveries 30d / stale_sources 30d —
@@ -375,14 +381,16 @@ func runServe(args []string) int {
 		}
 		return d
 	}
-	evRet := retentionOf(cfg.Storage.Retention.Events, "30d")
-	noRet := retentionOf(cfg.Storage.Retention.Notifications, "90d")
-	dlRet := retentionOf(cfg.Storage.Retention.Deliveries, "30d")
-	staleRet := retentionOf(cfg.Storage.Retention.StaleSources, "30d")
 	retentionDone := make(chan struct{})
 	go func() {
 		defer close(retentionDone)
 		run := func() {
+			cfgMu.RLock()
+			evRet := retentionOf(cfg.Storage.Retention.Events, "30d")
+			noRet := retentionOf(cfg.Storage.Retention.Notifications, "90d")
+			dlRet := retentionOf(cfg.Storage.Retention.Deliveries, "30d")
+			staleRet := retentionOf(cfg.Storage.Retention.StaleSources, "30d")
+			cfgMu.RUnlock()
 			cctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 			defer cancel()
 			if evRet > 0 {
@@ -508,65 +516,13 @@ func runServe(args []string) int {
 			preDispatch = append(preDispatch, p.Name())
 		}
 	}
-	// AI analyzers (M10, ADR-028 axis three): tier-1 local System One
-	// decision model first (cheaper, 33ms-class), then L2 OpenAI-compatible
-	// providers. The enrich gate calls them in order, first success wins.
-	var analyzers []bellapi.Analyzer
-	if d := cfg.AI.Decision; d.Enabled && d.Embedded {
-		// in-process distilled student (weights compiled in) — no external
-		// laya-serve, default triage question only (config validation
-		// rejects custom question fields in embedded mode)
-		dec, err := embedded.NewDecision(d.MinConfidence)
-		if err != nil {
-			logger.Error("embedded decision model", "err", err)
-			return 1
-		}
-		analyzers = append(analyzers, dec)
-		logger.Info("ai analyzer enabled", "tier", 1, "name", "embedded",
-			"model", embedded.ModelName, "daily_budget", cfg.AI.DailyBudget)
-	} else if d := cfg.AI.Decision; d.Enabled && d.BaseURL != "" {
-		analyzers = append(analyzers, ai.NewDecisionAnalyzer(ai.DecisionConfig{
-			Name:    d.Name,
-			BaseURL: d.BaseURL,
-			Model:   d.Model,
-			Timeout: time.Duration(d.TimeoutSeconds) * time.Second,
-			Question: ai.DecisionQuestion{
-				Instructions:     d.Instructions,
-				Criteria:         d.Criteria,
-				DowngradeChoices: d.DowngradeChoices,
-			},
-			MinConfidence: d.MinConfidence,
-		}))
-		logger.Info("ai analyzer enabled", "tier", 1, "name", d.Name,
-			"base_url", d.BaseURL, "model", d.Model, "daily_budget", cfg.AI.DailyBudget)
-	}
-	var l2Providers []*ai.OpenAICompat // same instances as analyzers, for NL query
-	for _, p := range cfg.AI.Providers {
-		key := p.APIKey
-		if strings.HasPrefix(key, secret.Prefix) {
-			if dbCrypto == nil {
-				logger.Error("ai.providers: api_key is enc: but no crypto.key configured")
-				return 1
-			}
-			plain, err := dbCrypto.Decrypt(key)
-			if err != nil {
-				logger.Error("ai.providers: decrypt api_key failed", "name", p.Name, "err", err)
-				return 1
-			}
-			key = plain
-		}
-		timeout := time.Duration(p.TimeoutSeconds) * time.Second
-		if p.TimeoutSeconds == 0 {
-			timeout = ai.DefaultTimeout
-		}
-		l2 := ai.NewOpenAICompat(ai.ProviderConfig{
-			Name: p.Name, BaseURL: p.BaseURL, APIKey: key, Model: p.Model,
-			Lang: p.Lang, Timeout: timeout,
-		})
-		analyzers = append(analyzers, l2)
-		l2Providers = append(l2Providers, l2)
-		logger.Info("ai analyzer enabled", "tier", 2, "name", p.Name, "model", p.Model,
-			"daily_budget", cfg.AI.DailyBudget)
+	// AI analyzers (M10, ADR-028 axis three): built by buildAIResources so
+	// settings saves can hot-swap analyzers/budget/rewrite without restart.
+	analyzers, l2Providers, evtBudget, err := buildAIResources(cfg, dbCrypto, logger)
+	l2Mu := &sync.RWMutex{}
+	if err != nil {
+		logger.Error("ai configuration", "err", err)
+		return 1
 	}
 
 	// Annotate-tier text rewrite (ai-roadmap v0.2.x): off by default; the
@@ -584,7 +540,6 @@ func runServe(args []string) int {
 	// (pipeline.Budget) — a cloud L2 analyzer legitimately taking 10-30s
 	// must not be clamped. It bounds every run: bus events (sink below) and
 	// deferred deliveries (the runner's own sweep).
-	evtBudget := pipeline.Budget(5*time.Second, analyzers)
 
 	// Mesh status fingerprint publisher: SSE mesh panel refreshes when the
 	// member/claim view changes (and once at startup).
@@ -732,20 +687,7 @@ func runServe(args []string) int {
 	go heartbeat.NewRunner(db, bus, node, logger).WithHook(func(source, name, state string) {
 		hub.Publish("heartbeat", map[string]any{"source": source, "name": name, "state": state, "at": time.Now().UnixMilli()})
 	}).Run(ctx, 30*time.Second)
-	// Scheduled channel health probe (P0-2): strictly opt-in — each probe
-	// sends a real message to every enabled channel, so it only starts
-	// when health_check.enabled with a >=5min interval is configured.
-	if iv := cfg.HealthCheck.ValidatedInterval(); iv > 0 {
-		go channelcheck.NewRunner(db, bus, node, logger,
-			time.Duration(cfg.HealthCheck.ValidatedTimeout())*time.Second).
-			Run(ctx, time.Duration(iv)*time.Second)
-		logger.Info("channel health check enabled", "interval_s", iv)
-	}
-	// Daily digest (P0-3): the runner always ticks (cheap once-a-minute
-	// state read) so the settings test button works even when disabled.
-	// cfgFn reads the LIVE config under the shared lock: settings PUTs take
-	// effect next tick without a data race against the handler (#116).
-	cfgMu := &sync.RWMutex{}
+	// Daily digest (P0-3): reads live config under cfgMu (hot settings).
 	digestRun := digest.NewRunner(db, cfg.Render.Timezone, logger, func() digest.Config {
 		cfgMu.RLock()
 		defer cfgMu.RUnlock()
@@ -756,38 +698,67 @@ func runServe(args []string) int {
 		}
 	})
 	go digestRun.Run(ctx)
-	var subscribers []*mqtt.Subscriber
-	for _, b := range cfg.Ingest.MQTT {
-		pw, err := mqtt.ResolvePassword(dbCrypto, b.Password)
-		if err != nil {
-			// 密文解不开 = 配置问题，跳过该 broker 并大声报错，
-			// 其余摄取入口照常工作（比整体拒启更符合摄取面的定位）。
-			logger.Error("mqtt broker skipped", "broker", b.Broker, "err", err)
-			continue
-		}
-		b.Password = pw
-		sub := mqtt.New(b, bus, node, logger)
-		sub.Start()
-		subscribers = append(subscribers, sub)
-	}
 
-	// Email ingest (#72): IMAP 轮询指定收发信人的告警邮件。配置缺失/解密
-	// 失败 = 该入口关闭，其余摄取照常（同 mqtt broker 的容错定位）。
-	var emailStop context.CancelFunc
-	var emailDone chan struct{}
-	if cfg.Ingest.Email != nil {
-		ep, err := email.New(*cfg.Ingest.Email, dbCrypto, bus, logger)
-		if err != nil {
-			logger.Error("email ingest skipped", "err", err)
-		} else {
-			ectx, estop := context.WithCancel(ctx)
-			emailStop, emailDone = estop, make(chan struct{})
-			go func() {
-				defer close(emailDone)
-				ep.Run(ectx)
-			}()
+	// Scheduled channel health probe (P0-2): restartable on settings save.
+	var healthCancel context.CancelFunc
+	var healthRunner *channelcheck.Runner
+	startHealthCheck := func(c config.Config) {
+		hotMu.Lock()
+		defer hotMu.Unlock()
+		if healthCancel != nil {
+			healthCancel()
+			healthCancel = nil
+		}
+		iv := c.HealthCheck.ValidatedInterval()
+		if iv <= 0 {
+			return
+		}
+		hctx, cancel := context.WithCancel(ctx)
+		healthCancel = cancel
+		healthRunner = channelcheck.NewRunner(db, bus, node, logger,
+			time.Duration(c.HealthCheck.ValidatedTimeout())*time.Second)
+		go healthRunner.Run(hctx, time.Duration(iv)*time.Second)
+		logger.Info("channel health check enabled", "interval_s", iv)
+	}
+	startHealthCheck(cfg)
+
+	// MQTT + email ingest: restartable on settings save (#116 hot config).
+	var ingestCancel context.CancelFunc
+	var subscribers []*mqtt.Subscriber
+	startIngest := func(c config.Config) {
+		hotMu.Lock()
+		defer hotMu.Unlock()
+		if ingestCancel != nil {
+			ingestCancel()
+			ingestCancel = nil
+		}
+		for _, sub := range subscribers {
+			sub.Stop()
+		}
+		subscribers = nil
+		ictx, cancel := context.WithCancel(ctx)
+		ingestCancel = cancel
+		for _, b := range c.Ingest.MQTT {
+			pw, err := mqtt.ResolvePassword(dbCrypto, b.Password)
+			if err != nil {
+				logger.Error("mqtt broker skipped", "broker", b.Broker, "err", err)
+				continue
+			}
+			b.Password = pw
+			sub := mqtt.New(b, bus, node, logger)
+			sub.Start()
+			subscribers = append(subscribers, sub)
+		}
+		if c.Ingest.Email != nil {
+			ep, err := email.New(*c.Ingest.Email, dbCrypto, bus, logger)
+			if err != nil {
+				logger.Error("email ingest skipped", "err", err)
+			} else {
+				go ep.Run(ictx)
+			}
 		}
 	}
+	startIngest(cfg)
 
 	// root: embedded SPA (the former Bark-compat root catch-all moved to
 	// the token-authed /hook entry's path form)
@@ -826,6 +797,58 @@ func runServe(args []string) int {
 			Identity: bellIdentity,
 			Outcomes: runner.RecentOutcomes,
 			CfgMu:    cfgMu,
+			OnConfigChanged: func(section, hot string) {
+				if section != "settings" {
+					return
+				}
+				cfgMu.RLock()
+				cur := cfg
+				cfgMu.RUnlock()
+				switch hot {
+				case "otel", "telemetry":
+					applyTelemetryHot(ctx, cur, &otelShutdown)
+				case "ai":
+					an, l2s, budget, err := buildAIResources(cur, dbCrypto, logger)
+					if err != nil {
+						logger.Error("hot AI reload failed", "err", err)
+						return
+					}
+					runner.ReloadAI(pipeline.AIConfig{
+						Analyzers: an, DailyBudget: cur.AI.DailyBudget,
+						CacheTTL:         time.Duration(cur.AI.CacheTTLSeconds) * time.Second,
+						BreakerThreshold: cur.AI.BreakerFailureThreshold,
+						BreakerCooldown:  time.Duration(cur.AI.BreakerCooldownSeconds) * time.Second,
+						OnBudgetExhausted: func(at time.Time) {
+							bus.Publish(&bellapi.Event{
+								Source: "mibee-bell", Type: "ai.budget_exhausted", Severity: bellapi.SeverityWarning,
+								Title:    "AI 日预算已熔断",
+								Body:     fmt.Sprintf("今日 %d 次云分析（tier-2）预算耗尽，已停用云分析；本地 tier-1 模型不受影响。", cur.AI.DailyBudget),
+								DedupKey: "ai.budget_exhausted", FiredAt: at, CreatedAt: at,
+							})
+						},
+					}, budget)
+					l2Mu.Lock()
+					l2Providers = l2s
+					l2Mu.Unlock()
+					if rw := ai.NewRewriter(ai.RewriteConfig{
+						Enabled: cur.AI.Rewrite.Enabled, Instructions: cur.AI.Rewrite.Instructions,
+					}, l2ProvidersFrom(an)); rw != nil {
+						disp.SetRewriter(rw)
+					} else {
+						disp.SetRewriter(nil)
+					}
+					logger.Info("AI settings applied hot")
+				case "render":
+					runner.SetLang(cur.Render.DefaultLang)
+					subsSvc.SetLocale(timezoneLocation(cur.Render.Timezone, logger), cur.Render.DefaultLang)
+					logger.Info("render settings applied hot", "lang", cur.Render.DefaultLang)
+				case "healthchk", "health_check":
+					startHealthCheck(cur)
+				case "ingest":
+					startIngest(cur)
+				}
+				// digest & retention read cfgMu live on their next tick
+			},
 			FederationSites: func() ([]config.FederationSite, []federation.SiteStatus) {
 				if fedPusher == nil {
 					return nil, nil
@@ -857,7 +880,10 @@ func runServe(args []string) int {
 				cfgMu.RLock()
 				lang := cfg.Render.DefaultLang
 				cfgMu.RUnlock()
-				ai.AnnotateCauses(ctx, l2Providers, clusters, lang)
+				l2Mu.RLock()
+				providers := l2Providers
+				l2Mu.RUnlock()
+				ai.AnnotateCauses(ctx, providers, clusters, lang)
 			},
 			DigestTick: digestRun.Tick,
 		}
@@ -1030,13 +1056,8 @@ func runServe(args []string) int {
 		for _, sub := range subscribers {
 			sub.Stop()
 		}
-		if emailStop != nil {
-			emailStop()
-			select {
-			case <-emailDone:
-			case <-time.After(3 * time.Second):
-				logger.Warn("email ingest did not stop in time")
-			}
+		if ingestCancel != nil {
+			ingestCancel()
 		}
 		if meshNode != nil {
 			meshNode.Stop() // clean leave: peers re-gossip without a dead-man alert
@@ -1170,4 +1191,101 @@ func runEncryptConfig(args []string) int {
 	}
 	fmt.Printf("encrypted %d credential field(s) across %d channel(s)\n", fields, channels)
 	return 0
+}
+
+// buildAIResources constructs the L1/L2 analyzers and the per-event budget
+// from a config snapshot; called at boot and on every AI settings save (hot).
+func buildAIResources(cfg config.Config, dbCrypto *secret.Cipher, logger *slog.Logger) ([]bellapi.Analyzer, []*ai.OpenAICompat, time.Duration, error) {
+	var analyzers []bellapi.Analyzer
+	if d := cfg.AI.Decision; d.Enabled && d.Embedded {
+		dec, err := embedded.NewDecision(d.MinConfidence)
+		if err != nil {
+			return nil, nil, 0, fmt.Errorf("embedded decision model: %w", err)
+		}
+		analyzers = append(analyzers, dec)
+		logger.Info("ai analyzer enabled", "tier", 1, "name", "embedded",
+			"model", embedded.ModelName, "daily_budget", cfg.AI.DailyBudget)
+	} else if d := cfg.AI.Decision; d.Enabled && d.BaseURL != "" {
+		analyzers = append(analyzers, ai.NewDecisionAnalyzer(ai.DecisionConfig{
+			Name: d.Name, BaseURL: d.BaseURL, Model: d.Model,
+			Timeout: time.Duration(d.TimeoutSeconds) * time.Second,
+			Question: ai.DecisionQuestion{
+				Instructions: d.Instructions, Criteria: d.Criteria, DowngradeChoices: d.DowngradeChoices,
+			},
+			MinConfidence: d.MinConfidence,
+		}))
+		logger.Info("ai analyzer enabled", "tier", 1, "name", d.Name,
+			"base_url", d.BaseURL, "model", d.Model, "daily_budget", cfg.AI.DailyBudget)
+	}
+	var l2Providers []*ai.OpenAICompat
+	for _, p := range cfg.AI.Providers {
+		key := p.APIKey
+		if strings.HasPrefix(key, secret.Prefix) {
+			if dbCrypto == nil {
+				return nil, nil, 0, fmt.Errorf("ai.providers: api_key is %s but no crypto.key configured", secret.Prefix)
+			}
+			plain, err := dbCrypto.Decrypt(key)
+			if err != nil {
+				return nil, nil, 0, fmt.Errorf("ai.providers: decrypt api_key failed: %w", err)
+			}
+			key = plain
+		}
+		timeout := time.Duration(p.TimeoutSeconds) * time.Second
+		if p.TimeoutSeconds == 0 {
+			timeout = ai.DefaultTimeout
+		}
+		l2 := ai.NewOpenAICompat(ai.ProviderConfig{
+			Name: p.Name, BaseURL: p.BaseURL, APIKey: key, Model: p.Model,
+			Lang: p.Lang, Timeout: timeout,
+		})
+		analyzers = append(analyzers, l2)
+		l2Providers = append(l2Providers, l2)
+		logger.Info("ai analyzer enabled", "tier", 2, "name", p.Name, "model", p.Model,
+			"daily_budget", cfg.AI.DailyBudget)
+	}
+	return analyzers, l2Providers, pipeline.Budget(5*time.Second, analyzers), nil
+}
+
+func l2ProvidersFrom(analyzers []bellapi.Analyzer) []*ai.OpenAICompat {
+	var out []*ai.OpenAICompat
+	for _, a := range analyzers {
+		if p, ok := a.(*ai.OpenAICompat); ok {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+func timezoneLocation(tz string, logger *slog.Logger) *time.Location {
+	if tz == "" {
+		return time.Local
+	}
+	l, err := time.LoadLocation(tz)
+	if err != nil {
+		logger.Warn("subscription timezone invalid, falling back to local", "tz", tz)
+		return time.Local
+	}
+	return l
+}
+
+// applyTelemetryHot swaps the OTel exporter on settings save. OTel's global
+// tracer provider is a delegating proxy, so live tracers pick up the new
+// provider without restarting the process.
+func applyTelemetryHot(ctx context.Context, cfg config.Config, prev *telemetry.ShutdownFunc) {
+	if *prev != nil {
+		sctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+		_ = (*prev)(sctx)
+		cancel()
+		*prev = nil
+	}
+	shutdown, err := telemetry.Setup(ctx, telemetry.Options{
+		Enabled: cfg.Otel.Enabled, Endpoint: cfg.Otel.Endpoint, Protocol: cfg.Otel.Protocol,
+		Insecure: cfg.Otel.Insecure, Headers: cfg.Otel.Headers, SampleRatio: cfg.Otel.SampleRatio,
+		ServiceName: cfg.Otel.ServiceName, ServiceVer: version,
+	})
+	if err != nil {
+		slog.Warn("hot telemetry setup failed", "err", err)
+		return
+	}
+	*prev = shutdown
 }

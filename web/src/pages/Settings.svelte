@@ -35,22 +35,6 @@
   let savingKind = $state('');   // per-section busy lock
   let pwdBusy = $state(false);   // password modal busy lock (#119)
   let tokenBusy = $state(false); // token modal busy lock
-  // restart banner state: any section answering restart_required adds its
-  // label and stays listed across tab switches / remounts (#119).
-  function readRestart() {
-    try {
-      const v = JSON.parse(globalThis.sessionStorage?.getItem('mibeebell_restart_sections') ?? '[]');
-      return Array.isArray(v) ? v : [];
-    } catch { return []; }
-  }
-  let restartSections = $state(readRestart());
-  function markRestart(kind) {
-    const key = RESTART_KEY[kind] || kind;
-    if (!restartSections.includes(key)) {
-      restartSections = [...restartSections, key];
-      try { globalThis.sessionStorage?.setItem('mibeebell_restart_sections', JSON.stringify(restartSections)); } catch { /* quota */ }
-    }
-  }
   // per-section saved baselines: the top-level dirty indicator and the
   // leave guard compare live state against these (#119).
   let base = $state({ ai: '', otel: '', render: '', retention: '', healthchk: '', digest: '' });
@@ -77,8 +61,7 @@
     digest: loaded && !!digest && base.digest !== snaps.digest(),
   });
   let anyDirty = $derived(Object.values(dirty).some(Boolean));
-  const RESTART_KEY = { ai: 'tabAI', otel: 'observability', render: 'renderRetention', retention: 'renderRetention', healthchk: 'channelCheckTitle', digest: 'digestTitle' };
-  let editProvider = $state(null);   // aiProviderDTO under edit
+    let editProvider = $state(null);   // aiProviderDTO under edit
   let editService = $state(null);    // enrichDTO under edit (+ headersText)
   let confirmDel = $state(null);     // {kind:'provider'|'service', name}
   let modalSnap = '';                // open-time snapshot → Modal discard guard
@@ -106,7 +89,7 @@
       applyAI(s);
       loaded = true;
       markAllBase();
-    } catch (e) { toast.bad(e.message); }
+    } catch (e) { toast.bad(e.friendly || e.message); }
     finally { loaded = true; } // even on error: stop the skeleton (toast explains)
   }
   function applyAI(s) {
@@ -212,13 +195,11 @@
         if (!dirty[k]) continue;
         try {
           const r = await putSection(k);
-          if (r?.restart_required) markRestart(k);
           await reloadSection(k);
           saved++;
         } catch (e) { failed.push(`${t(lang, k === 'otel' ? 'observability' : k === 'render' || k === 'retention' ? 'renderRetention' : k === 'healthchk' ? 'channelCheckTitle' : 'digestTitle')}: ${e.message}`); }
       }
       if (failed.length) toast.bad(tf(lang, 'savePartial', { failed: failed.join('; ') }));
-      else if (restartSections.length) toast.ok(t(lang, 'restartHintShort'));
       else if (saved) toast.ok(t(lang, 'settingsSaved'));
     } finally { saving = false; }
   }
@@ -243,7 +224,7 @@
       // rollback to the pre-delete state so the list never lies
       ai = JSON.parse(snap.ai);
       enrich = JSON.parse(snap.enrich);
-      toast.bad(e.message);
+      toast.bad(e.friendly || e.message);
     }
   }
 
@@ -265,7 +246,7 @@
       toast.ok(t(lang, 'settingsSaved'));
     } catch (e) {
       ai = JSON.parse(snap);
-      toast.bad(e.message);
+      toast.bad(e.friendly || e.message);
     }
   }
 
@@ -289,7 +270,7 @@
       toast.ok(t(lang, 'settingsSaved'));
     } catch (e) {
       enrich = JSON.parse(snap);
-      toast.bad(e.message);
+      toast.bad(e.friendly || e.message);
     }
   }
 
@@ -303,7 +284,7 @@
       await reloadAI();
     } catch (e) {
       enrich = JSON.parse(snap);
-      toast.bad(e.message);
+      toast.bad(e.friendly || e.message);
     }
   }
 
@@ -312,11 +293,9 @@
     savingKind = kind;
     try {
       const r = await putSection(kind);
-      if (r?.restart_required) markRestart(kind);
       await reloadSection(kind);
-      if (r?.restart_required) toast.ok(t(lang, 'restartHintShort'));
-      else toast.ok(t(lang, 'settingsSaved'));
-    } catch (e) { toast.bad(e.message); }
+      toast.ok(t(lang, 'settingsSaved'));
+    } catch (e) { toast.bad(e.friendly || e.message); }
     finally { savingKind = ''; }
   }
 
@@ -326,19 +305,16 @@
     if (savingKind) return;
     savingKind = 'render-retention';
     const failed = [];
-    let restart = false;
     for (const kind of ['render', 'retention']) {
       if (!dirty[kind]) continue;
       try {
         const r = await putSection(kind);
-        if (r?.restart_required) { restart = true; markRestart(kind); }
         await reloadSection(kind);
       } catch (e) {
         failed.push(`${t(lang, kind === 'render' ? 'promptLang' : 'retentionEvents')}: ${e.message}`);
       }
     }
     if (failed.length) toast.bad(tf(lang, 'savePartial', { failed: failed.join('; ') }));
-    else if (restart) toast.ok(t(lang, 'restartHintShort'));
     else toast.ok(t(lang, 'settingsSaved'));
     savingKind = '';
   }
@@ -442,7 +418,7 @@
     try {
       const r = await api.revealIngestToken(tk.id);
       revealed = { token: r.token, protocols: tokenProtocols(tk), heartbeat: (tk.heartbeat?.timeout_s ?? 0) > 0, once: false };
-    } catch (e) { toast.bad(e.message); }
+    } catch (e) { toast.bad(e.friendly || e.message); }
   }
   function toggleDigestChannel(name) {
     digest.channels = digest.channels.includes(name)
@@ -457,7 +433,7 @@
       const res = await api.testDigest();
       if (res?.status === 'sent') toast.ok(t(lang, 'digestTestSent'));
       else toast.info(tf(lang, `digestTestSkipped_${res?.reason || 'error'}`, { n: res?.notifications ?? 0 }));
-    } catch (e) { toast.bad(e.message); }
+    } catch (e) { toast.bad(e.friendly || e.message); }
   }
 
   // heartbeat chip state for a token row ("" = not monitored)
@@ -483,7 +459,7 @@
       // location.assign('/') — under the fnOS gateway prefix that
       // escapes the app path and lands on a white screen.
       endSession('password');
-    } catch (e) { toast.bad(e.message); }
+    } catch (e) { toast.bad(e.friendly || e.message); }
     finally { pwdBusy = false; }
   }
 
@@ -514,17 +490,23 @@
       editToken = null;
       toast.ok(t(lang, 'saved'));
       await reloadTokens();
-    } catch (e) { toast.bad(e.message); }
+    } catch (e) { toast.bad(e.friendly || e.message); }
     finally { tokenBusy = false; }
   }
-  async function delToken(id) {
-    if (tokenBusy) return;
+  function delToken(id) {
+    const tk = tokens.find((x) => x.id === id);
+    confirmDel = { kind: 'token', id, name: tk?.name ?? '#' + id };
+  }
+  async function confirmDelToken() {
+    const id = confirmDel?.id;
+    confirmDel = null;
+    if (!id || tokenBusy) return;
     tokenBusy = true;
     try {
       await api.deleteIngestToken(id);
       toast.info(t(lang, 'deleted'));
       await reloadTokens();
-    } catch (e) { toast.bad(e.message); }
+    } catch (e) { toast.bad(e.friendly || e.message); }
     finally { tokenBusy = false; }
   }
 
@@ -572,15 +554,6 @@
     </button>
   </div>
 </div>
-
-{#if restartSections.length}
-  <div class="card" role="status" style="border-color:var(--warn);margin-bottom:14px">
-    <span style="color:var(--warn)"><Icon name="clock" size={14} /></span> {t(lang, 'restartHint')}
-    <span class="row" style="gap:6px;margin-left:8px;flex-wrap:wrap">
-      {#each restartSections as k (k)}<span class="chip warn">{t(lang, k)}</span>{/each}
-    </span>
-  </div>
-{/if}
 
 <!-- sectioned page: four tabs instead of one endless scroll -->
 <nav class="tabs" aria-label="settings sections">
@@ -697,7 +670,13 @@
       <div class="field-grid" style="margin-top:8px">
         <div>
           <label class="lbl" for="lf12">{t(lang, 'minConfidence')}</label>
-          <input id="lf12" type="number" step="0.05" min="0" max="1" bind:value={ai.decision.min_confidence} placeholder="0.7" />
+          <input id="lf12" type="number" step="0.05" min="0" max="1" bind:value={ai.decision.min_confidence} placeholder="0.7" aria-describedby="lf12-guide" />
+          <p class="hint" id="lf12-guide">{t(lang, 'minConfidenceGuide')}</p>
+          <div class="suggest-row">
+            {#each [['0.6', '0.6'], ['0.7', '0.7'], ['0.85', '0.85']] as [val, label] (val)}
+              <button type="button" class="chip pick-val mono" onclick={() => (ai.decision.min_confidence = Number(val))}>{label}</button>
+            {/each}
+          </div>
         </div>
       </div>
     {:else}
@@ -712,7 +691,8 @@
         </div>
         <div>
           <label class="lbl" for="lf15">{t(lang, 'minConfidence')}</label>
-          <input id="lf15" type="number" step="0.05" min="0" max="1" bind:value={ai.decision.min_confidence} placeholder="0.7" />
+          <input id="lf15" type="number" step="0.05" min="0" max="1" bind:value={ai.decision.min_confidence} placeholder="0.7" aria-describedby="lf15-guide" />
+          <p class="hint" id="lf15-guide">{t(lang, 'minConfidenceGuide')}</p>
         </div>
         <div>
           <label class="lbl" for="lf16">{t(lang, 'timeoutSec')}</label>
@@ -730,7 +710,7 @@
     <div>
       <label class="lbl" for="lf17">{t(lang, 'dailyBudget')}</label>
       <input id="lf17" type="number" min="0" bind:value={ai.daily_budget} />
-      <p class="hint">{t(lang, 'dailyBudgetHint')}</p>
+      <p class="hint">{t(lang, 'budgetPlainHint')}</p>
     </div>
     <div>
       <label class="lbl" for="lf18">{t(lang, 'cacheTtl')}</label>
@@ -792,51 +772,6 @@
 </div>
 
 {:else if tab === 'ingest'}
-
-<!-- observability / otel (ADR-035) -->
-{#if otel}
-  <div class="card" style="margin-bottom:14px">
-    <div class="row" style="justify-content:space-between">
-      <div>
-        <strong><Icon name="eye" size={15} /> {t(lang, 'observability')}</strong>
-        <p class="hint" style="margin:4px 0 0">{t(lang, 'observabilityDesc')}</p>
-      </div>
-      <div class="row" style="gap:10px;align-items:center">
-        <label class="toggle">
-          <input type="checkbox" checked={otel.enabled} onchange={(e) => (otel.enabled = e.currentTarget.checked)} />
-          <span class="knob"></span>
-        </label>
-        <button onclick={() => saveSection('otel')} disabled={savingKind !== '' || !dirty.otel}>{t(lang, 'saveSection')}{#if dirty.otel}<span aria-hidden="true"> •</span>{/if}</button>
-      </div>
-    </div>
-    {#if otel.enabled}
-      <div class="field-grid" style="margin-top:10px">
-        <div>
-          <label class="lbl" for="lf21">{t(lang, 'otelEndpoint')}</label>
-          <input id="lf21" bind:value={otel.endpoint} placeholder="otel-collector:4317" />
-        </div>
-        <div>
-          <label class="lbl" for="lf22">{t(lang, 'otelProtocol')}</label>
-          <select id="lf22" bind:value={otel.protocol}>
-            <option value="grpc">grpc</option>
-            <option value="http">http</option>
-          </select>
-        </div>
-        <div>
-          <label class="lbl" for="lf23">{t(lang, 'sampleRatio')}</label>
-          <input id="lf23" type="number" step="0.05" min="0" max="1" bind:value={otel.sample_ratio} />
-        </div>
-        <div style="display:flex;align-items:end;gap:8px;padding-bottom:6px">
-          <input type="checkbox" id="otel-insecure" checked={otel.insecure} onchange={(e) => (otel.insecure = e.currentTarget.checked)} />
-          <label for="otel-insecure" class="lbl" style="margin:0">{t(lang, 'otelInsecure')}</label>
-        </div>
-      </div>
-      <label class="lbl" for="lf24">{t(lang, 'otelHeaders')}</label>
-      <textarea id="lf24" class="code" rows="2" bind:value={otel._headersText} placeholder="Authorization: Bearer ***"></textarea>
-      <p class="hint">{t(lang, 'maskHint')}</p>
-    {/if}
-  </div>
-{/if}
 
 {#snippet urlRow(label, value)}
   <div class="row" style="align-items:center;gap:6px;margin:6px 0 0">
@@ -919,6 +854,51 @@
   </div>
 {/if}
 {:else if tab === 'system'}
+<!-- observability / otel (ADR-035) -->
+{#if otel}
+  <div class="card" style="margin-bottom:14px">
+    <div class="row" style="justify-content:space-between">
+      <div>
+        <strong><Icon name="eye" size={15} /> {t(lang, 'observability')}</strong>
+        <p class="hint" style="margin:4px 0 0">{t(lang, 'observabilityDesc')}</p>
+      </div>
+      <div class="row" style="gap:10px;align-items:center">
+        <label class="toggle">
+          <input type="checkbox" checked={otel.enabled} onchange={(e) => (otel.enabled = e.currentTarget.checked)} />
+          <span class="knob"></span>
+        </label>
+        <button onclick={() => saveSection('otel')} disabled={savingKind !== '' || !dirty.otel}>{t(lang, 'saveSection')}{#if dirty.otel}<span aria-hidden="true"> •</span>{/if}</button>
+      </div>
+    </div>
+    {#if otel.enabled}
+      <div class="field-grid" style="margin-top:10px">
+        <div>
+          <label class="lbl" for="lf21">{t(lang, 'otelEndpoint')}</label>
+          <input id="lf21" bind:value={otel.endpoint} placeholder="otel-collector:4317" />
+        </div>
+        <div>
+          <label class="lbl" for="lf22">{t(lang, 'otelProtocol')}</label>
+          <select id="lf22" bind:value={otel.protocol}>
+            <option value="grpc">grpc</option>
+            <option value="http">http</option>
+          </select>
+        </div>
+        <div>
+          <label class="lbl" for="lf23">{t(lang, 'sampleRatio')}</label>
+          <input id="lf23" type="number" step="0.05" min="0" max="1" bind:value={otel.sample_ratio} />
+        </div>
+        <div style="display:flex;align-items:end;gap:8px;padding-bottom:6px">
+          <input type="checkbox" id="otel-insecure" checked={otel.insecure} onchange={(e) => (otel.insecure = e.currentTarget.checked)} />
+          <label for="otel-insecure" class="lbl" style="margin:0">{t(lang, 'otelInsecure')}</label>
+        </div>
+      </div>
+      <label class="lbl" for="lf24">{t(lang, 'otelHeaders')}</label>
+      <textarea id="lf24" class="code" rows="2" bind:value={otel._headersText} placeholder="Authorization: Bearer ***"></textarea>
+      <p class="hint">{t(lang, 'maskHint')}</p>
+    {/if}
+  </div>
+{/if}
+
 <!-- both cards bind to load()-fetched state; rendering them before load
      settles would throw on the null bind and abort the whole tab block
      (same reason the render/retention cards below are gated) -->
@@ -1197,9 +1177,9 @@
 {#if confirmDel}
   <ConfirmDialog
     {lang}
-    title={t(lang, confirmDel.kind === 'provider' ? 'deleteProviderTitle' : 'deleteServiceTitle')}
-    desc={t(lang, confirmDel.kind === 'provider' ? 'deleteProviderDesc' : 'deleteServiceDesc')}
-    onconfirm={doDelete}
+    title={t(lang, confirmDel.kind === 'token' ? 'delTokenTitle' : confirmDel.kind === 'provider' ? 'deleteProviderTitle' : 'deleteServiceTitle')}
+    desc={t(lang, confirmDel.kind === 'token' ? 'delTokenDesc' : confirmDel.kind === 'provider' ? 'deleteProviderDesc' : 'deleteServiceDesc')}
+    onconfirm={confirmDel.kind === 'token' ? confirmDelToken : doDelete}
     oncancel={() => (confirmDel = null)}
   />
 {/if}

@@ -14,7 +14,7 @@ import (
 // may want to turn without SSH lands on the settings page. Each section has
 // its own snake_case DTO (config structs are yaml-tagged — json decoding
 // them silently drops underscored keys), persists via WriteSections and
-// reports restart_required — except the password change, which is hot.
+// applies hot via OnConfigChanged (no restart required).
 
 type telemetryDTO struct {
 	Enabled     bool              `json:"enabled"`
@@ -87,7 +87,7 @@ func (h *Handler) settingsTelemetry(w http.ResponseWriter, r *http.Request) {
 	}
 	h.baseCfg.Otel = next
 	h.configChanged("settings", "updated", 0, "otel")
-	writeJSON(w, http.StatusOK, map[string]any{"status": "saved", "restart_required": true})
+	writeJSON(w, http.StatusOK, map[string]any{"status": "saved", "restart_required": false})
 }
 
 type ingestDTO struct {
@@ -149,7 +149,7 @@ func (h *Handler) settingsIngest(w http.ResponseWriter, r *http.Request) {
 	}
 	h.baseCfg.Ingest = next
 	h.configChanged("settings", "updated", 0, "ingest")
-	writeJSON(w, http.StatusOK, map[string]any{"status": "saved", "restart_required": true})
+	writeJSON(w, http.StatusOK, map[string]any{"status": "saved", "restart_required": false})
 }
 
 type renderDTO struct {
@@ -192,7 +192,7 @@ func (h *Handler) settingsRender(w http.ResponseWriter, r *http.Request) {
 	}
 	h.baseCfg.Render = next
 	h.configChanged("settings", "updated", 0, "render")
-	writeJSON(w, http.StatusOK, map[string]any{"status": "saved", "restart_required": true})
+	writeJSON(w, http.StatusOK, map[string]any{"status": "saved", "restart_required": false})
 }
 
 type retentionDTO struct {
@@ -241,7 +241,7 @@ func (h *Handler) settingsRetention(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	h.baseCfg.Storage.Retention = next
-	writeJSON(w, http.StatusOK, map[string]any{"status": "saved", "restart_required": true})
+	writeJSON(w, http.StatusOK, map[string]any{"status": "saved", "restart_required": false})
 }
 
 // changePassword serves POST /api/v1/auth/password — hot admin password
@@ -354,7 +354,7 @@ func (h *Handler) settingsHealthCheck(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	h.baseCfg.HealthCheck = next
-	writeJSON(w, http.StatusOK, map[string]any{"status": "saved", "restart_required": true})
+	writeJSON(w, http.StatusOK, map[string]any{"status": "saved", "restart_required": false})
 }
 
 // ── daily digest (P0-3) ────────────────────────────────────────────────

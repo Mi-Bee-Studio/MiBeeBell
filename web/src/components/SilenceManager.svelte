@@ -142,7 +142,7 @@
       await api.deleteSilence(id);
       toast.ok(t(lang, 'silenceLifted'));
       onchanged?.();
-    } catch (e) { toast.bad(e.message); }
+    } catch (e) { toast.bad(e.friendly || e.message); }
     finally { removing = 0; }
   }
 

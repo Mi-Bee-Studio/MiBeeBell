@@ -465,6 +465,10 @@ pre.snippet { background: var(--bg-raised); border: 1px solid var(--border); pad
   animation: hit-badge-pop 0.35s ease-out;
 }
 .ty.catch-all { color: var(--warn); }
+.compare { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin: 6px 0 10px; }
+.cmp-col { border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 8px 10px; min-width: 0; background: rgba(255,255,255,0.015); }
+.cmp-t { font-size: var(--fs-xs); font-weight: 600; color: var(--text-2); margin-bottom: 6px; }
+.compare .snippet { max-height: 180px; overflow: auto; }
 .flow-cols button { padding: 2px 5px; }
 
 .flow-svg-wrap {
@@ -712,3 +716,14 @@ pre.snippet { background: var(--bg-raised); border: 1px solid var(--border); pad
 .chip.hbc-ok { background: var(--ok-soft); color: var(--ok); }
 .chip.hbc-alerted { background: var(--bad-soft); color: var(--bad); font-weight: 700; }
 .chip.hbc-never { background: var(--info-soft); color: var(--info); }
+
+/* Fullscreen flow panel: gives the 3D scene room so labels stay readable */
+.flow.fullscreen {
+  position: fixed; inset: 12px; z-index: 1000; margin: 0;
+  display: flex; flex-direction: column; overflow: hidden;
+  box-shadow: 0 18px 60px rgba(0,0,0,0.6);
+}
+.flow.fullscreen .flow-body { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.flow.fullscreen .flow-svg-wrap, .flow.fullscreen .flow-3d { flex: 1; min-height: 0; max-height: none; }
+.flow.fullscreen .flow-svg { max-height: none; }
+.flow.fullscreen .flow-kbd { max-height: 92px; overflow-y: auto; }

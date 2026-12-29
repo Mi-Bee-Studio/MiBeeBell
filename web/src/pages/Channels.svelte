@@ -31,7 +31,7 @@
     if (!urls.length) { toast.bad(t(lang, 'channelImportNothing')); return; }
     importBusy = true;
     try { importReport = await api.importChannelURLs({ urls, dry_run: true }); }
-    catch (e) { toast.bad(e.message); }
+    catch (e) { toast.bad(e.friendly || e.message); }
     finally { importBusy = false; }
   }
   async function applyImport() {
@@ -44,7 +44,7 @@
       toast.ok(t(lang, 'channelSaved'));
       await load();
       if ((r.created ?? []).length) { importOpen = false; importReport = null; importText = ''; }
-    } catch (e) { toast.bad(e.message); }
+    } catch (e) { toast.bad(e.friendly || e.message); }
     finally { importBusy = false; }
   }
   async function exportUrls() {
@@ -60,7 +60,7 @@
         ta.remove();
       }
       toast.ok(t(lang, 'channelExportDone'));
-    } catch (e) { toast.bad(e.message); }
+    } catch (e) { toast.bad(e.friendly || e.message); }
   }
 
   const TYPES = Object.keys(channelSchemas);
@@ -69,7 +69,7 @@
     try {
       const c = await api.listChannels();
       channels = c.channels ?? [];
-    } catch (e) { toast.bad(e.message); }
+    } catch (e) { toast.bad(e.friendly || e.message); }
     finally { loaded = true; }
   }
 
@@ -187,7 +187,7 @@
       editing = null;
       toast.ok(t(lang, 'channelSaved'));
       await load();
-    } catch (e) { toast.bad(e.message); }
+    } catch (e) { toast.bad(e.friendly || e.message); }
     finally { saving = false; }
   }
 
@@ -196,7 +196,7 @@
       await api.updateChannel(c.ID, { ...c, Enabled: !c.Enabled });
       c.Enabled = !c.Enabled;
       channels = channels;
-    } catch (e) { toast.bad(e.message); }
+    } catch (e) { toast.bad(e.friendly || e.message); }
   }
 
   async function test(c) {
@@ -217,7 +217,7 @@
       confirmDel = null;
       toast.ok(t(lang, 'deleted'));
       await load();
-    } catch (e) { toast.bad(e.message); }
+    } catch (e) { toast.bad(e.friendly || e.message); }
   }
 
   function typeMeta(ty) {
