@@ -825,8 +825,8 @@ func runServe(args []string) int {
 						OnBudgetExhausted: func(at time.Time) {
 							bus.Publish(&bellapi.Event{
 								Source: "mibee-bell", Type: "ai.budget_exhausted", Severity: bellapi.SeverityWarning,
-								Title: "AI 日预算已熔断",
-								Body: fmt.Sprintf("今日 %d 次云分析（tier-2）预算耗尽，已停用云分析；本地 tier-1 模型不受影响。", cur.AI.DailyBudget),
+								Title:    "AI 日预算已熔断",
+								Body:     fmt.Sprintf("今日 %d 次云分析（tier-2）预算耗尽，已停用云分析；本地 tier-1 模型不受影响。", cur.AI.DailyBudget),
 								DedupKey: "ai.budget_exhausted", FiredAt: at, CreatedAt: at,
 							})
 						},

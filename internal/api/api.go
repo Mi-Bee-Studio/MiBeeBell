@@ -68,7 +68,7 @@ type Config struct {
 	Hub                *Hub
 	Password           string                           // bcrypt hash from config
 	OnReload           func()                           // called after rule/channel mutations (dispatcher reload)
-	OnConfigChanged    func(section, name string)          // called after settings saves (hot apply)
+	OnConfigChanged    func(section, name string)       // called after settings saves (hot apply)
 	OnSilenceChange    func(op string, s store.Silence) // mesh sync hook
 	MeshStatus         func() any                       // /api/v1/mesh source
 	AIStatus           func() pipeline.AIStatusSnapshot // /api/v1/ai/status source
