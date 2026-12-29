@@ -263,7 +263,9 @@ jobs:
       # nfpm 从一份 spec 双格式双架构出包；dpkg-deb/rpm 上传前自检元数据。
       - name: Build Linux packages (deb/rpm)
         run: |
-          go install github.com/goreleaser/nfpm/v2/cmd/nfpm@v2.49.1
+          # Pin nfpm 2.48.x: 2.49+ requires Go >= 1.27.4 while the repo runs
+          # the local Go 1.27.0 toolchain (GOTOOLCHAIN=local).
+          go install github.com/goreleaser/nfpm/v2/cmd/nfpm@v2.48.0
           export PATH="$(go env GOPATH)/bin:$PATH"
           VER="${GITHUB_REF_NAME#v}"
           mkdir -p pkgstage
