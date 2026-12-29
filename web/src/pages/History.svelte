@@ -121,6 +121,7 @@ import FederationCard from '../components/FederationCard.svelte';
   let expanded = $state(null);     // notification id
   let deliveries = $state([]);
   let eventDetails = $state({});  // notification ID → original ingested event
+  let aiStatus = $state(null);    // /ai/status: real analyzers & budget
   let failedNotifs = $state({});  // notification ID → has failed delivery (SSE + detail)
   let loadingMore = $state(false);
   let sentinel = $state(null);
@@ -181,6 +182,7 @@ import FederationCard from '../components/FederationCard.svelte';
       // all silences feed the manager; the chips row derives live ones
       allSilences = s.silences ?? [];
       error = '';
+      api.aiStatus().then((x) => (aiStatus = x)).catch(() => {});
       loadOverview();
     } catch (e) {
       error = e.message;
@@ -336,6 +338,21 @@ import FederationCard from '../components/FederationCard.svelte';
 
   function copyTrace(id) {
     try { navigator.clipboard?.writeText(id); toast.ok(t(lang, 'copied')); } catch { /* insecure context */ }
+  }
+
+  function aiStatusLine() {
+    const names = (aiStatus?.analyzers ?? []).map((a) => a.name).join(' + ');
+    if (!names) return t(lang, 'aiOffStatus');
+    return tf(lang, 'aiActiveAnalyzers', {
+      names, used: aiStatus?.tier2_used_today ?? 0, budget: aiStatus?.daily_budget ?? 0,
+    });
+  }
+  function aiSummary(n) {
+    const ev = eventDetails[pascal(n, 'ID')];
+    const raw = String(pascal(ev, 'Body') ?? '');
+    const out = String(pascal(n, 'Body') ?? '');
+    if (!raw || !out.endsWith('\n\n' + raw)) return '';
+    return out.slice(0, out.length - raw.length - 2).trim();
   }
 
   function prettyBody(n) {
@@ -568,7 +585,7 @@ import FederationCard from '../components/FederationCard.svelte';
             {#if pascal(n, 'AIStatus')}<span class="badge ai-degraded" title={pascal(n, 'AIStatus')}><Icon name="bot" size={11} /> {t(lang, 'aiDegraded')}</span>{/if}
           </div>
           <div class="t2">
-            {#if pascal(n, 'Source')}<span class="chip">{pascal(n, 'Source')}</span>{/if}
+            {#if pascal(n, 'Source')}<span class="chip" title={t(lang, 'source')}>{tf(lang, 'sourceChip', { name: pascal(n, 'Source') })}</span>{/if}
             {#if pascal(n, 'SourceRef')}<span class="mono">{pascal(n, 'SourceRef')}</span>{/if}
             <span title={absTime(pascal(n, 'CreatedAt'))}>{relTime(pascal(n, 'CreatedAt'), lang)}</span>
           </div>
@@ -615,8 +632,9 @@ import FederationCard from '../components/FederationCard.svelte';
                   <div class="kv">
                     <span class="k">{t(lang, 'severity')}</span><span class="v">{pascal(n, 'Resolved') ? t(lang, 'resolvedBadge') : pascal(n, 'Severity') || '—'}</span>
                     <span class="k">{t(lang, 'compareRule')}</span><span class="v mono">#{pascal(n, 'RuleID') || '—'}</span>
-                    <span class="k">AI</span><span class="v" style="color:{pascal(n, 'AIStatus') ? 'var(--warn)' : 'var(--ok)'}">{pascal(n, 'AIStatus') || t(lang, 'compareAiOk')}</span>
+                    <span class="k">AI</span><span class="v" style="color:{pascal(n, 'AIStatus') ? 'var(--warn)' : 'var(--ok)'}">{pascal(n, 'AIStatus') || aiStatusLine()}</span>
                   </div>
+                  {#if aiSummary(n)}<p class="hint" style="margin:6px 0 4px"><Icon name="bot" size={12} /> {t(lang, 'aiSummaryLabel')}：{aiSummary(n)}</p>{/if}
                   {#if prettyBody(n)}<pre class="snippet">{prettyBody(n)}</pre>{/if}
                 </div>
               </div>

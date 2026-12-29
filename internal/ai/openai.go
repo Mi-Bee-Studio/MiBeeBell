@@ -54,10 +54,14 @@ func (o *OpenAICompat) Name() string { return "openai_compat/" + o.cfg.Name }
 // Tier is always 2 (cloud LLM).
 func (o *OpenAICompat) Tier() int { return 2 }
 
-const systemPrompt = `你是 MiBeeBell 告警管线的分析助手。基于事件给出简短人话摘要和语义标签。
+const systemPrompt = `你是 MiBeeBell 告警管线的分析助手。基于事件给出准确、可执行的人话摘要和语义标签。
 只输出一个 JSON 对象，不要任何其它文字，字段：
 {"summary":"...","severity_hint":"info|warning|error|critical 或留空","tags":{"k":"v"},"cluster_hint":"..."}
-规则：severity_hint 只允许建议降级或留空，永远不许建议升 severity；summary 不超过两句话，语言跟随事件；tags 是语义标签（如 光影误报/同簇高频/夜间模式）。`
+规则：
+1. summary 必须点明「来源（source/source_ref）+ 具体对象/位置/指标（只取事件里真实出现的信息，不得编造）+ 具体问题（什么失败/超过什么阈值/影响什么）」，并用一句话给出可执行的排查或处理方向；不要只复述标题，也不要写「传感器已离线」这类空泛套话。
+2. summary 不超过两句话，语言跟随事件；原文已包含完整信息时只做结构化提炼，不丢关键字段。
+3. severity_hint 只允许建议降级或留空；对设备离线、硬件故障、链路中断、磁盘/温度异常等真实故障一律留空，绝不建议降级；只有明确可判定的误报/噪声才给降级建议。
+4. tags 是语义标签（如 光影误报/同簇高频/夜间模式/设备离线/温度异常）。`
 
 // Analyze asks the model for summary/tags/severity-hint as strict JSON.
 func (o *OpenAICompat) Analyze(ctx context.Context, ev *bellapi.Event) (bellapi.Enrichment, error) {
