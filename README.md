@@ -19,7 +19,7 @@
 
 A lightweight self-hosted alert hub (the notification backbone of the MiBee ecosystem): **events in (generic Webhook / MQTT / Alertmanager-compatible / PagerDuty Events v2-compatible / Grafana native / simple JSON (ntfy·Gotify shape) / Bark-compatible route — seven ingest endpoint types, see the [Ingest Guide](docs/en/ingest-guide.md)) → dedup / cooldown / escalation / silence → notifications out (multi-channel for China and abroad)**.
 
-> Status: the project kicked off on 2026-10-23; **v0.2.1 was the first public release (2026-12-10)**; **v0.3 is in development (Unreleased, breaking changes — see CHANGELOG)**.
+> Status: the project kicked off on 2026-10-23; **v0.2.1 was the first public release (2026-12-10)**; **v0.3.0 is the latest release (2026-12-29, see Releases and CHANGELOG)**.
 > Rationale: the 2026-10-22 internet-wide survey and build-it-ourselves assessment.
 
 ## Why MiBeeBell (the survival niche)
