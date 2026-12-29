@@ -412,6 +412,12 @@ func Default() Config {
 
 // ApplyDefaults fills unset/empty fields with defaults (in place).
 func (c *Config) ApplyDefaults() {
+	// Legacy no-op repair: before validation existed, enabling the local
+	// decision model without picking embedded/remote could be persisted.
+	// Normalize it to the embedded form so upgraded instances still boot.
+	if c.AI.Decision.Enabled && !c.AI.Decision.Embedded && c.AI.Decision.BaseURL == "" {
+		c.AI.Decision.Embedded = true
+	}
 	if len(c.AI.Providers) > 0 {
 		if c.AI.DailyBudget == 0 {
 			c.AI.DailyBudget = 100
@@ -742,6 +748,9 @@ func (c *Config) validateAIEnrich() error {
 		return err
 	}
 	if d := c.AI.Decision; d.Enabled {
+		if !d.Embedded && d.BaseURL == "" {
+			return fmt.Errorf("ai.decision.enabled needs embedded=true or base_url (remote laya-serve)")
+		}
 		if d.Embedded {
 			if d.Instructions != "" || len(d.Criteria) > 0 || len(d.DowngradeChoices) > 0 {
 				return fmt.Errorf("ai.decision.embedded only answers the built-in triage question: clear instructions/criteria/downgrade_choices or use remote mode")

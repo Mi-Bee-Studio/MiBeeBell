@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { filterNotifications, pascal, unreadCount, dayStart, overviewStats } from './notifFilter.js';
+import { filterNotifications, pascal, unreadCount, dayStart, overviewStats, aiSummaryOf, aiStateOf } from './notifFilter.js';
 
 const n = (o) => ({
   ID: o.id,
@@ -111,5 +111,27 @@ describe('overviewStats', () => {
     const recovered = { ...mk(1, at(2026, 10, 3), 'critical'), Resolved: true };
     const firing = mk(2, at(2026, 10, 3), 'critical');
     expect(overviewStats([recovered, firing], NOW)).toEqual({ today: 2, critical: 1, unread: 0 });
+  });
+});
+
+describe('ai truth per notification (#146 regression)', () => {
+  it('pascal tolerates undefined rows (engine notifications may lack events)', () => {
+    expect(pascal(undefined, 'Body')).toBe(undefined);
+    expect(pascal(null, 'ID')).toBe(undefined);
+  });
+  it('aiSummaryOf splits the prepended summary from the original body', () => {
+    const n = { Body: 'summary line\n\n原始正文' };
+    const ev = { Body: '原始正文' };
+    expect(aiSummaryOf(n, ev)).toBe('summary line');
+    expect(aiSummaryOf({ Body: '原始正文' }, ev)).toBe('');
+    expect(aiSummaryOf({ Body: 'x' }, undefined)).toBe('');
+  });
+  it('aiStateOf claims AI only when this notification carries AI output', () => {
+    const raw = '原始正文';
+    const ev = { Body: raw };
+    expect(aiStateOf({ Body: raw }, ev)).toBe('none');
+    expect(aiStateOf({ Body: `AI 摘要\n\n${raw}` }, ev)).toBe('applied');
+    expect(aiStateOf({ Body: `${raw}\n\n[AI增强降级] x:error` }, ev)).toBe('degraded');
+    expect(aiStateOf({ AIStatus: 'openai_compat/x:breaker_open' }, undefined)).toBe('degraded');
   });
 });

@@ -5,7 +5,7 @@
   import { relTime, absTime, parseTs } from '../lib/time.js';
   import { toast } from '../lib/toast.js';
   import { live, liveChipState } from '../lib/live.js';
-  import { pascal, filterNotifications, overviewStats, dayStart } from '../lib/notifFilter.js';
+  import { pascal, filterNotifications, overviewStats, dayStart, aiSummaryOf, aiStateOf } from '../lib/notifFilter.js';
   import SeverityBadge from '../components/SeverityBadge.svelte';
   import EmptyState from '../components/EmptyState.svelte';
   import SetupChecklist from '../components/SetupChecklist.svelte';
@@ -350,11 +350,7 @@ import FederationCard from '../components/FederationCard.svelte';
   // Per-notification AI truth: only claim AI intervention when this very row
   // carries AI output (summary prepended / degradation annotation).
   function aiState(n) {
-    const st = String(pascal(n, 'AIStatus') ?? '');
-    const body = String(pascal(n, 'Body') ?? '');
-    if (st || body.includes('[AI增强降级]')) return 'degraded';
-    if (aiSummary(n)) return 'applied';
-    return 'none';
+    return aiStateOf(n, eventDetails[pascal(n, 'ID')]);
   }
   function aiText(n) {
     const state = aiState(n);
@@ -366,12 +362,7 @@ import FederationCard from '../components/FederationCard.svelte';
     return state === 'degraded' ? 'var(--warn)' : state === 'applied' ? 'var(--ok)' : 'var(--muted)';
   }
   function aiSummary(n) {
-    const ev = eventDetails[pascal(n, 'ID')];
-    if (!ev) return '';
-    const raw = String(pascal(ev, 'Body') ?? '');
-    const out = String(pascal(n, 'Body') ?? '');
-    if (!raw || !out.endsWith('\n\n' + raw)) return '';
-    return out.slice(0, out.length - raw.length - 2).trim();
+    return aiSummaryOf(n, eventDetails[pascal(n, 'ID')]);
   }
 
   function prettyBody(n) {
