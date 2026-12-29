@@ -6,7 +6,7 @@
 
 | Item | Fact |
 |---|---|
-| Current version | v0.3 in development (Unreleased, breaking changes allowed — see CHANGELOG); latest public release v0.2.1 (2026-12-10) |
+| Current version | v0.3.0 (2026-12-29; includes breaking changes relative to v0.2.1 — see CHANGELOG and Release Notes) |
 | License | **AGPL-3.0-only** (`LICENSE`; ADR-003/011); closed-source embedding requires written permission from the copyright holder — not a second open-source license |
 | Admin model | Single admin (ADR-010/015); teams are scoped by `source`, cross-site works via federation (multiple instances) — not a multi-tenant account system |
 | Channel types | 18 registered types = 17 message channels (incl. the plugin pilot `sms_aliyun`) + `bell-forward` federation reporter |

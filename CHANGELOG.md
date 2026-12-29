@@ -4,9 +4,36 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [semantic versioning](https://semver.org/).
 
-## [Unreleased]
+## [0.3.0] — 2026-12-29
 
 ### Added
+
+- **AI enrichment that says what happened, and to which alert**: the L2
+  (OpenAI-compatible) system prompt now requires every summary to name the
+  source/source_ref, the real object/location/metric from the event, the
+  concrete problem, and an actionable next step; vague title restatements
+  and downgrade hints for hardware/offline faults are forbidden. The tier-1
+  embedded decision model explains its confidence threshold, ships 0.6/0.7/0.85
+  presets and defaults to embedded when enabled. History shows real analyzer
+  status plus per-notification AI truth (AI applied / degraded / not enriched)
+  instead of a global label, and separates the AI summary from the original
+  body in the raw-vs-processed comparison.
+
+- **Release-ready self-hosted UX**: every settings section applies hot (no
+  restart banner or copy); selector forms derive real-value suggestion chips
+  from the live instance, explain AND/priority/take-over semantics, preview
+  hits live, and offer a "Why did this rule match?" breakdown; notifications
+  compare raw input vs processed output; the flow graph is available in 2D
+  and 3D with fullscreen, zoom, pan, reset and auto-rotate, folding idle
+  entryless sources by default; channel fields show mode-aware required /
+  optional labels; all visible severity, gate, delivery, recipient,
+  escalation and AI-health enums are localized with plain explanations.
+
+- **QA acceptance baseline**: `docs/qa-acceptance.md` (+ en) records the
+  clean-database RC checklist, and the repo carries regression guards for
+  the bugs found during real-browser acceptance (see Fixed below), including
+  Go config/API validation tests, pipeline hot-reload tests, Vitest unit
+  tests and source-level UI regression guards.
 
 - **Universal smart ingest entry `/hook/{token}`**: one token-authed
   URL accepts every supported payload shape — feature detection routes each
@@ -42,6 +69,21 @@ All notable changes to this project are documented here. The format follows
   endpoints.
 
 ### Fixed
+
+- **Real-browser acceptance blockers**:
+  - ToastHost's `{#each list as t}` shadowed the i18n `t()` helper, so any
+    toast threw "t is not a function" and broke the surrounding render.
+  - Enabling the local decision model without picking embedded/remote saved
+    a silent no-op; UI now defaults to embedded and config/API validation
+    rejects enabled with neither embedded nor base_url (HTTP 400). Legacy
+    no-op configs normalize to embedded on load so upgrades still boot.
+  - AI settings hot reload rebuilt the runner with an AIConfig missing
+    `OnAnalyzerDegraded`, silently dropping the "AI 分析器熔断" self-alert
+    after any AI setting save; startup and hot reload now share
+    `aiRunnerConfig()` with a Go regression test.
+  - History claimed "AI applied" for notifications with no AI output and
+    engine notifications without an EventID crashed when expanded; both
+    are guarded and covered by tests.
 
 - **History header cards went blank** (#100 regression): `/api/v1/overview`
   speaks snake_case (`notifications_today` / `notifications_critical_today`
@@ -129,24 +171,6 @@ All notable changes to this project are documented here. The format follows
   card gains a style-override editor; the management API maps
   `rewrite.styles` end-to-end. Also documents that the tag-expression rule
   conditions (#68 item 1) shipped earlier via #31.
-
-- **Compat robot ingest entries** (#86): three new routes that accept the
-  payload formats external systems natively send to IM robot webhooks —
-  `POST /api/ingest/feishu-bot/{token}` (Feishu custom robot: text / post
-  rich text / interactive cards, `{"code":0}` envelope),
-  `/api/ingest/wecom-bot/{token}` (WeCom group robot: text / markdown /
-  news / template_card, `{"errcode":0}` envelope) and
-  `/api/ingest/dingtalk-bot/{token}` (DingTalk custom robot: text /
-  markdown / link / actionCard + at, `{"errcode":0}` envelope, with
-  platform sign-mode verification when the entry carries a bot secret).
-  Repointing an existing sender at MiBeeBell is a URL swap — Bell then
-  routes those notifications through its dedup / cooldown / escalation
-  pipeline into any of the 16+ channels. Entries share the ingest tokens
-  (ADR-034): migration 013 adds an optional per-token `bot_secret`
-  (Feishu X-Lark-Signature / DingTalk sign verification; WeCom has no
-  signature mechanism), the settings card shows one-click-copy URLs per
-  platform plus the secret state, and the management API accepts
-  `bot_secret` (write-only; responses carry `has_bot_secret` only).
 
 - **macOS tray variant** (#62): `-tags darwin_tray` + cgo builds carry the
   same tray menu as Windows/Linux (icon in the menu bar); darwin runs the

@@ -19,7 +19,7 @@
 
 轻量自托管告警通知中心（MiBee 生态的通知中枢）：**事件进（通用 Webhook / MQTT / Alertmanager 兼容 / PagerDuty Events v2 兼容 / Grafana 原生 / 简单 JSON（ntfy·Gotify 形）/ Bark 兼容路由——七类入口见 [接入指南](docs/ingest-guide.md)）→ 去抖 / 冷却 / 升级 / 静默 → 通知出（国内外多渠道）**。
 
-> 状态：立项于 2026-10-23；**v0.2.1 为首个公开版本（2026-12-10，见 Releases）**；**v0.3 开发中（Unreleased，破坏性变更见 CHANGELOG）**。
+> 状态：立项于 2026-10-23；**v0.2.1 为首个公开版本（2026-12-10，见 Releases）**；**v0.3.0 为最新版本（2026-12-29，见 Releases 与 CHANGELOG）**。
 > 立项依据：2026-10-22 全网调研与自建评估。
 
 ## 为什么是 MiBeeBell（生存位）
