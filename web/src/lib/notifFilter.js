@@ -59,3 +59,25 @@ export function overviewStats(list, now = Date.now()) {
   }
   return { today, critical, unread };
 }
+
+// aiSummaryOf recovers the AI-generated summary prepended to a notification
+// body ("<summary>\n\n<original body>") by comparing against the original
+// ingested event. Empty when no summary was added or the event is gone.
+export function aiSummaryOf(n, ev) {
+  if (!n || !ev) return '';
+  const raw = String(pascal(ev, 'Body') ?? '');
+  const out = String(pascal(n, 'Body') ?? '');
+  if (!raw || !out.endsWith('\n\n' + raw)) return '';
+  return out.slice(0, out.length - raw.length - 2).trim();
+}
+
+// aiStateOf reports what AI actually did to THIS notification:
+// 'degraded' (analyzer failed, annotation present) | 'applied' (summary added)
+// | 'none' (untouched). Never echoes global analyzer configuration.
+export function aiStateOf(n, ev) {
+  const st = String(pascal(n, 'AIStatus') ?? '');
+  const body = String(pascal(n, 'Body') ?? '');
+  if (st || body.includes('[AI增强降级]')) return 'degraded';
+  if (aiSummaryOf(n, ev)) return 'applied';
+  return 'none';
+}

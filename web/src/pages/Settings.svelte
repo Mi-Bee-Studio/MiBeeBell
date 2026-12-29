@@ -657,7 +657,13 @@
       <p class="hint" style="margin:4px 0 0">{t(lang, 'aiDecisionDesc')}</p>
     </div>
     <label class="toggle">
-      <input type="checkbox" checked={!!ai.decision.enabled} onchange={(e) => (ai.decision.enabled = e.currentTarget.checked)} />
+      <input type="checkbox" checked={!!ai.decision.enabled} onchange={(e) => {
+        const on = e.currentTarget.checked;
+        ai.decision.enabled = on;
+        // Enabling without picking a form would silently do nothing: default
+        // to the embedded model when no remote base_url is configured.
+        if (on && !ai.decision.embedded && !ai.decision.base_url) ai.decision.embedded = true;
+      }} />
       <span class="knob"></span>
     </label>
   </div>

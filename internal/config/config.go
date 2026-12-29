@@ -742,6 +742,9 @@ func (c *Config) validateAIEnrich() error {
 		return err
 	}
 	if d := c.AI.Decision; d.Enabled {
+		if !d.Embedded && d.BaseURL == "" {
+			return fmt.Errorf("ai.decision.enabled needs embedded=true or base_url (remote laya-serve)")
+		}
 		if d.Embedded {
 			if d.Instructions != "" || len(d.Criteria) > 0 || len(d.DowngradeChoices) > 0 {
 				return fmt.Errorf("ai.decision.embedded only answers the built-in triage question: clear instructions/criteria/downgrade_choices or use remote mode")

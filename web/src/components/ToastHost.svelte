@@ -9,11 +9,11 @@
 </script>
 
 <div class="toast-host" role="status" aria-live="polite">
-  {#each list as t (t.id)}
-    <div class="toast {t.kind}" class:out={t.out}>
-      <span class="tico"><Icon name={ico[t.kind] ?? 'info'} size={15} /></span>
-      <span class="tx">{t.text}</span>
-      <button class="ghost icon sm" onclick={() => toasts.dismiss(t.id)} aria-label={t(lang, 'close')}><Icon name="x" size={13} /></button>
+  {#each list as item (item.id)}
+    <div class="toast {item.kind}" class:out={item.out}>
+      <span class="tico"><Icon name={ico[item.kind] ?? 'info'} size={15} /></span>
+      <span class="tx">{item.text}</span>
+      <button class="ghost icon sm" onclick={() => toasts.dismiss(item.id)} aria-label={t(lang, 'close')}><Icon name="x" size={13} /></button>
     </div>
   {/each}
 </div>
