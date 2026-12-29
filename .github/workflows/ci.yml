@@ -140,13 +140,15 @@ jobs:
   # arm64 原生档顺带冒烟：macos runner 有 GUI 会话，托盘路径能真启动——
   # 启动存活 + healthz 应答 + SIGTERM 优雅退出码 0。
   build-darwin:
-    # Split the two legs across runner pools: macos-15 arm64 capacity is
-    # frequently exhausted (jobs queue past timeout and get cancelled), so the
-    # arm64 leg targets the current macos-26 arm64 pool and tolerates longer
-    # queues. The amd64 leg only cross-builds (no tray smoke), so
-    # macos-15-intel fits.
+    # Split the two legs across runner pools: macos-15/macos-26 arm64 capacity
+    # is frequently exhausted (queued jobs get cancelled after ~15m). The tray
+    # compile/smoke job runs on PR/main; tag pushes skip it entirely so a
+    # runner-capacity outage cannot block publishing the verified release
+    # artifacts (goreleaser still builds the darwin binaries headless). The
+    # amd64 leg only cross-builds (no tray smoke), so macos-15-intel fits.
+    if: github.ref_type != 'tag'
     runs-on: ${{ matrix.goarch == 'amd64' && 'macos-15-intel' || 'macos-26' }}
-    timeout-minutes: 45
+    timeout-minutes: 15
     strategy:
       matrix:
         include:
@@ -194,7 +196,7 @@ jobs:
   release:
     if: startsWith(github.ref, 'refs/tags/v')
     timeout-minutes: 30
-    needs: [lint, test, build, build-darwin, docker, web]
+    needs: [lint, test, build, docker, web]
     runs-on: ubuntu-latest
     permissions:
       contents: write
