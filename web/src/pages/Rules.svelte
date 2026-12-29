@@ -1,5 +1,8 @@
 <script>
+  import { onDestroy } from 'svelte';
   import { api, sevColor } from '../lib/api.js';
+  import { live } from '../lib/live.js';
+  import { hitFromSSE } from '../lib/rulesHit.js';
   import { t, tf } from '../lib/i18n.js';
   import { toast } from '../lib/toast.js';
   import { ruleSnapshot } from '../lib/editSnap.js';
@@ -24,6 +27,10 @@
   let confirmDel = $state(null);
   let saving = $state(false);
   let exprOpen = $state(false); // advanced expression section expanded
+  let perRule = $state({});       // rule ID → dry-run preview (why it hits)
+  let explain = $state(null);     // rule whose hit explanation is open
+  let hitFlash = $state(null);    // latest live SSE hit for the flash animation
+  let hitTimer;
 
   // hit preview: debounced dry-run of the current selector against recent
   // events; previewErr holds an inline expression error (with caret).
@@ -48,6 +55,15 @@
       rules = r.rules ?? [];
       channels = (c.channels ?? []).filter((x) => (x.Mode ?? 'broadcast') !== 'template').map((x) => x.Name);
       hints = matchHints({ events: ev.events ?? [], tokens: tk.tokens ?? [], rules: rules });
+      // Per-rule authoritative dry run so each card can show real hit counts
+      // and the user can see why a catch-all like feishu-all wins traffic.
+      const pairs = await Promise.all(rules.map(async (r) => {
+        try {
+          const res = await api.previewRule({ match: r.Match, rule_id: r.ID, priority: Number(r.Priority ?? 100) });
+          return [r.ID, previewView(res)];
+        } catch { return [r.ID, null]; }
+      }));
+      perRule = Object.fromEntries(pairs);
     } catch (e) { toast.bad(e.message); }
     finally { loaded = true; }
   }
@@ -221,6 +237,31 @@
     return list.map((x) => `${x.rule} ×${x.count}`).join(lang === 'en-US' ? ', ' : '、');
   }
 
+  const priorityOrder = $derived([...rules].sort((a, b) =>
+    Number(a.Priority ?? 100) - Number(b.Priority ?? 100) || Number(a.ID) - Number(b.ID)));
+  function orderOf(r) { return priorityOrder.findIndex((x) => x.ID === r.ID) + 1; }
+  function isCatchAll(r) {
+    const m = r.Match ?? {};
+    return !m.source && !m.type && !m.severity_gte && !m.expr && !Object.keys(m.tags ?? {}).length;
+  }
+  function conditionOf(r) {
+    return isCatchAll(r) ? t(lang, 'ruleCatchAll') : selectorSentence(r.Match, formatTags(r.Match?.tags), lang);
+  }
+  function sampleSources(p) {
+    return [...new Set((p?.samples ?? []).map((s) => s.source).filter(Boolean))].slice(0, 6).join(', ');
+  }
+
+  // Live hit animation: the moment an SSE notification is attributed to a
+  // rule, flash its card and show a transient "Hit +1 · source" badge.
+  const offLive = live.subscribe((ev) => {
+    const hit = hitFromSSE(ev);
+    if (!hit) return;
+    hitFlash = { ...hit, at: Date.now() };
+    clearTimeout(hitTimer);
+    hitTimer = setTimeout(() => (hitFlash = null), 1400);
+  });
+  onDestroy(() => { offLive(); clearTimeout(hitTimer); });
+
   load();
 </script>
 
@@ -232,7 +273,7 @@
   <button class="primary" onclick={startNew}><Icon name="plus" size={14} /> {t(lang, 'newRule')}</button>
 </div>
 
-<p class="hint intro">{t(lang, 'rulesIntro')}</p>
+<p class="hint intro">{t(lang, 'rulesIntro')} · {t(lang, 'ruleLiveHint')}</p>
 
 <FlowGraph {lang} scope="rules" />
 
@@ -251,12 +292,18 @@
 {:else}
   <div class="grid2">
     {#each rules as r (r.ID)}
-      <div class="item-card" class:off={!r.Enabled}>
+      <div class="item-card" class:off={!r.Enabled} class:just-hit={hitFlash?.ruleID === r.ID}>
         <div class="head">
           <div class="ico"><Icon name="route" size={18} /></div>
           <div class="ttl">
-            <div class="nm">{r.Name}</div>
-            <div class="ty">{matchLabel(r)}{r.Match?.severity_gte ? ` · ≥${r.Match.severity_gte}` : ''}</div>
+            <div class="nm">
+              {r.Name}
+              {#if hitFlash?.ruleID === r.ID}
+                <span class="hit-badge" role="status">{t(lang, 'ruleHitNow')}{hitFlash.source ? ` · ${hitFlash.source}` : ''}</span>
+              {/if}
+            </div>
+            <div class="ty" class:catch-all={isCatchAll(r)}>{conditionOf(r)}</div>
+            <div class="ty muted">{tf(lang, 'rulePriorityOrder', { i: orderOf(r), n: rules.length, p: r.Priority ?? 100 })}</div>
             {#if r.Match?.expr}<div class="ty mono expr-line" title={r.Match.expr}>ƒ {r.Match.expr}</div>{/if}
           </div>
           <label class="toggle" title={t(lang, r.Enabled ? 'enabled' : 'disabled')}>
@@ -273,9 +320,16 @@
           <span class="chip" title={t(lang, 'cooldown')}><Icon name="clock" size={11} /> {r.CooldownSeconds ?? 0}s</span>
           {#if r.EscalateAfterSeconds}<span class="chip" title={t(lang, 'escalateAfter')}><Icon name="chevronsUp" size={11} /> {r.EscalateAfterSeconds}s → {(r.EscalateTo ?? []).join(', ') || '?'}</span>{/if}
           <span class="chip" title={t(lang, 'priority')}>#{r.Priority ?? 100}</span>
+          {#if perRule[r.ID]}
+            <span class="chip" title={tf(lang, 'ruleHitSummary', {
+              scanned: perRule[r.ID].scanned, matched: perRule[r.ID].matched,
+              wins: perRule[r.ID].wins, shadowed: perRule[r.ID].shadowed,
+            })}><Icon name="eye" size={11} /> {perRule[r.ID].matched} / {perRule[r.ID].wins}</span>
+          {/if}
         </div>
         <div class="foot">
           <span class="muted" style="font-size:11px">ID {r.ID}</span>
+          <button class="sm ghost" onclick={() => (explain = r)}><Icon name="eye" size={12} /> {t(lang, 'ruleWhyHit')}</button>
           <div class="right">
             <button class="sm" onclick={() => edit(r)}><Icon name="edit" size={12} /> {t(lang, 'edit')}</button>
             <button class="sm danger" onclick={() => (confirmDel = r.ID)}><Icon name="trash" size={12} /> {t(lang, 'delete')}</button>
@@ -284,6 +338,42 @@
       </div>
     {/each}
   </div>
+{/if}
+
+{#if explain}
+  {@const p = perRule[explain.ID]}
+  <Modal title={`${explain.Name} · ${t(lang, 'ruleWhyHit')}`} onclose={() => (explain = null)} {lang}>
+    <p class="hint">{isCatchAll(explain) ? t(lang, 'ruleWhyHitCatchAll') : t(lang, 'ruleWhyHitSelector')}</p>
+    <p class="hint"><strong>{tf(lang, 'previewCurrent', { expr: conditionOf(explain) })}</strong></p>
+    <p class="hint">{tf(lang, 'rulePriorityOrder', { i: orderOf(explain), n: rules.length, p: explain.Priority ?? 100 })}</p>
+    {#if p}
+      <p class="hint"><Icon name="eye" size={12} /> {tf(lang, 'ruleHitSummary', {
+        scanned: p.scanned, matched: p.matched, wins: p.wins, shadowed: p.shadowed,
+      })}</p>
+      {#if sampleSources(p)}<p class="hint">{tf(lang, 'ruleHitSources', { list: sampleSources(p) })}</p>{/if}
+      {#if p.takenFrom?.length}<p class="hint">{t(lang, 'previewTakenFrom')} {countList(p.takenFrom)}</p>{/if}
+      {#if p.shadowedBy?.length}<p class="hint">↳ {countList(p.shadowedBy)}</p>{/if}
+      {#if p.samples?.length}
+        <ul class="pv-samples">
+          {#each p.samples.slice(0, 5) as smp (smp.id)}
+            <li>
+              <span class="pv-dot" style="background:{sevColor(smp.severity)}"></span>
+              <span class="mono">{smp.source}</span>
+              <span class="muted">· {smp.type} ·</span>
+              <span class="pv-title">{smp.title}</span>
+              {#if p.ranked}<span class="pv-to" class:pv-ok-text={smp.wins}>→ {smp.wins ? t(lang, 'previewSampleWins') : tf(lang, 'previewSampleKept', { rule: smp.current || '—' })}</span>{/if}
+            </li>
+          {/each}
+        </ul>
+      {:else}
+        <p class="hint">{t(lang, 'ruleNoHits')}</p>
+      {/if}
+    {/if}
+    <div class="row" style="margin-top:12px">
+      <button class="sm" onclick={() => { const r = explain; explain = null; edit(r); }}><Icon name="edit" size={12} /> {t(lang, 'edit')}</button>
+      <button class="sm ghost" onclick={() => (explain = null)}>{t(lang, 'close')}</button>
+    </div>
+  </Modal>
 {/if}
 
 {#if confirmDel}
