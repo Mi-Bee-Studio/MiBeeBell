@@ -140,11 +140,13 @@ jobs:
   # arm64 原生档顺带冒烟：macos runner 有 GUI 会话，托盘路径能真启动——
   # 启动存活 + healthz 应答 + SIGTERM 优雅退出码 0。
   build-darwin:
-    # Split the two legs across runner pools: both on macos-15 (arm64) fought
-    # for the same scarce macOS arm64 capacity and caused repeated cancellations.
-    # The amd64 leg only cross-builds (no tray smoke), so macos-15-intel fits.
-    runs-on: ${{ matrix.goarch == 'amd64' && 'macos-15-intel' || 'macos-15' }}
-    timeout-minutes: 15
+    # Split the two legs across runner pools: macos-15 arm64 capacity is
+    # frequently exhausted (jobs queue past timeout and get cancelled), so the
+    # arm64 leg targets the current macos-26 arm64 pool and tolerates longer
+    # queues. The amd64 leg only cross-builds (no tray smoke), so
+    # macos-15-intel fits.
+    runs-on: ${{ matrix.goarch == 'amd64' && 'macos-15-intel' || 'macos-26' }}
+    timeout-minutes: 45
     strategy:
       matrix:
         include:
