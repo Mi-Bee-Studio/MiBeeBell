@@ -343,12 +343,31 @@ import FederationCard from '../components/FederationCard.svelte';
   function aiStatusLine() {
     const names = (aiStatus?.analyzers ?? []).map((a) => a.name).join(' + ');
     if (!names) return t(lang, 'aiOffStatus');
-    return tf(lang, 'aiActiveAnalyzers', {
+    return tf(lang, 'aiCurrentAnalyzers', {
       names, used: aiStatus?.tier2_used_today ?? 0, budget: aiStatus?.daily_budget ?? 0,
     });
   }
+  // Per-notification AI truth: only claim AI intervention when this very row
+  // carries AI output (summary prepended / degradation annotation).
+  function aiState(n) {
+    const st = String(pascal(n, 'AIStatus') ?? '');
+    const body = String(pascal(n, 'Body') ?? '');
+    if (st || body.includes('[AI增强降级]')) return 'degraded';
+    if (aiSummary(n)) return 'applied';
+    return 'none';
+  }
+  function aiText(n) {
+    const state = aiState(n);
+    if (state === 'degraded') return String(pascal(n, 'AIStatus') ?? '') || t(lang, 'aiDegraded');
+    return state === 'applied' ? t(lang, 'aiAppliedSummary') : t(lang, 'aiNotApplied');
+  }
+  function aiColor(n) {
+    const state = aiState(n);
+    return state === 'degraded' ? 'var(--warn)' : state === 'applied' ? 'var(--ok)' : 'var(--muted)';
+  }
   function aiSummary(n) {
     const ev = eventDetails[pascal(n, 'ID')];
+    if (!ev) return '';
     const raw = String(pascal(ev, 'Body') ?? '');
     const out = String(pascal(n, 'Body') ?? '');
     if (!raw || !out.endsWith('\n\n' + raw)) return '';
@@ -356,6 +375,7 @@ import FederationCard from '../components/FederationCard.svelte';
   }
 
   function prettyBody(n) {
+    if (!n) return '';
     const raw = pascal(n, 'Body') ?? '';
     if (!raw) return '';
     try { return JSON.stringify(JSON.parse(raw), null, 2); } catch { return raw; }
@@ -632,7 +652,7 @@ import FederationCard from '../components/FederationCard.svelte';
                   <div class="kv">
                     <span class="k">{t(lang, 'severity')}</span><span class="v">{pascal(n, 'Resolved') ? t(lang, 'resolvedBadge') : pascal(n, 'Severity') || '—'}</span>
                     <span class="k">{t(lang, 'compareRule')}</span><span class="v mono">#{pascal(n, 'RuleID') || '—'}</span>
-                    <span class="k">AI</span><span class="v" style="color:{pascal(n, 'AIStatus') ? 'var(--warn)' : 'var(--ok)'}">{pascal(n, 'AIStatus') || aiStatusLine()}</span>
+                    <span class="k" title={aiStatusLine()}>AI</span><span class="v" style="color:{aiColor(n)}">{aiText(n)}</span>
                   </div>
                   {#if aiSummary(n)}<p class="hint" style="margin:6px 0 4px"><Icon name="bot" size={12} /> {t(lang, 'aiSummaryLabel')}：{aiSummary(n)}</p>{/if}
                   {#if prettyBody(n)}<pre class="snippet">{prettyBody(n)}</pre>{/if}
