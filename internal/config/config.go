@@ -412,6 +412,12 @@ func Default() Config {
 
 // ApplyDefaults fills unset/empty fields with defaults (in place).
 func (c *Config) ApplyDefaults() {
+	// Legacy no-op repair: before validation existed, enabling the local
+	// decision model without picking embedded/remote could be persisted.
+	// Normalize it to the embedded form so upgraded instances still boot.
+	if c.AI.Decision.Enabled && !c.AI.Decision.Embedded && c.AI.Decision.BaseURL == "" {
+		c.AI.Decision.Embedded = true
+	}
 	if len(c.AI.Providers) > 0 {
 		if c.AI.DailyBudget == 0 {
 			c.AI.DailyBudget = 100

@@ -14,3 +14,10 @@ func TestDecisionEnabledRequiresEmbeddedOrBaseURL(t *testing.T) {
 	remote := Config{AI: AI{Decision: AIDecision{Enabled: true, BaseURL: "http://127.0.0.1:8000"}}}
 	require.NoError(t, remote.ValidateAIEnrich())
 }
+
+func TestLegacyDecisionEnabledWithoutModelRepairsToEmbedded(t *testing.T) {
+	c := Config{AI: AI{Decision: AIDecision{Enabled: true}}}
+	c.ApplyDefaults()
+	require.True(t, c.AI.Decision.Embedded, "legacy no-op config must normalize to embedded, not brick boot")
+	require.NoError(t, c.ValidateAIEnrich())
+}

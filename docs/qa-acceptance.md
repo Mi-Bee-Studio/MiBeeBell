@@ -40,6 +40,7 @@
 | 测试 | 覆盖 |
 |---|---|
 | `go test ./internal/config -run TestDecisionEnabledRequiresEmbeddedOrBaseURL` | 启用决策模型却无模型时拒绝保存 |
+| `go test ./internal/config -run TestLegacyDecisionEnabledWithoutModelRepairsToEmbedded` | 旧版误存的无模型配置升级后自动修复为内嵌，不阻断启动 |
 | `go test ./internal/api -run TestSettingsAIRejectsDecisionWithoutModel` | 上述校验在 HTTP 层返回 400 |
 | `go test ./internal/api -run TestOverviewAndFlowStatsEndpoints` | 全表计数与 flow/stats 端点 |
 | `go test ./internal/api -run TestMarkAllReadEndpointClearsAuthoritativeUnread` | 全部已读与权威未读一致 |
