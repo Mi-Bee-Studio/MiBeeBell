@@ -20,6 +20,8 @@
   let tokens = $state([]);
   let editToken = $state(null);   // create/edit-modal state
   let revealed = $state(null);    // full token + URLs (create-time once / row reveal)
+  let showKey = $state(false);     // reveal API key in provider form
+  let showPwd = $state(false);     // reveal admin-password fields
   let otel = $state(null);
   let render = $state(null);
   let retention = $state(null);
@@ -1089,13 +1091,22 @@
 {#if editPwd}
   <Modal title={t(lang, 'changePassword')} onclose={() => (editPwd = null)} dirty={modalDirty} {lang}>
     <label class="lbl" for="pwd-current">{t(lang, 'currentPassword')}</label>
-    <input id="pwd-current" type="password" bind:value={editPwd.current} autocomplete="current-password" />
+    <div class="row" style="gap:6px">
+      <input id="pwd-current" type={showPwd ? 'text' : 'password'} bind:value={editPwd.current} autocomplete="current-password" />
+      <button type="button" class="ghost sm" onclick={() => (showPwd = !showPwd)} aria-label={t(lang, showPwd ? 'hidePassword' : 'showPassword')}>{t(lang, showPwd ? 'hidePassword' : 'showPassword')}</button>
+    </div>
     <label class="lbl" for="pwd-next">{t(lang, 'newPassword')}</label>
-    <input id="pwd-next" type="password" bind:value={editPwd.next} autocomplete="new-password" aria-describedby="pwd-next-hint" />
+    <div class="row" style="gap:6px">
+      <input id="pwd-next" type={showPwd ? 'text' : 'password'} bind:value={editPwd.next} autocomplete="new-password" aria-describedby="pwd-next-hint" />
+      <button type="button" class="ghost sm" onclick={() => (showPwd = !showPwd)} aria-label={t(lang, showPwd ? 'hidePassword' : 'showPassword')}>{t(lang, showPwd ? 'hidePassword' : 'showPassword')}</button>
+    </div>
     {#if editPwd.next && editPwd.next.length < 8}<p class="hint" id="pwd-next-hint" style="color:var(--bad)">{t(lang, 'pwdTooShort')}</p>{/if}
     {#if editPwd.next && editPwd.next !== editPwd.confirm}<p class="hint" style="color:var(--bad)">{t(lang, 'pwdMismatch')}</p>{/if}
     <label class="lbl" for="pwd-confirm">{t(lang, 'confirmNewPassword')}</label>
-    <input id="pwd-confirm" type="password" bind:value={editPwd.confirm} autocomplete="new-password" />
+    <div class="row" style="gap:6px">
+      <input id="pwd-confirm" type={showPwd ? 'text' : 'password'} bind:value={editPwd.confirm} autocomplete="new-password" />
+      <button type="button" class="ghost sm" onclick={() => (showPwd = !showPwd)} aria-label={t(lang, showPwd ? 'hidePassword' : 'showPassword')}>{t(lang, showPwd ? 'hidePassword' : 'showPassword')}</button>
+    </div>
     {#snippet footer(close)}
       <button onclick={close} disabled={pwdBusy}>{t(lang, 'cancel')}</button>
       <button class="primary" disabled={pwdBusy || !editPwd.current || editPwd.next.length < 8 || editPwd.next !== editPwd.confirm} onclick={submitPassword}>
@@ -1208,7 +1219,10 @@
     <label class="lbl" for="prov-url">{t(lang, 'baseUrl')}<span class="req">*</span></label>
     <input id="prov-url" bind:value={editProvider.base_url} placeholder="https://api.deepseek.com/v1" />
     <label class="lbl" for="prov-key">{t(lang, 'apiKey')}</label>
-    <input id="prov-key" type="password" bind:value={editProvider.api_key} placeholder="sk-…" autocomplete="off" />
+    <div class="row" style="gap:6px">
+      <input id="prov-key" type={showKey ? 'text' : 'password'} bind:value={editProvider.api_key} placeholder="sk-…" autocomplete="off" />
+      <button type="button" class="ghost sm" onclick={() => (showKey = !showKey)} aria-label={t(lang, showKey ? 'hidePassword' : 'showPassword')}>{t(lang, showKey ? 'hidePassword' : 'showPassword')}</button>
+    </div>
     {#if editProvider.api_key === '***'}<p class="hint">{t(lang, 'maskHint')}</p>{/if}
     <div class="field-grid">
       <div>
