@@ -4,6 +4,8 @@
 
 > Principle (design iron rule 3): **one channel, one file, one interface**. When a channel platform changes its policies, only the adapter dies.
 
+> Web UI: the Channels page "New channel" type picker groups the 31 registered types into 7 categories, collapsed by default, expandable/collapsible per category or via "Expand all / Collapse all"; search auto-expands matching categories. The `clawbot` / `qqbot` forms support QR onboarding (see [User Guide §7.3](user-guide.md#73-channel-type-picker-foldable-categories-and-qr-onboarding)).
+
 ## 1. Plugin interface
 
 ```go

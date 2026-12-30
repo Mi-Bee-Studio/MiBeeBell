@@ -110,7 +110,7 @@ curl -X POST "http://192.0.2.10:9080/hook/steward-xxxx" \
 - [可观测性](docs/observability.md)（OTel 接入 + AI 降级契约与熔断 runbook）
 - [单一事实源参考表（默认值/端点/版本/许可）](docs/reference.md)
 - [决策记录 ADR](docs/decisions.md) · [AI 能力矩阵（L0/L1/L2；AI 永不闸门）](docs/ai-roadmap.md) · [内嵌决策模型](docs/decision-model.md)
-- [集成指南：MiBeeNvr](docs/integrations/mibeenvr.md)（告警摄取直连 + 推荐规则包）· [多团队接入约定](docs/multi-tenant.md)
+- [集成指南：MiBeeNvr](docs/integrations/mibeenvr.md)（告警摄取直连 + 推荐规则包）· [集成指南：MiBeeSteward](docs/integrations/steward.md)（标准告警信封 + 12 类事件规则）· [多团队接入约定](docs/multi-tenant.md)
 
 ## License
 

@@ -110,7 +110,7 @@ Every document exists in English and Chinese: the language switch sits at the to
 - [Observability](docs/en/observability.md) (OTel integration + the AI degradation contract and circuit-breaker runbook)
 - [Single source of truth reference (defaults/endpoints/version/license)](docs/en/reference.md)
 - [Decision records (ADR)](docs/en/decisions.md) · [AI capabilities (L0/L1/L2; AI is never a gate)](docs/en/ai-roadmap.md) · [Embedded decision model](docs/en/decision-model.md)
-- [Integration guide: MiBeeNvr](docs/en/integrations/mibeenvr.md) (direct alert ingest + recommended rule pack) · [Multi-team access conventions](docs/en/multi-tenant.md)
+- [Integration guide: MiBeeNvr](docs/en/integrations/mibeenvr.md) (direct alert ingest + recommended rule pack) · [Integration guide: MiBeeSteward](docs/en/integrations/steward.md) (alert envelope + 12 event rules) · [Multi-team access conventions](docs/en/multi-tenant.md)
 
 ## License
 

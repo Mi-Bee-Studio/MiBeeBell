@@ -58,6 +58,11 @@ All notable changes to this project are documented here. The format follows
   keys + plugintest conformance); `secret_key` joined the at-rest encryption
   key list; UI schemas, the interface conformance suite and the bilingual
   channel docs cover the whole batch.
+- **Docs & user guide refresh**: new sections for the foldable channel-type
+  picker, QQ/ClawBot QR onboarding and the MiBeeNvr / MiBeeSteward
+  integrations with redacted screenshots; new bilingual MiBeeSteward
+  integration guide; fixed broken English screenshot paths and the
+  MiBeeNvr integration image links.
 
 ## [0.3.0] — 2026-12-29
 

@@ -10,7 +10,7 @@ NVR ──POST /hook/{token}──▶ MiBeeBell 管道 ──▶ 渠道（企微
 
 ## 1. 注册摄取 token
 
-`config.yaml` 给 NVR 专用的 token（`source` 归因到 `mibee-nvr`，后续规则按它匹配）：
+在蜂铃 Web **设置 → 接入与令牌 → 新建令牌** 为 NVR 创建专用令牌：名称/默认来源填 `mibee-nvr`（`source` 归因到 `mibee-nvr`，后续规则按它匹配），协议保持 `webhook`；完整令牌只在创建时显示一次。全新实例也可以在 `config.yaml` 预置（仅首启种子，此后由 Web/API 管理）：
 
 ```yaml
 ingest:
@@ -30,7 +30,7 @@ notifications:
       token: "nvr-ingest-9f3k2"
 ```
 
-两侧 token 一致即通。NVR 面板上的「发送测试告警」按钮发送 `notify.test` 类型，绕过 NVR 侧的事件过滤直达——**但 Bell 侧的管道闸照常工作**（2026-10 实测）：
+在 NVR 的 **设置 → 通知** 中编辑/新增接收端：URL 填 `http://<bell-host>:9080/hook`（NVR 自动把令牌拼成 `/hook/<token>`），令牌填上面同一个值，事件类型留空表示接收全部；保存设置后按提示重启一次 NVR 使通知配置生效。两侧 token 一致即通。NVR 面板上的「发送测试告警」按钮发送 `notify.test` 类型，绕过 NVR 侧的事件过滤直达——**但 Bell 侧的管道闸照常工作**：
 
 - 连续相似的测试会撞 **simagg**（相似聚合）与 **dedup**（所有 `notify.test` 共用 `mibee-nvr/notify.test/system` 去重键，60s 窗）——重复测试请换标题并间隔 60 秒以上；
 - `notify.test` 默认 `warning` 级，UI 手建规则的持续过滤已默认 `1`（首条即通知），正常直达；只有把规则的持续过滤调大（N 次才报）时测试才会被压。
@@ -55,9 +55,9 @@ notifications:
 
 Bell 的摄取映射：`type/severity/title/body/tags` 直传；`source_ref` 直传（= 相机 ID，冷却与路由维度）；`dedup_key` 覆盖默认键；`resolved:true` 穿透去抖/冷却/静默并标记恢复。
 
-NVR 侧配置界面（设置 → 通知）：接收端 URL 填 `http://<bell>:9080/hook`、令牌单独一栏，「发送测试告警」显示已送达/失败计数：
+NVR 侧配置界面（设置 → 通知）：接收端 URL 填 `http://<bell>:9080/hook`、令牌单独一栏（不回显），「发送测试告警」显示已送达/失败计数（下图中 URL 主机已脱敏）：
 
-![NVR 告警通知接收端配置](images/nvr-alert-sink.webp)
+![NVR 告警通知接收端配置](../images/nvr-alert-sink.webp)
 
 **事件类型词汇表**（只增不改语义；未知类型走默认规则）：
 
