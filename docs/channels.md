@@ -98,12 +98,15 @@ func Register(typeName string, f Factory)
 | `issue` | GitHub/GitLab 开单 | 10 / 60s | 故障自动开单，标题带 `[<dedup_key>]` 标记；恢复按标记搜索、注释并关单（无匹配=无害跳过）；`provider` github\|gitlab；非事故管理器——升级链仍用 PagerDuty/Opsgenie |
 | `clawbot` | ⚠️ 实验性 ClawBot | 10 / 60s | 见下节 |
 
-### 实验性渠道：clawbot（微信 ClawBot 会话通道）
+### 实验性渠道：clawbot（微信 ClawBot，iLink 协议）
 
 **这是唯一不能冷启动的渠道**：平台只允许机器人在用户主动发来的消息窗口内回复（24 小时窗口、每条入站约 10 条回复额度），无人值守告警**不可依赖它**——请与 `wecom_app` / `qqbot` 等真实投递渠道并联，把它当"家里有人时顺手的微信提醒"。
 
-- **架构（有状态会话层，全部在核心侧）**：`internal/clawpoll` 轮询器对每个启用的 clawbot 渠道拉取 `getupdates` 入站流，把 (app_id, openid) → 回复上下文 token 与剩余额度写入新表 `claw_sessions`（迁移 018，sqlite/postgres 双目录）；适配器保持无状态——发送时 `ConsumeClawSession` 原子扣一个额度槽并取回上下文，发送失败 `RefundClawSession` 退还（与 SMTP 配额的 Refund 规则一致）。注入方式与 SMTP 邮箱配额相同：`channel.SetClawSessions(db)`（main 接线）。
-- **平台限制**：仅私聊、不能进群、单 bot 单绑定；openid 无法自动收集（用户给机器人发消息后由核心登记，或手工填进订阅 Overrides）。
+- **扫码接入**：渠道页选择 `clawbot`（或 `qqbot`）后点击「微信扫码接入」，服务器端驱动官方扫码流程并把凭据写回渠道，无需手工复制（见 [api.md](api.md) 扫码接入端点）。手工配置最小字段为 `bot_token`；可选 `ilink_bot_id`、`baseurl`（扫码确认返回的业务 API 基地址）、`openid`（回复对象）。
+- **iLink 协议**：固定登录入口 `https://ilinkai.weixin.qq.com`，扫码确认后的业务请求走返回的 `baseurl`（或配置 `api_base`/`baseurl` 覆盖）；公共请求头 `iLink-App-Id: bot`、`iLink-App-ClientVersion: 196608`（3.0.0），Bot 请求另带 `AuthorizationType: ilink_bot_token`、`Authorization: Bearer <bot_token>` 与 `X-WECHAT-UIN`。
+- **架构（有状态会话层，全部在核心侧）**：`internal/clawpoll` 轮询器按 bot 身份（`ilink_bot_id`，缺省为 token 指纹 `tok-<hash>`）持久化 `getupdates` 游标到 `claw_cursors`（迁移 019，sqlite/postgres 双目录），把入站回复上下文 token 与剩余额度写入 `claw_sessions`（迁移 018）；适配器保持无状态——发送时 `ConsumeClawSession` 原子扣一个额度槽并取回上下文，发送失败 `RefundClawSession` 退还（与 SMTP 配额的 Refund 规则一致）。注入方式与 SMTP 邮箱配额相同：`channel.SetClawSessions(db)`（main 接线）。`getupdates` 返回 `-14`（账号会话暂停）时该 bot 暂停轮询 1 小时。
+- **发送语义**：`sendmessage` 返回 `ret=-2` 或 `errmsg` 含 `prepare failed` → 永久错误（`http 400`，不重试，即使 `ret` 为 0）；`ret=-14` → 永久错误并标记会话暂停；其他非零 `ret` → `http 400`。
+- **平台限制**：仅私聊、不能进群、单 bot 单绑定；入站只采纳私聊纯文本消息（`group_id` 非空、bot 自身回显 `message_type=2`、未完成 `message_state=1`、空 `from_user_id`/`context_token`、无文本项的消息一律跳过）；openid 由扫码确认时的 `ilink_user_id` 写入或由核心按入站消息登记。
 - **错误语义**：无会话/窗口过期/额度耗尽 → 永久错误（`http 400`，不重试），错误信息给出修复动作（"请先给机器人发消息"）。
 - **巡检注意**：自动巡检会消耗回复额度；无活会话时渠道会如实显示 degraded——这正是它的真实状态。
 ## 3. 分发器职责（适配器不管的事）

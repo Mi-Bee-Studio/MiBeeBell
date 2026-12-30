@@ -413,7 +413,7 @@ curl -X POST http://<bell>:9080/hook/<令牌> \
 | | Slack / Discord | webhook 地址 |
 | | Telegram | bot token + chat_id |
 | | Line | channel token |
-| | QQ 官方机器人 | app_id + secret；群聊 group_openid / 单聊 openid（非 QQ 号） |
+| | QQ 官方机器人 | app_id + secret（支持扫码绑定自动填入）；群聊 group_openid / 单聊 openid（非 QQ 号） |
 | | Matrix | homeserver + access token + room_id；txnId 幂等 |
 | 推送 | Bark / ntfy / PushOver / Gotify | 对应平台的推送凭据 |
 | | Home Assistant | 长期访问令牌 + service + 目标实体 |
@@ -425,7 +425,7 @@ curl -X POST http://<bell>:9080/hook/<令牌> \
 | 企业应用 | 企业微信 / 钉钉 / 飞书应用 | 应用凭据（走应用消息而非机器人）；钉钉/飞书 token 自动刷新重试一次 |
 | | 微信小程序订阅消息 | template_id + data 映射；一次授权一条，按 openid×template_id 记账 |
 | 万能 | Webhook / MQTT 出站 / Apprise 桥接 | 任意 HTTP 端点 + 可选 HMAC 签名；MQTT 一次性 connect→publish→disconnect；Apprise `POST /notify/{key}` |
-| 实验性 | ClawBot（微信会话通道） | 24 小时会话窗口、每条入站约 10 条回复额度，**不可冷启动、不可作为唯一渠道**，详见 [channels.md](channels.md) |
+| 实验性 | ClawBot（微信会话通道） | bot_token（支持微信扫码绑定）；24 小时会话窗口、每条入站约 10 条回复额度，**不可冷启动、不可作为唯一渠道**，详见 [channels.md](channels.md) |
 
 凭证统一加密落库（配置了 `crypto.key` 时 `enc:` 加密存储），API 读取恒回 `***`，编辑时不改动即保留原值。每个渠道可配代理，一键测试即时验证。付费渠道（Twilio 语音、腾讯云短信、微信小程序订阅等）可配 `daily_budget_events` 日预算上限，触顶当天跳过并记审计。
 

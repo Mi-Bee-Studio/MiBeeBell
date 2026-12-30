@@ -3,7 +3,6 @@ package channel_test
 import (
 	"context"
 	"net/http"
-	"strings"
 	"testing"
 	"time"
 
@@ -30,17 +29,11 @@ func TestClawbotConformance(t *testing.T) {
 	t.Cleanup(func() { channel.SetClawSessions(nil) })
 	ch := plugintest.RunChannelConformance(t, plugintest.ChannelFixture{
 		Name:        "clawbot",
-		Config:      map[string]string{"app_id": "A1", "secret": "s3cr3t", "openid": "U1"},
+		Config:      map[string]string{"bot_token": "s3cr3t-token", "openid": "U1"},
 		APIBaseKey:  "api_base",
-		Credentials: []string{"s3cr3t"},
+		Credentials: []string{"s3cr3t-token"},
 		Handler: func(w http.ResponseWriter, r *http.Request) {
-			// the api_base override also carries the token endpoint
-			// (same derivation rule as qqbot), so serve both here
-			if strings.HasSuffix(r.URL.Path, "/app/getAppAccessToken") {
-				_, _ = w.Write([]byte(`{"access_token":"AT","expires_in":7200}`))
-				return
-			}
-			_, _ = w.Write([]byte(`{"err_code":0}`))
+			_, _ = w.Write([]byte(`{"ret":0}`))
 		},
 		Message: bellapi.RenderedMessage{Title: "摄像头cam-1 掉线", Body: "NVR-01 失联",
 			Severity: bellapi.SeverityError, Lang: "zh-CN"},

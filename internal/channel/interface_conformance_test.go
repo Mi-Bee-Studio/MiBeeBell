@@ -28,7 +28,7 @@ func TestAllAdaptersInterfaceConformance(t *testing.T) {
 		"apprise_api":    {"url": "http://127.0.0.1:1/x"},
 		"dingtalk_app":   {"app_key": "K", "secret": "S", "agent_id": "1", "api_base": "http://127.0.0.1:1/x"},
 		"feishu_app":     {"app_id": "A", "secret": "S", "api_base": "http://127.0.0.1:1/x"},
-		"clawbot":        {"app_id": "A", "secret": "S", "api_base": "http://127.0.0.1:1/x"},
+		"clawbot":        {"bot_token": "T", "api_base": "http://127.0.0.1:1/x"},
 		"sms_tencent":    {"secret_id": "ID", "secret_key": "K", "sdk_app_id": "A", "sign_name": "S", "template_id": "T", "api_base": "http://127.0.0.1:1/x"},
 		"wechat_mp":      {"appid": "W", "secret": "S", "template_id": "T", "data": `{"thing1":{"value":"${content}"}}`, "api_base": "http://127.0.0.1:1/x"},
 		"twilio_voice":   {"account_sid": "AC", "auth_token": "T", "from": "+15000000000", "api_base": "http://127.0.0.1:1/x"},

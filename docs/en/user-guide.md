@@ -418,7 +418,7 @@ Settings → AI & budget → turn on "Local decision model". The embedded distil
 | | Slack / Discord | webhook URL |
 | | Telegram | bot token + chat_id |
 | | Line | channel token |
-| | QQ Bot | app_id + secret; group group_openid / direct openid (not a QQ number) |
+| | QQ Bot | app_id + secret (QR scan binding fills them in); group group_openid / direct openid (not a QQ number) |
 | | Matrix | homeserver + access token + room_id; idempotent txnId |
 | Push | Bark / ntfy / PushOver / Gotify | credentials for the corresponding service |
 | | Home Assistant | long-lived access token + service + target entity |
@@ -430,7 +430,7 @@ Settings → AI & budget → turn on "Local decision model". The embedded distil
 | Enterprise app | WeCom / DingTalk / Feishu app | app credentials (app messages instead of a robot); DingTalk/Feishu tokens auto-refresh and retry once |
 | | WeChat Mini Program subscription | template_id + data mapping; one authorization per message, tracked by openid×template_id |
 | Universal | Webhook / MQTT out / Apprise bridge | any HTTP endpoint + optional HMAC signature; MQTT connect→publish→disconnect per message; Apprise `POST /notify/{key}` |
-| Experimental | ClawBot (WeChat session channel) | 24-hour session window and ~10 replies per inbound message — **cannot cold-start, never the only channel**; see [channels.md](../en/channels.md) |
+| Experimental | ClawBot (WeChat session channel) | bot_token (WeChat QR scan binding supported); 24-hour session window and ~10 replies per inbound message — **cannot cold-start, never the only channel**; see [channels.md](../en/channels.md) |
 
 Credentials are encrypted at rest uniformly (stored `enc:`-encrypted when `crypto.key` is configured); API reads always return `***`, and leaving a field untouched while editing keeps the stored value. Each channel can have its own proxy, and the one-click test verifies it instantly. Paid channels (Twilio Voice, Tencent Cloud SMS, WeChat Mini Program subscription, etc.) can set `daily_budget_events` to cap daily sends; once reached, sends are skipped and audited for the day.
 

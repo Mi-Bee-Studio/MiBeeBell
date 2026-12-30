@@ -30,7 +30,7 @@ describe('channelSchemas required keys match backend factories', () => {
     apprise_api: ['url'], // key optional: subscription deliveries override it
     dingtalk_app: ['app_key', 'secret', 'agent_id'], // to_user optional: subscription deliveries override it
     feishu_app: ['app_id', 'secret'], // receive_id optional: subscription deliveries override it
-    clawbot: ['app_id', 'secret'], // openid optional: subscription deliveries override it
+    clawbot: ['bot_token'], // openid optional: subscription deliveries override it
     sms_tencent: ['secret_id', 'secret_key', 'sdk_app_id', 'sign_name', 'template_id'], // to optional: subscription deliveries override it
     wechat_mp: ['appid', 'secret', 'template_id', 'data'], // touser optional: subscription deliveries override it
     twilio_voice: ['account_sid', 'auth_token', 'from'], // to optional: subscription deliveries override it

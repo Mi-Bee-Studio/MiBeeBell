@@ -24,15 +24,25 @@ All notable changes to this project are documented here. The format follows
   `[<dedup_key>]` issues, recoveries comment + close the matching one), and the
   experimental `clawbot`.
 - **Experimental `clawbot` channel** (research 2026-12, the ClawBot/iLink
-  reply-context model): the only channel that cannot cold-start — the platform
-  lets a bot reply only inside a window the user opens by messaging it first
-  (24h, ~10 replies per inbound). The stateful half lives in the core: the
-  `internal/clawpoll` runner polls each enabled bot inbound stream and
-  persists reply contexts into the new `claw_sessions` table (migration 018,
-  sqlite+postgres); the adapter stays stateless (consume one quota slot, send,
-  refund on failure) through the injected `SetClawSessions` store — the same
-  pattern as the SMTP quota limiter. Private chat only, single binding per
-  bot; pair it with a real delivery channel.
+  reply-context model): rewritten against the real iLink bot protocol. The
+  only channel that cannot cold-start — the platform lets a bot reply only
+  inside a window the user opens by messaging it first (24h, ~10 replies per
+  inbound). The stateful half lives in the core: the `internal/clawpoll`
+  runner saves the per-bot `getupdates` cursor into `claw_cursors` (migration
+  019, sqlite+postgres), persists reply contexts into `claw_sessions`
+  (migration 018) and pauses a bot for one hour on the iLink `-14` account
+  pause; the adapter stays stateless (consume one quota slot, send, refund on
+  failure) through the injected `SetClawSessions` store — the same pattern as
+  the SMTP quota limiter. Private text chat only, single binding per bot;
+  pair it with a real delivery channel.
+- **QR-code channel onboarding** (`clawbot` / `qqbot`): server-driven scan-to-bind
+  flows with `/api/v1/channels/qr/start`, the status snapshot, verification-code
+  submission and cancel endpoints. ClawBot drives iLink QR login (QR refresh,
+  redirect host, verification code, expiry/block caps), QQ official bot creates
+  and polls a bind task and decrypts the AES-256-GCM packaged bot secret.
+  Confirmed credentials are saved automatically (merged into an existing channel
+  when `channel_id` is given) and never appear in API responses; the channels
+  page adds a categorized, searchable type picker plus the QR modal.
 - **Per-channel daily budget** (the `daily_budget_events` config key, now
   implemented): channels trip at N delivered events per local day — the
   dispatcher counts distinct sent notifications from the deliveries ledger,

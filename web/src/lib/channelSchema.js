@@ -216,7 +216,7 @@ export const channelSchemas = {
   qqbot: {
     icon: 'message',
     label: { zh: 'QQ 官方机器人', en: 'QQ official bot' },
-    desc: { zh: '主动推送至 QQ 群聊/单聊（目标是 openid，非 QQ 号）', en: 'Active push to QQ group chats / single chats (openids, not QQ numbers)' },
+    desc: { zh: '主动推送至 QQ 群聊/单聊（目标是 openid，非 QQ 号）；支持扫码快速获取凭据', en: 'Active push to QQ group chats / single chats (openids, not QQ numbers); supports QR scan to obtain credentials' },
     fields: [
       { key: 'app_id', type: 'text', required: true, label: { zh: 'AppID', en: 'AppID' }, placeholder: '102345678' },
       { key: 'secret', type: 'secret', required: true, label: { zh: 'AppSecret', en: 'AppSecret' } },
@@ -309,13 +309,14 @@ export const channelSchemas = {
   },
   clawbot: {
     icon: 'bell',
-    label: { zh: 'ClawBot（实验性）', en: 'ClawBot (experimental)' },
-    desc: { zh: '⚠️ 实验性：微信 ClawBot 会话通道——24h 回复窗口内可发，不能无人值守冷启动；用户先给机器人发消息激活', en: '⚠️ Experimental WeChat ClawBot session channel: replies only inside the 24h window a user opens; cannot cold-start unattended' },
+    label: { zh: 'ClawBot（微信 · 实验性）', en: 'ClawBot (WeChat · experimental)' },
+    desc: { zh: '微信 ClawBot（iLink 协议）：支持微信扫码绑定，仅能在用户先发消息打开的回复窗口内回复，不能无人值守冷启动', en: 'WeChat ClawBot (iLink protocol): scan with WeChat to bind; replies only inside a window a user opens by messaging the bot first — not unattended cold-start' },
     fields: [
-      { key: 'app_id', type: 'text', required: true, label: { zh: 'AppID', en: 'AppID' } },
-      { key: 'secret', type: 'secret', required: true, label: { zh: 'AppSecret', en: 'AppSecret' } },
-      { key: 'openid', type: 'text', subLabel: { zh: 'OpenID', en: 'OpenID' }, label: { zh: '用户 OpenID', en: 'User openid' }, placeholder: '用户给机器人发消息后由核心轮询器登记' },
-      { key: 'api_base', type: 'url', label: { zh: 'API 地址（可选，默认官方）', en: 'API base (optional)' } },
+      { key: 'bot_token', type: 'secret', required: true, label: { zh: 'Bot Token（扫码自动填入，可手动填写）', en: 'Bot token (auto-filled by QR, or paste manually)' } },
+      { key: 'openid', type: 'text', subLabel: { zh: '用户 ID', en: 'User ID' }, label: { zh: '用户 ID（from_user_id）', en: 'User ID (from_user_id)' }, placeholder: '给对方发消息后由核心轮询器登记' },
+      { key: 'baseurl', type: 'url', label: { zh: '业务 API 地址（可选，默认官方）', en: 'Business API base (optional, default official)' }, placeholder: 'https://ilinkai.weixin.qq.com' },
+      { key: 'ilink_bot_id', type: 'text', label: { zh: 'Bot 账号 ID（扫码自动填入）', en: 'Bot account ID (auto-filled by QR)' } },
+      { key: 'ilink_user_id', type: 'text', label: { zh: '扫码用户 ID（扫码自动填入）', en: 'Scanner user ID (auto-filled by QR)' } },
       { key: 'session_ttl_hours', type: 'text', label: { zh: '回复窗口小时数（可选，默认 24，1-168）', en: 'Reply window hours (optional, default 24, 1-168)' } },
       { key: 'proxy', type: 'url', label: { zh: '出站代理（可选）', en: 'Outbound proxy (optional)' } },
     ],

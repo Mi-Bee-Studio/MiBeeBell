@@ -7,6 +7,8 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, resolve } from 'node:path';
 import { describe, it, expect } from 'vitest';
+import { channelSchemas } from './channelSchema.js';
+import { t } from './i18n.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const src = (p) => readFileSync(resolve(here, '..', p), 'utf8');
@@ -75,5 +77,54 @@ describe('UI regression guards', () => {
     expect(text).toContain('gateLabel');
     expect(text).toContain('recipientLabel');
     expect(text).not.toContain("? 'pending'");
+  });
+
+  it('channel type picker groups by category with search', () => {
+    const text = src('pages/Channels.svelte');
+    expect(text).toContain('groupChannels');
+    expect(text).toContain('pickTypeSearch');
+    expect(text).toContain('pickTypeNoMatch');
+    expect(text).toContain('pickQuery');
+  });
+
+  it('clawbot/qqbot forms wire QR connect to the QR API contract', () => {
+    const text = src('pages/Channels.svelte');
+    expect(text).toContain('api.startChannelQR');
+    expect(text).toContain('api.getChannelQR');
+    expect(text).toContain('api.verifyChannelQR');
+    expect(text).toContain('api.cancelChannelQR');
+    expect(text).toContain('qr_image');
+    expect(text).toContain('qrConnectWechat');
+    expect(text).toContain('qrConnectQQ');
+    expect(text).toContain('need_verifycode');
+    const apiText = src('lib/api.js');
+    expect(apiText).toContain("'/channels/qr/start'");
+    expect(apiText).toContain('/channels/qr/${encodeURIComponent(id)}');
+    expect(apiText).toContain('/verify');
+  });
+
+  it('ClawBot schema uses iLink fields with only bot_token required', () => {
+    const req = channelSchemas.clawbot.fields.filter((f) => f.required).map((f) => f.key);
+    expect(req).toEqual(['bot_token']);
+    const keys = channelSchemas.clawbot.fields.map((f) => f.key);
+    for (const k of ['bot_token', 'openid', 'baseurl', 'ilink_bot_id', 'ilink_user_id', 'session_ttl_hours', 'proxy']) {
+      expect(keys, k).toContain(k);
+    }
+    expect(keys).not.toContain('app_id');
+    expect(keys).not.toContain('secret');
+  });
+
+  it('QR connect and picker copy exists in both locales', () => {
+    for (const key of [
+      'pickTypeSearch', 'pickTypeNoMatch', 'chCatIm', 'chCatEnterprise', 'chCatPush', 'chCatPhone',
+      'chCatEmail', 'chCatIncident', 'chCatIntegration', 'qrConnectWechat', 'qrConnectQQ', 'qrFlowHint',
+      'qrTitleWechat', 'qrTitleQQ', 'qrHintWechat', 'qrHintQQ', 'qrStatusWait', 'qrStatusScaned',
+      'qrStatusNeedCode', 'qrStatusConfirmed', 'qrStatusExpired', 'qrStatusBlocked', 'qrStatusError',
+      'qrStatusCancelled', 'qrCodePlaceholder', 'qrSubmitCode', 'qrRefresh', 'qrNeedName', 'qrConfirmed',
+      'qrStartFailed', 'qrLoading',
+    ]) {
+      expect(t('zh-CN', key), `zh ${key}`).not.toBe(key);
+      expect(t('en-US', key), `en ${key}`).not.toBe(key);
+    }
   });
 });

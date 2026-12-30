@@ -3,7 +3,9 @@
   import { t } from '../lib/i18n.js';
   import { toast } from '../lib/toast.js';
   import { channelSchemas, schemaFor, fieldLabel } from '../lib/channelSchema.js';
+  import { groupChannels } from '../lib/channelCatalog.js';
   import { channelSnapshot } from '../lib/editSnap.js';
+  import { onDestroy } from 'svelte';
   import Modal from '../components/Modal.svelte';
   import ConfirmDialog from '../components/ConfirmDialog.svelte';
   import EmptyState from '../components/EmptyState.svelte';
@@ -21,6 +23,11 @@
   let saving = $state(false);
   let testing = $state('');      // channel name being tested
   let testResult = $state({});   // name -> 'ok' | 'fail:msg'
+  let pickQuery = $state('');    // type-picker search box
+  let pickGroups = $derived(groupChannels(channelSchemas, pickQuery));
+  let qr = $state(null);         // active QR connect session (clawbot / qqbot)
+  let qrStarting = $state(false);
+  let qrTimer = null;
   // Universal URL import/export (#129): Apprise/Shoutrrr/bell:// → channels.
   let importOpen = $state(false);
   let importText = $state('');
@@ -63,7 +70,150 @@
     } catch (e) { toast.bad(e.friendly || e.message); }
   }
 
-  const TYPES = Object.keys(channelSchemas);
+  const QR_POLL_MS = 1500;
+  const QR_ACTIVE = new Set(['wait', 'scaned', 'need_verifycode']);
+  const QR_STATUS_KEYS = {
+    wait: 'qrStatusWait',
+    scaned: 'qrStatusScaned',
+    need_verifycode: 'qrStatusNeedCode',
+    confirmed: 'qrStatusConfirmed',
+    expired: 'qrStatusExpired',
+    blocked: 'qrStatusBlocked',
+    error: 'qrStatusError',
+    cancelled: 'qrStatusCancelled',
+  };
+
+  function qrStatusKey(status) { return QR_STATUS_KEYS[status] || 'qrStatusWait'; }
+  function qrSupportsType(type) { return type === 'clawbot' || type === 'qqbot'; }
+  function qrTitleKey(type) { return type === 'clawbot' ? 'qrTitleWechat' : 'qrTitleQQ'; }
+  function qrHintKey(type) { return type === 'clawbot' ? 'qrHintWechat' : 'qrHintQQ'; }
+  function qrConnectKey(type) { return type === 'clawbot' ? 'qrConnectWechat' : 'qrConnectQQ'; }
+
+  function stopQrPoll() {
+    if (qrTimer !== null) {
+      clearTimeout(qrTimer);
+      qrTimer = null;
+    }
+  }
+
+  function openPicker() {
+    pickQuery = '';
+    picking = true;
+  }
+
+  async function startQr() {
+    if (!editing || !qrSupportsType(editing.Type)) return;
+    if (!editing.ID && !editing.Name.trim()) {
+      toast.bad(t(lang, 'qrNeedName'));
+      return;
+    }
+    const type = editing.Type;
+    const prevSid = qr?.sessionId;
+    stopQrPoll();
+    if (prevSid && qr?.status !== 'confirmed') api.cancelChannelQR(prevSid).catch(() => {});
+    qrStarting = true;
+    try {
+      const res = await api.startChannelQR({
+        type,
+        channel_id: editing.ID || undefined,
+        name: editing.Name.trim() || undefined,
+      });
+      qr = {
+        sessionId: res.session_id,
+        type: res.type || type,
+        status: res.status || 'wait',
+        qr_image: res.qr_image || '',
+        qr_text: res.qr_text || '',
+        message: res.message || '',
+        code: '',
+        busy: false,
+        error: '',
+      };
+      startQrPoll(qr.sessionId);
+    } catch (e) {
+      toast.bad(`${t(lang, 'qrStartFailed')}: ${e.friendly || e.message}`);
+    } finally {
+      qrStarting = false;
+    }
+  }
+
+  function startQrPoll(sessionId) {
+    stopQrPoll();
+    const tick = async () => {
+      qrTimer = null;
+      if (!qr || qr.sessionId !== sessionId) return;
+      try {
+        const res = await api.getChannelQR(sessionId);
+        if (!qr || qr.sessionId !== sessionId) return;
+        qr.status = res.status || qr.status;
+        if (res.qr_image !== undefined) qr.qr_image = res.qr_image || '';
+        if (res.qr_text !== undefined) qr.qr_text = res.qr_text || '';
+        qr.message = res.message || '';
+        qr.error = '';
+        if (qr.status === 'confirmed') {
+          await handleQrConfirmed(sessionId);
+          return;
+        }
+        if (!QR_ACTIVE.has(qr.status)) return;
+      } catch (e) {
+        if (!qr || qr.sessionId !== sessionId) return;
+        stopQrPoll();
+        qr.status = 'error';
+        qr.error = e.friendly || e.message || String(e);
+        qr.message = qr.error;
+        return;
+      }
+      if (qr && qr.sessionId === sessionId) qrTimer = setTimeout(tick, QR_POLL_MS);
+    };
+    qrTimer = setTimeout(tick, QR_POLL_MS);
+  }
+
+  async function handleQrConfirmed(sessionId) {
+    stopQrPoll();
+    if (qr && qr.sessionId === sessionId) qr = null;
+    editing = null;
+    toast.ok(t(lang, 'qrConfirmed'));
+    await load();
+  }
+
+  function closeQr() {
+    stopQrPoll();
+    const sid = qr?.sessionId;
+    const status = qr?.status;
+    qr = null;
+    if (sid && status !== 'confirmed') api.cancelChannelQR(sid).catch(() => {});
+  }
+
+  function closeEdit() {
+    if (qr) closeQr();
+    editing = null;
+  }
+
+  async function submitQrCode() {
+    if (!qr || qr.busy) return;
+    const code = String(qr.code || '').trim();
+    if (!code) return;
+    const sessionId = qr.sessionId;
+    qr.busy = true;
+    qr.error = '';
+    try {
+      await api.verifyChannelQR(sessionId, code);
+      if (!qr || qr.sessionId !== sessionId) return;
+      qr.code = '';
+      qr.busy = false;
+    } catch (e) {
+      if (!qr || qr.sessionId !== sessionId) return;
+      qr.busy = false;
+      qr.error = e.friendly || e.message || String(e);
+      toast.bad(qr.error);
+    }
+  }
+
+  onDestroy(() => {
+    stopQrPoll();
+    const sid = qr?.sessionId;
+    if (sid && qr?.status !== 'confirmed') api.cancelChannelQR(sid).catch(() => {});
+  });
 
   async function load() {
     try {
@@ -236,7 +386,7 @@
   <div class="row" style="gap:8px">
     <button onclick={exportUrls} title={t(lang, 'channelExportTitle')}><Icon name="link" size={14} /> {t(lang, 'channelExport')}</button>
     <button onclick={() => (importOpen = true)}><Icon name="inbox" size={14} /> {t(lang, 'channelImport')}</button>
-    <button class="primary" onclick={() => (picking = true)}><Icon name="plus" size={14} /> {t(lang, 'newChannel')}</button>
+    <button class="primary" onclick={openPicker}><Icon name="plus" size={14} /> {t(lang, 'newChannel')}</button>
   </div>
 </div>
 
@@ -251,7 +401,7 @@
 {:else if channels.length === 0}
   <EmptyState art="antenna" title={t(lang, 'emptyChannelTitle')} desc={t(lang, 'emptyChannelDesc')}>
     {#snippet action()}
-      <button class="primary" onclick={() => (picking = true)}>{t(lang, 'newChannel')}</button>
+      <button class="primary" onclick={openPicker}>{t(lang, 'newChannel')}</button>
     {/snippet}
   </EmptyState>
 {:else}
@@ -335,22 +485,35 @@
 {/if}
 
 {#if picking}
-  <Modal title={t(lang, 'pickType')} onclose={() => (picking = false)}>
-    <div class="grid2" style="margin-top:8px">
-      {#each TYPES as ty}
-        {@const meta = channelSchemas[ty]}
-        <button class="item-card" style="text-align:left;cursor:pointer" onclick={() => startNew(ty)}>
-          <div class="head">
-            <div class="ico"><Icon name={meta.icon} size={18} /></div>
-            <div class="ttl">
-              <div class="nm">{lang === 'en-US' ? meta.label.en : meta.label.zh}</div>
-              <div class="ty mono">{ty}</div>
-            </div>
+  <Modal title={t(lang, 'pickType')} onclose={() => { picking = false; pickQuery = ''; }} wide>
+    <input type="search" bind:value={pickQuery} placeholder={t(lang, 'pickTypeSearch')} aria-label={t(lang, 'pickTypeSearch')} style="margin-top:4px" />
+    {#if pickGroups.length === 0}
+      <p class="hint" style="margin-top:14px">{t(lang, 'pickTypeNoMatch')}</p>
+    {:else}
+      {#each pickGroups as cat (cat.id)}
+        <div style="margin-top:14px">
+          <div class="row" style="justify-content:space-between;margin-bottom:8px">
+            <span style="font-weight:700;font-size:13px">{cat.label[lang === 'en-US' ? 'en' : 'zh']}</span>
+            <span class="muted" style="font-size:12px">{cat.items.length}</span>
           </div>
-          <div class="muted" style="font-size:12px">{lang === 'en-US' ? meta.desc.en : meta.desc.zh}</div>
-        </button>
+          <div class="grid2">
+            {#each cat.items as item (item.type)}
+              {@const meta = item.schema}
+              <button class="item-card" style="text-align:left;cursor:pointer" onclick={() => startNew(item.type)}>
+                <div class="head">
+                  <div class="ico"><Icon name={meta.icon} size={18} /></div>
+                  <div class="ttl">
+                    <div class="nm">{lang === 'en-US' ? meta.label.en : meta.label.zh}</div>
+                    <div class="ty mono">{item.type}</div>
+                  </div>
+                </div>
+                <div class="muted" style="font-size:12px">{lang === 'en-US' ? meta.desc.en : meta.desc.zh}</div>
+              </button>
+            {/each}
+          </div>
+        </div>
       {/each}
-    </div>
+    {/if}
   </Modal>
 {/if}
 
@@ -365,7 +528,7 @@
 {/if}
 
 {#if editing}
-  <Modal title={editing.ID ? `#${editing.ID} · ${editing.Name}` : `${t(lang, 'newChannel')} · ${typeMeta(editing.Type).label[lang === 'en-US' ? 'en' : 'zh']}`} onclose={() => (editing = null)} dirty={isDirty} {lang}>
+  <Modal title={editing.ID ? `#${editing.ID} · ${editing.Name}` : `${t(lang, 'newChannel')} · ${typeMeta(editing.Type).label[lang === 'en-US' ? 'en' : 'zh']}`} onclose={closeEdit} dirty={isDirty} {lang}>
     <label class="lbl" for="lf1">{t(lang, 'channelName')}<span class="req">*</span></label>
     <input id="lf1" bind:value={editing.Name} placeholder="wecom-ops" />
     {#if (schemaFor(editing.Type)?.fields ?? []).some((f) => f.subLabel)}
@@ -375,6 +538,15 @@
         <option value="template">{t(lang, 'channelModeTemplate')}</option>
       </select>
       <p class="hint">{t(lang, editing.Mode === 'template' ? 'channelModeTemplateHint' : 'channelModeBroadcastHint')}</p>
+    {/if}
+
+    {#if !editing.jsonMode && qrSupportsType(editing.Type)}
+      <div style="margin-top:12px;padding:10px 12px;border:1px solid var(--border);border-radius:8px;background:var(--bg-raised);display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+        <button type="button" class="sm" onclick={startQr} disabled={qrStarting}>
+          <Icon name="bot" size={13} /> {qrStarting ? t(lang, 'qrLoading') : t(lang, qrConnectKey(editing.Type))}
+        </button>
+        <span class="hint" style="margin:0">{t(lang, 'qrFlowHint')}</span>
+      </div>
     {/if}
 
     {#if !editing.jsonMode}
@@ -420,5 +592,41 @@
       <button onclick={close}>{t(lang, 'cancel')}</button>
       <button class="primary" onclick={save} disabled={saving}>{saving ? t(lang, 'loading') : t(lang, 'save')}</button>
     {/snippet}
+  </Modal>
+{/if}
+
+{#if qr}
+  <Modal title={t(lang, qrTitleKey(qr.type))} onclose={closeQr} {lang}>
+    <p class="hint">{t(lang, qrHintKey(qr.type))}</p>
+    {#if qr.qr_image}
+      <div style="display:flex;justify-content:center;margin:12px 0">
+        <img src={qr.qr_image} alt="QR" width="220" height="220" style="width:220px;height:220px;object-fit:contain;border-radius:8px;background:#fff;padding:6px" />
+      </div>
+    {:else if QR_ACTIVE.has(qr.status)}
+      <div class="row" style="justify-content:center;margin:16px 0">
+        <span class="spin"></span><span class="muted">{t(lang, 'qrLoading')}</span>
+      </div>
+    {/if}
+    {#if qr.qr_text}
+      <p class="hint mono" style="word-break:break-all">{qr.qr_text}</p>
+    {/if}
+    <p style="margin:10px 0 0;font-weight:600">{t(lang, qrStatusKey(qr.status))}</p>
+    {#if qr.message && (qr.status === 'error' || qr.status === 'blocked')}
+      <p class="hint" style="color:var(--bad);word-break:break-word">{qr.message}</p>
+    {/if}
+    {#if qr.status === 'need_verifycode'}
+      <div class="row" style="margin-top:10px;align-items:stretch">
+        <input style="flex:1;min-width:140px" bind:value={qr.code} placeholder={t(lang, 'qrCodePlaceholder')} aria-label={t(lang, 'qrCodePlaceholder')} inputmode="numeric" autocomplete="one-time-code" />
+        <button class="primary" onclick={submitQrCode} disabled={qr.busy}>{qr.busy ? t(lang, 'loading') : t(lang, 'qrSubmitCode')}</button>
+      </div>
+      {#if qr.error}<p class="hint" style="color:var(--bad)">{qr.error}</p>{/if}
+    {/if}
+    {#if qr.status === 'expired' || qr.status === 'blocked' || qr.status === 'error'}
+      <div class="row" style="margin-top:12px">
+        <button onclick={startQr} disabled={qrStarting}>
+          <Icon name="refresh" size={12} /> {qrStarting ? t(lang, 'qrLoading') : t(lang, 'qrRefresh')}
+        </button>
+      </div>
+    {/if}
   </Modal>
 {/if}

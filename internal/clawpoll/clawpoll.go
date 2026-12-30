@@ -3,12 +3,17 @@
 // channel adapters must not start goroutines or touch the store, so the
 // inbound polling loop lives here (next to channelcheck) and writes fresh
 // reply contexts into the store for the adapter to consume at send time.
+// The iLink getUpdates cursor is persisted per bot identity so restarts do
+// not skip inbound windows, and a -14 account pause suppresses polling for
+// one hour.
 package clawpoll
 
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"log/slog"
+	"sync"
 	"time"
 
 	"github.com/Mi-Bee-Studio/MiBeeBell/internal/channel"
@@ -16,18 +21,22 @@ import (
 )
 
 const (
-	// clawPollTimeout bounds one getupdates call.
-	clawPollTimeout = 10 * time.Second
+	// clawPollTimeout bounds one getupdates long-poll call.
+	clawPollTimeout = 45 * time.Second
 	// clawStaleAfter prunes sessions idle past a week (hygiene: the 24h
 	// reply window rejects them long before this).
 	clawStaleAfter = 7 * 24 * time.Hour
+	// clawPauseDuration is the iLink -14 account pause window.
+	clawPauseDuration = time.Hour
 )
 
 // Runner sweeps every enabled clawbot channel row on a fixed tick.
 type Runner struct {
-	db    *store.DB
-	log   *slog.Logger
-	clock func() time.Time
+	db     *store.DB
+	log    *slog.Logger
+	clock  func() time.Time
+	mu     sync.Mutex
+	paused map[string]time.Time // bot id -> paused until
 }
 
 // NewRunner wires the session poll loop.
@@ -35,7 +44,7 @@ func NewRunner(db *store.DB, log *slog.Logger) *Runner {
 	if log == nil {
 		log = slog.Default()
 	}
-	return &Runner{db: db, log: log, clock: time.Now}
+	return &Runner{db: db, log: log, clock: time.Now, paused: map[string]time.Time{}}
 }
 
 // WithClock injects a deterministic clock (tests).
@@ -60,9 +69,29 @@ func (r *Runner) Run(ctx context.Context, every time.Duration) {
 	}
 }
 
+func (r *Runner) isPaused(botID string, now time.Time) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	until, ok := r.paused[botID]
+	if !ok {
+		return false
+	}
+	if !now.Before(until) {
+		delete(r.paused, botID)
+		return false
+	}
+	return true
+}
+
+func (r *Runner) pause(botID string, now time.Time) {
+	r.mu.Lock()
+	r.paused[botID] = now.Add(clawPauseDuration)
+	r.mu.Unlock()
+}
+
 // SweepOnce polls each enabled clawbot channel's inbound stream once and
-// persists any fresh reply contexts. Per-channel errors are logged and
-// never abort the sweep; stale sessions are pruned at the end.
+// persists any fresh reply contexts and cursor updates. Per-channel errors
+// are logged and never abort the sweep; stale sessions are pruned at the end.
 func (r *Runner) SweepOnce(ctx context.Context) error {
 	rows, err := r.db.ListChannels(ctx)
 	if err != nil {
@@ -85,12 +114,32 @@ func (r *Runner) SweepOnce(ctx context.Context) error {
 			r.log.Warn("clawbot poller build failed", "channel", row.Name, "err", err)
 			continue
 		}
+		botID := p.BotID()
+		if r.isPaused(botID, now) {
+			continue
+		}
+		cursor, err := r.db.GetClawCursor(ctx, botID)
+		if err != nil {
+			r.log.Warn("clawbot cursor read failed", "channel", row.Name, "err", err)
+			continue
+		}
+		p.SetCursor(cursor)
 		pctx, cancel := context.WithTimeout(ctx, clawPollTimeout)
 		inbound, err := p.PollInbound(pctx)
 		cancel()
 		if err != nil {
+			if errors.Is(err, channel.ErrClawSessionPaused) {
+				r.pause(botID, now)
+				r.log.Warn("clawbot account session paused for 1h (-14)", "channel", row.Name)
+				continue
+			}
 			r.log.Warn("clawbot getupdates failed", "channel", row.Name, "err", err)
 			continue
+		}
+		if next := p.Cursor(); next != "" && next != cursor {
+			if err := r.db.SetClawCursor(ctx, botID, next); err != nil {
+				r.log.Warn("clawbot cursor persist failed", "channel", row.Name, "err", err)
+			}
 		}
 		for _, ev := range inbound {
 			quota := ev.QuotaHint
@@ -98,7 +147,7 @@ func (r *Runner) SweepOnce(ctx context.Context) error {
 				quota = channel.ClawDefaultQuota
 			}
 			s := &store.ClawSession{
-				AppID:          p.AppID(),
+				AppID:          botID,
 				OpenID:         ev.OpenID,
 				ContextToken:   ev.ContextToken,
 				QuotaRemaining: quota,
