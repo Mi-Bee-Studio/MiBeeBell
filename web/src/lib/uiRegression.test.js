@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { dirname, resolve } from 'node:path';
 import { describe, it, expect } from 'vitest';
 import { channelSchemas } from './channelSchema.js';
+import { friendlyMessage } from './api.js';
 import { t } from './i18n.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -98,6 +99,41 @@ describe('UI regression guards', () => {
     expect(text).toContain('pickQuery');
   });
 
+  it('channel type picker categories fold/unfold, and search auto-expands matches', () => {
+    const text = src('pages/Channels.svelte');
+    expect(text).toContain('expandedCats');
+    expect(text).toContain('toggleCat');
+    expect(text).toContain('toggleAllCats');
+    expect(text).toContain('aria-expanded={open}');
+    expect(text).toContain('pickTypeExpandAll');
+    expect(text).toContain('pickTypeCollapseAll');
+    expect(text).toMatch(/searching\s*\|\|\s*!!expandedCats\[/);
+    const css = src('app.css');
+    expect(css).toContain('.cat-toggle');
+  });
+
+  it('ClawBot no-session send errors tell the user to message the bot first', () => {
+    const raw = 'http 400: clawbot: no reply session for this openid -- the user must message the bot first (24h window)';
+    const zh = friendlyMessage({ status: 502, message: raw }, 'zh-CN');
+    expect(zh).toContain('发一条消息');
+    expect(zh).not.toContain('稍后重试');
+    const en = friendlyMessage({ status: 502, message: raw }, 'en-US');
+    expect(en.toLowerCase()).toContain('message the bot');
+    const expired = friendlyMessage({ status: 502, message: 'http 400: clawbot: reply window expired at 2026-12-29T00:00:00Z -- the user must message the bot again' }, 'zh-CN');
+    expect(expired).toContain('发一条消息');
+    const quota = friendlyMessage({ status: 502, message: 'http 400: clawbot: reply quota exhausted -- each inbound message grants about 10 replies' }, 'zh-CN');
+    expect(quota).toContain('发一条消息');
+  });
+
+  it('ClawBot QR success tells the user to message the bot first', () => {
+    const text = src('pages/Channels.svelte');
+    expect(text).toContain('qrConfirmedClawHint');
+    expect(t('zh-CN', 'qrConfirmedClawHint')).toContain('发一条消息');
+    expect(t('en-US', 'qrConfirmedClawHint').toLowerCase()).toContain('message');
+    expect(t('zh-CN', 'qrHintWechat')).toContain('发一条消息');
+    expect(t('en-US', 'qrHintWechat').toLowerCase()).toContain('message');
+  });
+
   it('clawbot/qqbot forms wire QR connect to the QR API contract', () => {
     const text = src('pages/Channels.svelte');
     expect(text).toContain('api.startChannelQR');
@@ -132,7 +168,7 @@ describe('UI regression guards', () => {
       'qrTitleWechat', 'qrTitleQQ', 'qrHintWechat', 'qrHintQQ', 'qrStatusWait', 'qrStatusScaned',
       'qrStatusNeedCode', 'qrStatusConfirmed', 'qrStatusExpired', 'qrStatusBlocked', 'qrStatusError',
       'qrStatusCancelled', 'qrCodePlaceholder', 'qrSubmitCode', 'qrRefresh', 'qrNeedName', 'qrConfirmed',
-      'qrStartFailed', 'qrLoading',
+      'qrConfirmedClawHint', 'qrStartFailed', 'qrLoading', 'pickTypeExpandAll', 'pickTypeCollapseAll',
     ]) {
       expect(t('zh-CN', key), `zh ${key}`).not.toBe(key);
       expect(t('en-US', key), `en ${key}`).not.toBe(key);

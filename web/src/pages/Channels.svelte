@@ -24,7 +24,10 @@
   let testing = $state('');      // channel name being tested
   let testResult = $state({});   // name -> 'ok' | 'fail:msg'
   let pickQuery = $state('');    // type-picker search box
+  let expandedCats = $state({}); // picker category id -> true when expanded (collapsed by default)
   let pickGroups = $derived(groupChannels(channelSchemas, pickQuery));
+  let searching = $derived(pickQuery.trim() !== '');
+  let allCatsExpanded = $derived(pickGroups.length > 0 && pickGroups.every((cat) => !!expandedCats[cat.id]));
   let qr = $state(null);         // active QR connect session (clawbot / qqbot)
   let qrStarting = $state(false);
   let qrTimer = null;
@@ -96,8 +99,23 @@
     }
   }
 
+  function toggleCat(id) {
+    expandedCats = { ...expandedCats, [id]: !expandedCats[id] };
+  }
+
+  function toggleAllCats() {
+    if (allCatsExpanded) {
+      expandedCats = {};
+      return;
+    }
+    const next = {};
+    for (const cat of pickGroups) next[cat.id] = true;
+    expandedCats = next;
+  }
+
   function openPicker() {
     pickQuery = '';
+    expandedCats = {};
     picking = true;
   }
 
@@ -169,10 +187,11 @@
   }
 
   async function handleQrConfirmed(sessionId) {
+    const confirmedType = qr?.type;
     stopQrPoll();
     if (qr && qr.sessionId === sessionId) qr = null;
     editing = null;
-    toast.ok(t(lang, 'qrConfirmed'));
+    toast.ok(t(lang, confirmedType === 'clawbot' ? 'qrConfirmedClawHint' : 'qrConfirmed'));
     await load();
   }
 
@@ -485,32 +504,53 @@
 {/if}
 
 {#if picking}
-  <Modal title={t(lang, 'pickType')} onclose={() => { picking = false; pickQuery = ''; }} wide>
+  <Modal title={t(lang, 'pickType')} onclose={() => { picking = false; pickQuery = ''; expandedCats = {}; }} wide>
     <input type="search" bind:value={pickQuery} placeholder={t(lang, 'pickTypeSearch')} aria-label={t(lang, 'pickTypeSearch')} style="margin-top:4px" />
     {#if pickGroups.length === 0}
       <p class="hint" style="margin-top:14px">{t(lang, 'pickTypeNoMatch')}</p>
     {:else}
+      {#if !searching}
+        <div class="row" style="justify-content:flex-end;margin-top:10px">
+          <button type="button" class="sm ghost" onclick={toggleAllCats}>
+            <Icon name={allCatsExpanded ? 'chevronsUp' : 'chevronDown'} size={13} />
+            {t(lang, allCatsExpanded ? 'pickTypeCollapseAll' : 'pickTypeExpandAll')}
+          </button>
+        </div>
+      {/if}
       {#each pickGroups as cat (cat.id)}
+        {@const open = searching || !!expandedCats[cat.id]}
         <div style="margin-top:14px">
-          <div class="row" style="justify-content:space-between;margin-bottom:8px">
-            <span style="font-weight:700;font-size:13px">{cat.label[lang === 'en-US' ? 'en' : 'zh']}</span>
-            <span class="muted" style="font-size:12px">{cat.items.length}</span>
-          </div>
-          <div class="grid2">
-            {#each cat.items as item (item.type)}
-              {@const meta = item.schema}
-              <button class="item-card" style="text-align:left;cursor:pointer" onclick={() => startNew(item.type)}>
-                <div class="head">
-                  <div class="ico"><Icon name={meta.icon} size={18} /></div>
-                  <div class="ttl">
-                    <div class="nm">{lang === 'en-US' ? meta.label.en : meta.label.zh}</div>
-                    <div class="ty mono">{item.type}</div>
+          {#if searching}
+            <div class="cat-toggle cat-static">
+              <span style="font-weight:700;font-size:13px">{cat.label[lang === 'en-US' ? 'en' : 'zh']}</span>
+              <span class="muted" style="font-size:12px">{cat.items.length}</span>
+            </div>
+          {:else}
+            <button type="button" class="cat-toggle" aria-expanded={open} onclick={() => toggleCat(cat.id)}>
+              <span style="display:inline-flex;align-items:center;gap:8px">
+                <Icon name={open ? 'chevronDown' : 'chevronRight'} size={14} />
+                <span style="font-weight:700;font-size:13px">{cat.label[lang === 'en-US' ? 'en' : 'zh']}</span>
+              </span>
+              <span class="muted" style="font-size:12px">{cat.items.length}</span>
+            </button>
+          {/if}
+          {#if open}
+            <div class="grid2" style="margin-top:8px">
+              {#each cat.items as item (item.type)}
+                {@const meta = item.schema}
+                <button class="item-card" style="text-align:left;cursor:pointer" onclick={() => startNew(item.type)}>
+                  <div class="head">
+                    <div class="ico"><Icon name={meta.icon} size={18} /></div>
+                    <div class="ttl">
+                      <div class="nm">{lang === 'en-US' ? meta.label.en : meta.label.zh}</div>
+                      <div class="ty mono">{item.type}</div>
+                    </div>
                   </div>
-                </div>
-                <div class="muted" style="font-size:12px">{lang === 'en-US' ? meta.desc.en : meta.desc.zh}</div>
-              </button>
-            {/each}
-          </div>
+                  <div class="muted" style="font-size:12px">{lang === 'en-US' ? meta.desc.en : meta.desc.zh}</div>
+                </button>
+              {/each}
+            </div>
+          {/if}
         </div>
       {/each}
     {/if}

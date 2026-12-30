@@ -233,6 +233,10 @@ h1 svg.icon, .brand svg.icon { color: var(--accent); }
 .item-card .head .ttl .nm { font-weight: 700; overflow-wrap: anywhere; }
 .item-card .head .ttl .ty { color: var(--muted); font-size: var(--fs-sm); }
 .item-card .muted { overflow-wrap: anywhere; }
+/* channel type picker category headers (fold/unfold) */
+.cat-toggle { display: flex; width: 100%; justify-content: space-between; align-items: center; gap: 8px; padding: 8px 12px; background: var(--bg-raised); border: 1px solid var(--border); border-radius: var(--radius-sm); text-align: left; }
+button.cat-toggle:hover { border-color: var(--border-strong); }
+.cat-toggle.cat-static { cursor: default; }
 .item-card .body { display: flex; flex-wrap: wrap; gap: 6px; }
 .item-card .foot { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; border-top: 1px solid var(--border); padding-top: 10px; margin-top: 2px; }
 .item-card .foot .right { margin-left: auto; display: flex; flex-wrap: wrap; gap: 6px; }

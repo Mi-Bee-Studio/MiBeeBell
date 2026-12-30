@@ -42,7 +42,12 @@ All notable changes to this project are documented here. The format follows
   and polls a bind task and decrypts the AES-256-GCM packaged bot secret.
   Confirmed credentials are saved automatically (merged into an existing channel
   when `channel_id` is given) and never appear in API responses; the channels
-  page adds a categorized, searchable type picker plus the QR modal.
+  page adds a categorized, searchable, foldable type picker (categories are
+  collapsed by default with an expand/collapse-all control; search
+  auto-expands matching categories) plus the QR modal. ClawBot send errors
+  and the QR success toast explain that the user must message the bot in
+  WeChat first to open the 24h reply window; long descriptions in item cards
+  wrap instead of being clipped by the global button nowrap rule.
 - **Per-channel daily budget** (the `daily_budget_events` config key, now
   implemented): channels trip at N delivered events per local day — the
   dispatcher counts distinct sent notifications from the deliveries ledger,

@@ -141,6 +141,9 @@ func (r *Runner) SweepOnce(ctx context.Context) error {
 				r.log.Warn("clawbot cursor persist failed", "channel", row.Name, "err", err)
 			}
 		}
+		if len(inbound) > 0 {
+			r.log.Info("clawbot inbound received", "channel", row.Name, "count", len(inbound))
+		}
 		for _, ev := range inbound {
 			quota := ev.QuotaHint
 			if quota <= 0 {

@@ -107,7 +107,7 @@ func Register(typeName string, f Factory)
 - **架构（有状态会话层，全部在核心侧）**：`internal/clawpoll` 轮询器按 bot 身份（`ilink_bot_id`，缺省为 token 指纹 `tok-<hash>`）持久化 `getupdates` 游标到 `claw_cursors`（迁移 019，sqlite/postgres 双目录），把入站回复上下文 token 与剩余额度写入 `claw_sessions`（迁移 018）；适配器保持无状态——发送时 `ConsumeClawSession` 原子扣一个额度槽并取回上下文，发送失败 `RefundClawSession` 退还（与 SMTP 配额的 Refund 规则一致）。注入方式与 SMTP 邮箱配额相同：`channel.SetClawSessions(db)`（main 接线）。`getupdates` 返回 `-14`（账号会话暂停）时该 bot 暂停轮询 1 小时。
 - **发送语义**：`sendmessage` 返回 `ret=-2` 或 `errmsg` 含 `prepare failed` → 永久错误（`http 400`，不重试，即使 `ret` 为 0）；`ret=-14` → 永久错误并标记会话暂停；其他非零 `ret` → `http 400`。
 - **平台限制**：仅私聊、不能进群、单 bot 单绑定；入站只采纳私聊纯文本消息（`group_id` 非空、bot 自身回显 `message_type=2`、未完成 `message_state=1`、空 `from_user_id`/`context_token`、无文本项的消息一律跳过）；openid 由扫码确认时的 `ilink_user_id` 写入或由核心按入站消息登记。
-- **错误语义**：无会话/窗口过期/额度耗尽 → 永久错误（`http 400`，不重试），错误信息给出修复动作（"请先给机器人发消息"）。
+- **错误语义**：无会话/窗口过期/额度耗尽 → 永久错误（`http 400`，不重试），错误信息给出修复动作（"请先给机器人发消息"）。扫码绑定成功≠可发送：绑定后需先在微信里给机器人发一条消息打开回复窗口，再点「发送测试」或等待通知投递；此前发送会在界面提示先发消息。
 - **巡检注意**：自动巡检会消耗回复额度；无活会话时渠道会如实显示 degraded——这正是它的真实状态。
 ## 3. 分发器职责（适配器不管的事）
 
