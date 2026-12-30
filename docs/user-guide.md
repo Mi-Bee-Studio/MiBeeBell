@@ -9,7 +9,7 @@ MiBeeBell（蜂铃）是自托管的统一告警通知中心：你的各类系�
 **核心特性一览**：
 
 - **单一入口，多路分发**：通用智能入口 `/hook/<令牌>` 自动识别九种协议（MiBee 信封 / Alertmanager / Grafana / PagerDuty / ntfy-Gotify / Bark / 飞书 / 企微 / 钉钉），按令牌勾选启用，一个收件箱管所有告警；
-- **十六类通知渠道**：IM 机器人（飞书/企微/钉钉/Slack/Discord/Telegram/Line）、推送（Bark/ntfy/PushOver）、邮件、语音短信（Twilio）、工单（PagerDuty/Opsgenie）、企业微信应用、通用 Webhook；
+- **31 类注册通知渠道**：IM 机器人（飞书/企微/钉钉/Slack/Discord/Telegram/Line/QQ 机器人/Matrix）、推送（Bark/ntfy/PushOver/Gotify/Home Assistant）、邮件、语音短信（Twilio 短信与语音/阿里云与腾讯云短信）、企业应用（企微/钉钉/飞书应用、微信小程序订阅）、工单（PagerDuty/Opsgenie/GitHub·GitLab 开单）、通用 Webhook/MQTT 出站/Apprise，以及实验性 ClawBot 与联邦转发；
 - **智能降噪**：持续 N 点确认（L0）、去重、冷却、相似聚合、共因归并、依赖抑制、EWMA 打标——误报风暴到不了你的手机；
 - **通知链路可视化**：实时数据流图，来源 → 路由 → 渠道全链路一眼可辨；
 - **AI 增强（可选）**：内嵌本地分诊模型或云端 LLM，自动给通知附摘要与标签；故障自动熔断，**只增强、不拦截**；
@@ -153,7 +153,7 @@ mibee-bell service uninstall
 
 | 步骤 | 做什么 | 说明 |
 |---|---|---|
-| ① 渠道 | 选类型（IM / 邮件 / App 等 18 种）填关键参数 | 保存后自动发一条测试消息验证连通 |
+| ① 渠道 | 选类型（IM / 邮件 / App 等 31 种）填关键参数 | 保存后自动发一条测试消息验证连通 |
 | ② 规则 | 建一条「全部事件 → 所选渠道」的兜底规则 | 只选渠道和可选的最低严重级别即可；精细化匹配留给「路由规则」页 |
 | ③ 接入 | 内置默认令牌已就绪（mibee） | 一键复制通用接入 URL；也可再建令牌并勾选启用协议，令牌与 URL 只显示一次 |
 | ④ 自检 | 一键发送测试告警 | 走真实的 摄取 → 规则 → 渠道 → 通知中心 链路，SSE 实时确认回流 |
@@ -403,7 +403,7 @@ curl -X POST http://<bell>:9080/hook/<令牌> \
 
 ## 7. 通知渠道与路由规则详解
 
-### 7.1 内置消息渠道（17 类；加上 bell-forward 联邦转发共 18 个注册类型）
+### 7.1 内置消息渠道（30 类，含实验性 ClawBot；加上 bell-forward 联邦转发共 31 个注册类型）
 
 | 分类 | 渠道 | 关键配置 |
 |---|---|---|
@@ -413,15 +413,21 @@ curl -X POST http://<bell>:9080/hook/<令牌> \
 | | Slack / Discord | webhook 地址 |
 | | Telegram | bot token + chat_id |
 | | Line | channel token |
-| 推送 | Bark / ntfy / PushOver | 对应平台的推送凭据 |
+| | QQ 官方机器人 | app_id + secret；群聊 group_openid / 单聊 openid（非 QQ 号） |
+| | Matrix | homeserver + access token + room_id；txnId 幂等 |
+| 推送 | Bark / ntfy / PushOver / Gotify | 对应平台的推送凭据 |
+| | Home Assistant | 长期访问令牌 + service + 目标实体 |
 | 邮件 | SMTP | 主机/端口/账号/收件人；**多邮箱池**：`accounts_json` 配 N 个发信邮箱（每邮箱 时/天/月 限额、群发最小间隔），`per_recipient_per_hour` 限同一收件人频率——详见 [mail-design.md](mail-design.md) |
-| 语音短信 | Twilio | SID + 号码 |
-| | 阿里云短信（插件） | AccessKey + 签名 + 模板（${content} 变量），见 [plugin-dev.md](plugin-dev.md) |
+| 语音短信 | Twilio / Twilio 语音电话 | SID + 号码；语音走 TwiML `<Say>` 播报 |
+| | 阿里云短信（插件）/ 腾讯云短信 | AccessKey 或 TC3 签名 + 签名 + 模板（${content} 变量） |
 | 工单 | PagerDuty / Opsgenie | routing/integration key |
-| 企业应用 | 企业微信应用 | corpid + 应用凭据（走应用消息而非机器人） |
-| 万能 | Webhook | 任意 HTTP 端点 + 可选 HMAC 签名 |
+| | GitHub / GitLab 开单 | 故障自动开单，恢复按 `[<dedup_key>]` 标记搜索并关单 |
+| 企业应用 | 企业微信 / 钉钉 / 飞书应用 | 应用凭据（走应用消息而非机器人）；钉钉/飞书 token 自动刷新重试一次 |
+| | 微信小程序订阅消息 | template_id + data 映射；一次授权一条，按 openid×template_id 记账 |
+| 万能 | Webhook / MQTT 出站 / Apprise 桥接 | 任意 HTTP 端点 + 可选 HMAC 签名；MQTT 一次性 connect→publish→disconnect；Apprise `POST /notify/{key}` |
+| 实验性 | ClawBot（微信会话通道） | 24 小时会话窗口、每条入站约 10 条回复额度，**不可冷启动、不可作为唯一渠道**，详见 [channels.md](channels.md) |
 
-凭证统一加密落库（配置了 `crypto.key` 时 `enc:` 加密存储），API 读取恒回 `***`，编辑时不改动即保留原值。每个渠道可配代理，一键测试即时验证。
+凭证统一加密落库（配置了 `crypto.key` 时 `enc:` 加密存储），API 读取恒回 `***`，编辑时不改动即保留原值。每个渠道可配代理，一键测试即时验证。付费渠道（Twilio 语音、腾讯云短信、微信小程序订阅等）可配 `daily_budget_events` 日预算上限，触顶当天跳过并记审计。
 
 ### 7.2 路由规则字段
 

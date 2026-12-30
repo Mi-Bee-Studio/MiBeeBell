@@ -8,7 +8,7 @@ MiBeeBell is a self-hosted unified alert notification center: your various syste
 **Core features at a glance**:
 
 - **One entry point, multi-channel fan-out**: the universal smart entry `/hook/<token>` auto-detects nine protocols (MiBee envelope / Alertmanager / Grafana / PagerDuty / ntfy-Gotify / Bark / Feishu / WeCom / DingTalk), enabled per token — one inbox for every alert;
-- **Sixteen notification channels**: IM robots (Feishu/WeCom/DingTalk/Slack/Discord/Telegram/Line), push (Bark/ntfy/PushOver), email, voice & SMS (Twilio), ticketing (PagerDuty/Opsgenie), WeCom app, generic webhook;
+- **31 registered notification channels**: IM robots (Feishu/WeCom/DingTalk/Slack/Discord/Telegram/Line/QQ Bot/Matrix), push (Bark/ntfy/PushOver/Gotify/Home Assistant), email, voice & SMS (Twilio SMS and voice / Aliyun and Tencent Cloud SMS), enterprise apps (WeCom/DingTalk/Feishu app, WeChat Mini Program subscription), ticketing (PagerDuty/Opsgenie/GitHub·GitLab issues), generic Webhook/MQTT out/Apprise, plus the experimental ClawBot and federation reporter;
 - **Smart noise reduction**: sustained-N confirmation (L0), dedup, cooldown, similarity aggregation, common-cause grouping, dependency suppression, EWMA tagging — false-alarm storms never reach your phone;
 - **Notification-path visualization**: a live data-flow graph makes the whole Sources → Routing → Channels chain clear at a glance;
 - **AI enhancement (optional)**: an embedded local triage model or a cloud LLM automatically attaches summaries and tags to notifications; failures trip a circuit breaker automatically — **augmentation only, never blocking**;
@@ -154,7 +154,7 @@ After the password is set for the first time, the "**Setup wizard**" opens autom
 
 | Step | What you do | Notes |
 |---|---|---|
-| ① Channel | Pick a type (IM / email / push / SMS — 16 kinds) and fill in the key parameters | A test message is sent automatically after saving to verify connectivity |
+| ① Channel | Pick a type (IM / email / push / SMS — 31 kinds) and fill in the key parameters | A test message is sent automatically after saving to verify connectivity |
 | ② Rule | Create a catch-all "every event → selected channels" rule | Just pick the channels and the optional minimum severity; fine-grained matching is left for the Rules page |
 | ③ Ingest | The built-in default token is ready (mibee) | One-click copy of the universal ingest URL; create more tokens with explicit protocol sets — token and URLs are shown once |
 | ④ Self test | One-click test alert | Runs the real ingest → rules → channels → notification center chain, with the round-trip confirmed live over SSE |
@@ -408,7 +408,7 @@ Settings → AI & budget → turn on "Local decision model". The embedded distil
 
 ## 7. Channels and Routing Rules in Depth
 
-### 7.1 Built-in message channels (17 kinds; 18 registered types including the bell-forward federation reporter)
+### 7.1 Built-in message channels (30 kinds including the experimental ClawBot; 31 registered types including the bell-forward federation reporter)
 
 | Category | Channel | Key configuration |
 |---|---|---|
@@ -418,15 +418,21 @@ Settings → AI & budget → turn on "Local decision model". The embedded distil
 | | Slack / Discord | webhook URL |
 | | Telegram | bot token + chat_id |
 | | Line | channel token |
-| Push | Bark / ntfy / PushOver | server address, topic, token & user key |
+| | QQ Bot | app_id + secret; group group_openid / direct openid (not a QQ number) |
+| | Matrix | homeserver + access token + room_id; idempotent txnId |
+| Push | Bark / ntfy / PushOver / Gotify | credentials for the corresponding service |
+| | Home Assistant | long-lived access token + service + target entity |
 | Email | SMTP | host/port/account/recipients; **mailbox pool**: `accounts_json` with N sender mailboxes (per-mailbox hour/day/month quotas, batch min-interval) and `per_recipient_per_hour` for per-recipient frequency — see [mail-design.md](../en/mail-design.md) |
-| Voice & SMS | Twilio | SID + numbers |
-| | Aliyun SMS (plugin) | AccessKey + sign name + template (${content} variable) — see [plugin-dev.md](../plugin-dev.md) |
+| Voice & SMS | Twilio / Twilio Voice | SID + numbers; voice speaks the title and body via TwiML `<Say>` |
+| | Aliyun SMS (plugin) / Tencent Cloud SMS | AccessKey or TC3 signature + sign name + template (${content} variable) |
 | Ticketing | PagerDuty / Opsgenie | routing/integration key |
-| Enterprise app | WeCom app | corpid + app credentials (app messages instead of a robot) |
-| Universal | Webhook | any HTTP endpoint + optional HMAC signature |
+| | GitHub / GitLab issues | auto-open an issue on failure; recovery searches the `[<dedup_key>]` marker and closes it |
+| Enterprise app | WeCom / DingTalk / Feishu app | app credentials (app messages instead of a robot); DingTalk/Feishu tokens auto-refresh and retry once |
+| | WeChat Mini Program subscription | template_id + data mapping; one authorization per message, tracked by openid×template_id |
+| Universal | Webhook / MQTT out / Apprise bridge | any HTTP endpoint + optional HMAC signature; MQTT connect→publish→disconnect per message; Apprise `POST /notify/{key}` |
+| Experimental | ClawBot (WeChat session channel) | 24-hour session window and ~10 replies per inbound message — **cannot cold-start, never the only channel**; see [channels.md](../en/channels.md) |
 
-Credentials are encrypted at rest uniformly (stored `enc:`-encrypted when `crypto.key` is configured); API reads always return `***`, and leaving a field untouched while editing keeps the stored value. Each channel can have its own proxy, and the one-click test verifies it instantly.
+Credentials are encrypted at rest uniformly (stored `enc:`-encrypted when `crypto.key` is configured); API reads always return `***`, and leaving a field untouched while editing keeps the stored value. Each channel can have its own proxy, and the one-click test verifies it instantly. Paid channels (Twilio Voice, Tencent Cloud SMS, WeChat Mini Program subscription, etc.) can set `daily_budget_events` to cap daily sends; once reached, sends are skipped and audited for the day.
 
 ### 7.2 Routing rule fields
 

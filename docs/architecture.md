@@ -82,7 +82,7 @@ MiBeeBell/
 │   ├── rule/                # 规则匹配（source×type×severity×tags → 渠道组），纯函数
 │   ├── pipeline/            # Processor 链 + 内置闸门与 L0（ewma, simagg, commoncause, dependency, ）——核心，纯函数可表驱动测试
 │   ├── dispatch/            # 分发器：重试退避、令牌桶限速、投递审计、渠道健康探测
-│   ├── channel/             # 渠道插件（18 个注册类型：17 消息渠道 + bell-forward 联邦转发）+ registry.go
+│   ├── channel/             # 渠道插件（31 个注册类型：30 消息渠道含实验性 clawbot + bell-forward 联邦转发）+ registry.go
 │   ├── ai/                  # Analyzer 挂点 + openai_compat provider（L2 配置即用）+ decision.go（L1 远端 laya）+ ai/embedded（L1 内嵌蒸馏学生，编译进二进制）
 │   ├── store/               # database/sql 仓储（modernc sqlite 实现；postgres 预留）+ 迁移执行器
 │   ├── render/              # i18n 模板（go:embed templates/，zh-CN/en-US，severity 映射）
