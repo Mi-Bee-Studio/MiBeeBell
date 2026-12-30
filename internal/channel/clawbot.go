@@ -166,11 +166,17 @@ func clawCommonHeaders() map[string]string {
 // header iLink expects on JSON POST calls (auth and QR code fetches).
 func clawRandomUIN() string {
 	var b [4]byte
-	if _, err := rand.Read(b[:]); err != nil {
-		binary.BigEndian.PutUint32(b[:], uint32(time.Now().UnixNano()))
+	if _, err := rand.Read(b[:]); err == nil {
+		n := binary.BigEndian.Uint32(b[:])
+		return base64.StdEncoding.EncodeToString([]byte(strconv.FormatUint(uint64(n), 10)))
 	}
-	n := binary.BigEndian.Uint32(b[:])
-	return base64.StdEncoding.EncodeToString([]byte(strconv.FormatUint(uint64(n), 10)))
+	// Practically unreachable fallback (crypto/rand failed): a 9-digit tail of
+	// the nanosecond timestamp, which is still a valid decimal uint32.
+	s := strconv.FormatInt(time.Now().UnixNano(), 10)
+	if len(s) > 9 {
+		s = s[len(s)-9:]
+	}
+	return base64.StdEncoding.EncodeToString([]byte(s))
 }
 
 // clawBotHeaders are the authenticated JSON POST headers (bot API + QR fetch

@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"image/png"
 	"net/http"
 	"net/http/httptest"
@@ -192,7 +193,7 @@ func TestManagerCancelStopsFlowAndCleansUp(t *testing.T) {
 
 	eventually(t, time.Second, func() bool {
 		_, err := m.Get(snap.SessionID)
-		return err == ErrNotFound
+		return errors.Is(err, ErrNotFound)
 	}, "terminal session cleanup after TTL")
 }
 
@@ -216,6 +217,6 @@ func TestManagerFlowErrorBecomesErrorStatus(t *testing.T) {
 	assert.Contains(t, failed.Message, "status decode")
 	eventually(t, time.Second, func() bool {
 		_, err := m.Get(snap.SessionID)
-		return err == ErrNotFound
+		return errors.Is(err, ErrNotFound)
 	}, "error session cleanup after TTL")
 }

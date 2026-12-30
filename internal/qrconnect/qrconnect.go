@@ -228,7 +228,9 @@ func (m *Manager) Start(ctx context.Context, req StartRequest) (Snapshot, error)
 		expiresAt: fl.ExpiresAt(),
 		verify:    make(chan string, 1),
 	}
-	fctx, cancel := context.WithTimeout(context.Background(), m.opts.FlowTimeout)
+	// The QR flow outlives the HTTP request but keeps its values; detach
+	// cancellation explicitly and bound it with the session timeout.
+	fctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), m.opts.FlowTimeout)
 	s.cancel = cancel
 	m.mu.Lock()
 	m.sessions[s.id] = s
@@ -383,7 +385,7 @@ func (m *Manager) run(ctx context.Context, s *session, fl flow) {
 	if save == nil {
 		err = errors.New("channel storage is not configured")
 	} else {
-		saveCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		saveCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
 		channelID, channelName, err = save(saveCtx, meta, creds)
 		cancel()
 	}

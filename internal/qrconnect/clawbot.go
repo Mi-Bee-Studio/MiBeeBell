@@ -44,11 +44,17 @@ func clawQRCommonHeaders() map[string]string {
 
 func qrRandomUIN() string {
 	var b [4]byte
-	if _, err := rand.Read(b[:]); err != nil {
-		binary.BigEndian.PutUint32(b[:], uint32(time.Now().UnixNano()))
+	if _, err := rand.Read(b[:]); err == nil {
+		n := binary.BigEndian.Uint32(b[:])
+		return base64.StdEncoding.EncodeToString([]byte(strconv.FormatUint(uint64(n), 10)))
 	}
-	n := binary.BigEndian.Uint32(b[:])
-	return base64.StdEncoding.EncodeToString([]byte(strconv.FormatUint(uint64(n), 10)))
+	// Practically unreachable fallback (crypto/rand failed): a 9-digit tail of
+	// the nanosecond timestamp, which is still a valid decimal uint32.
+	s := strconv.FormatInt(time.Now().UnixNano(), 10)
+	if len(s) > 9 {
+		s = s[len(s)-9:]
+	}
+	return base64.StdEncoding.EncodeToString([]byte(s))
 }
 
 // clawQRPostHeaders are the JSON POST headers used to fetch a QR code:
@@ -176,7 +182,6 @@ func (f *clawQRFlow) Run(ctx context.Context, emit func(Update), verify <-chan s
 			return creds, nil
 		case strings.Contains(st.Status, "need_verifycode"):
 			bad := pendingCode != ""
-			pendingCode = ""
 			msg := ""
 			if bad {
 				msg = "verification code incorrect, try again"
