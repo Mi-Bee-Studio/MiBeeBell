@@ -79,6 +79,17 @@ describe('UI regression guards', () => {
     expect(text).not.toContain("? 'pending'");
   });
 
+  it('item cards wrap long descriptions instead of clipping under button nowrap', () => {
+    // Real-browser acceptance caught the channel type picker cards carrying
+    // the global button white-space: nowrap into their description text, so
+    // long descriptions (ClawBot / QQBot / ...) spilled outside the card.
+    const css = src('app.css');
+    const card = css.match(/\.item-card\s*\{[^}]*\}/)?.[0] || '';
+    expect(card).toContain('white-space: normal');
+    const muted = css.match(/\.item-card\s+\.muted\s*\{[^}]*\}/)?.[0] || '';
+    expect(muted).toContain('overflow-wrap: anywhere');
+  });
+
   it('channel type picker groups by category with search', () => {
     const text = src('pages/Channels.svelte');
     expect(text).toContain('groupChannels');

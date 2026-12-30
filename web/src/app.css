@@ -225,13 +225,14 @@ h1 svg.icon, .brand svg.icon { color: var(--accent); }
 
 /* ── item cards grid (rules / channels) ─────────────────────────── */
 .grid2 { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: var(--sp-3); }
-.item-card { display: flex; flex-direction: column; gap: 10px; background: var(--card); border: 1px solid var(--border); border-radius: var(--radius); padding: 14px 16px; }
+.item-card { display: flex; flex-direction: column; justify-content: flex-start; gap: 10px; background: var(--card); border: 1px solid var(--border); border-radius: var(--radius); padding: 14px 16px; white-space: normal; }
 .item-card.off { opacity: 0.55; }
 .item-card .head { display: flex; align-items: center; gap: 10px; }
 .item-card .head .ico { width: 34px; height: 34px; flex: none; border-radius: 9px; display: grid; place-items: center; font-size: 17px; background: var(--accent-soft); color: var(--accent); }
 .item-card .head .ttl { flex: 1; min-width: 0; }
 .item-card .head .ttl .nm { font-weight: 700; overflow-wrap: anywhere; }
 .item-card .head .ttl .ty { color: var(--muted); font-size: var(--fs-sm); }
+.item-card .muted { overflow-wrap: anywhere; }
 .item-card .body { display: flex; flex-wrap: wrap; gap: 6px; }
 .item-card .foot { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; border-top: 1px solid var(--border); padding-top: 10px; margin-top: 2px; }
 .item-card .foot .right { margin-left: auto; display: flex; flex-wrap: wrap; gap: 6px; }
