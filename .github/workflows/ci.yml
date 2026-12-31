@@ -104,7 +104,8 @@ jobs:
         with:
           go-version-file: go.mod
           cache: true
-      - run: go vet ./...
+      # go vet 已由 lint job 的 golangci-lint（govet linter）全仓覆盖，
+      # 这里重复执行在关键路径上白耗 ~40s，故省略。
       # -race：CI 与本地惯例一致跑竞态（对齐 MiBeeSteward/MiBeeNvr）
       - run: go test -race -timeout 10m ./... -covermode=atomic -coverpkg=./internal/...,./pkg/... -coverprofile=coverage.out
       - name: coverage gate (>=85% total, >=80% critical packages)
@@ -120,6 +121,8 @@ jobs:
           - { goos: linux, goarch: arm, goarm: "6" }
           - { goos: linux, goarch: amd64 }
           - { goos: windows, goarch: amd64 }
+          - { goos: darwin, goarch: amd64 }
+          - { goos: darwin, goarch: arm64 }
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v7
@@ -134,40 +137,37 @@ jobs:
           GOARM: ${{ matrix.goarm }}
         run: go build -o /tmp/mibee-bell-test ./cmd/mibee-bell
 
-  # darwin 托盘构建（#62）：macOS 托盘需要 cgo——在 macos runner 上原生
-  # `-tags darwin_tray` 构建（发版的 darwin 资产仍走 goreleaser 的
+  # darwin 托盘构建（#62）：macOS 托盘需要 cgo——在可靠的 macos-15-intel runner 上
+  # 原生构建 amd64 托盘版并做启动冒烟（发版的 darwin 资产仍走 goreleaser 的
   # CGO_ENABLED=0 headless 路径，托盘版由 owner 决定何时切进 release）。
-  # arm64 原生档顺带冒烟：macos runner 有 GUI 会话，托盘路径能真启动——
-  # 启动存活 + healthz 应答 + SIGTERM 优雅退出码 0。
+  # GitHub 托管 macOS arm64 runner 容量长期紧张，排队超时会拖红 PR/main，故：
+  #   - 无 cgo 的 darwin amd64/arm64 交叉编译在 build 矩阵里每次必跑；
+  #   - 这里用 Apple clang 做 arm64 托盘版 cgo 交叉编译检查（只编译不运行）；
+  #   - arm64 原生启动冒烟改由手动工作流 darwin-arm64-tray.yml 按需执行。
   build-darwin:
-    # Split the two legs across runner pools: macos-15/macos-26 arm64 capacity
-    # is frequently exhausted (queued jobs get cancelled after ~15m). The tray
-    # compile/smoke job runs on PR/main; tag pushes skip it entirely so a
-    # runner-capacity outage cannot block publishing the verified release
-    # artifacts (goreleaser still builds the darwin binaries headless). The
-    # amd64 leg only cross-builds (no tray smoke), so macos-15-intel fits.
     if: github.ref_type != 'tag'
-    runs-on: ${{ matrix.goarch == 'amd64' && 'macos-15-intel' || 'macos-26' }}
+    runs-on: macos-15-intel
     timeout-minutes: 15
-    strategy:
-      matrix:
-        include:
-          - { goarch: arm64, smoke: true }
-          - { goarch: amd64, smoke: false }
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
           cache: true
-      - name: cgo build (-tags darwin_tray)
+      - name: cgo build (-tags darwin_tray, amd64 native)
         env:
           CGO_ENABLED: "1"
           GOOS: darwin
-          GOARCH: ${{ matrix.goarch }}
+          GOARCH: amd64
         run: go build -tags darwin_tray -o /tmp/bell-darwin/mibee-bell ./cmd/mibee-bell
-      - name: "tray smoke (native arch — startup, healthz, graceful TERM)"
-        if: matrix.smoke
+      - name: cgo cross-compile check (-tags darwin_tray, arm64)
+        env:
+          CGO_ENABLED: "1"
+          GOOS: darwin
+          GOARCH: arm64
+          CC: clang -arch arm64
+        run: go build -tags darwin_tray -o /tmp/bell-darwin/mibee-bell-arm64 ./cmd/mibee-bell
+      - name: "tray smoke (native amd64 — startup, healthz, graceful TERM)"
         run: |
           set -e
           mkdir -p /tmp/bell-smoke && cd /tmp/bell-smoke

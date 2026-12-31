@@ -4,6 +4,90 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [semantic versioning](https://semver.org/).
 
+## [0.3.1] — 2026-12-31
+
+### Added
+
+- **13 new notification channels** (v0.3.1 batch): `qqbot` (QQ official bot
+  active push to group/user openids, token cache + permanent/retryable err_code
+  classification), `gotify` (self-hosted push, severity→priority, recovery caps
+  at 3), `home_assistant` (notify service with per-person target), `mqtt_out`
+  (outbound MQTT publish — one-shot connect→publish→disconnect, severity→QoS,
+  closes the LAN loop), `matrix` (txnId idempotent sends), `dingtalk_app` /
+  `feishu_app` (enterprise-app direct-to-member, cached app tokens with
+  refresh-once), `apprise_api` (thin bridge to a user-run Apprise instance —
+  200+ formats without breaking the single-binary rule), `sms_tencent`
+  (TC3-HMAC-SHA256 signed, pure stdlib, no SDK), `wechat_mp` (mini-program
+  subscribe message — one authorization delivers one message, template field
+  mapping with placeholders), `twilio_voice` (TwiML voice calls for the
+  escalation chain), `issue` (GitHub/GitLab auto-filing: faults open
+  `[<dedup_key>]` issues, recoveries comment + close the matching one), and the
+  experimental `clawbot`.
+- **Experimental `clawbot` channel** (research 2026-12, the ClawBot/iLink
+  reply-context model): rewritten against the real iLink bot protocol. The
+  only channel that cannot cold-start — the platform lets a bot reply only
+  inside a window the user opens by messaging it first (24h, ~10 replies per
+  inbound). The stateful half lives in the core: the `internal/clawpoll`
+  runner saves the per-bot `getupdates` cursor into `claw_cursors` (migration
+  019, sqlite+postgres), persists reply contexts into `claw_sessions`
+  (migration 018) and pauses a bot for one hour on the iLink `-14` account
+  pause; the adapter stays stateless (consume one quota slot, send, refund on
+  failure) through the injected `SetClawSessions` store — the same pattern as
+  the SMTP quota limiter. Private text chat only, single binding per bot;
+  pair it with a real delivery channel.
+- **QR-code channel onboarding** (`clawbot` / `qqbot`): server-driven scan-to-bind
+  flows with `/api/v1/channels/qr/start`, the status snapshot, verification-code
+  submission and cancel endpoints. ClawBot drives iLink QR login (QR refresh,
+  redirect host, verification code, expiry/block caps), QQ official bot creates
+  and polls a bind task and decrypts the AES-256-GCM packaged bot secret.
+  Confirmed credentials are saved automatically (merged into an existing channel
+  when `channel_id` is given) and never appear in API responses; the channels
+  page adds a categorized, searchable, foldable type picker (categories are
+  collapsed by default with an expand/collapse-all control; search
+  auto-expands matching categories) plus the QR modal. ClawBot send errors
+  and the QR success toast explain that the user must message the bot in
+  WeChat first to open the 24h reply window; long descriptions in item cards
+  wrap instead of being clipped by the global button nowrap rule.
+- **Per-channel daily budget** (the `daily_budget_events` config key, now
+  implemented): channels trip at N delivered events per local day — the
+  dispatcher counts distinct sent notifications from the deliveries ledger,
+  skips + audits (`skipped:daily_budget`) without blocking other channels, and
+  fails open on ledger errors. UI fields added on the paid channels (twilio,
+  twilio_voice, sms_aliyun, sms_tencent, wechat_mp).
+- All new channels follow the plugin framework (manifest + factory + recipient
+  keys + plugintest conformance); `secret_key` joined the at-rest encryption
+  key list; UI schemas, the interface conformance suite and the bilingual
+  channel docs cover the whole batch.
+- **Channel message polish**: QQ official bot `msg_type=0` content is now
+  plain text (the JSON-wrapped `{"content":...}` envelope was shown literally
+  by QQ); both QQBot and ClawBot separate title and body with a blank line;
+  the manual channel-test message now names the channel/type and timestamp
+  instead of the bare `channel test` line.
+- **Docs & user guide refresh**: new sections for the foldable channel-type
+  picker, QQ/ClawBot QR onboarding and the MiBeeNvr / MiBeeSteward
+  integrations with redacted screenshots; new bilingual MiBeeSteward
+  integration guide; fixed broken English screenshot paths and the
+  MiBeeNvr integration image links.
+
+### Fixed
+
+- **Recovery notifications now carry an AI summary**: `resolved` events reach
+  the `enrich` stage after the silence gate, so recoveries get a human summary
+  of what came back (grounded in the original L0 text below it). A separate
+  `resolved|` cache namespace prevents the firing alert's summary from being
+  served for the all-clear, and AI failure/timeout/budget exhaustion still
+  degrades to the L0 body without changing the original severity.
+- **Overview flow graph panic**: `FlowStats` reused one `rows` variable with
+  a deferred close; when the second query failed (e.g. the dashboard request
+  was canceled mid-load) the deferred close hit a nil `*sql.Rows` and panicked
+  in the HTTP handler. Each query now owns and closes its own rows and returns
+  the error cleanly.
+- **Daily digest quiet days & failure logging**: once the due hour is reached,
+  a quiet yesterday below `min_count` is recorded as handled instead of being
+  re-queried and logged every minute for the rest of the day; a delivery that
+  reached zero channels now logs a warning (and retries) rather than claiming
+  `digest delivered`.
+
 ## [0.3.0] — 2026-12-29
 
 ### Added

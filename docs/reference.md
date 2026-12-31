@@ -6,10 +6,10 @@
 
 | 项 | 事实 |
 |---|---|
-| 当前版本 | v0.3.0（2026-12-29；相对 v0.2.1 含破坏性变更，见 CHANGELOG 与 Release Notes） |
+| 当前版本 | v0.3.1（2026-12-31；相对 v0.3.0 新增 13 个渠道与恢复事件 AI 摘要等，见 CHANGELOG 与 Release Notes） |
 | 许可 | **AGPL-3.0-only**（`LICENSE`；ADR-003/011）；闭源嵌入需版权方书面许可，不是第二套开源许可 |
 | 管理员模型 | 单管理员（ADR-010/015）；多团队按 `source` 分域，跨站用 federation 多实例——不是多租户账号体系 |
-| 渠道类型 | 18 个注册类型 = 17 个消息渠道（含插件试点 `sms_aliyun`）+ `bell-forward` 联邦转发 |
+| 渠道类型 | 31 个注册类型 = 30 个消息渠道 + `bell-forward` 联邦转发（另有历史兼容 `scout` 占位，不在 UI 显示） |
 | 渠道模式 | `broadcast`（默认，收件人必填，可挂规则/升级/日报/巡检）与 `template`（仅按人订阅模板，收件人由订阅覆盖，禁止被规则/升级/日报/巡检引用） |
 | 管道内置链 | 10+ Processor：ewma_tagger → 路由 → silence → persist_filter → dedup → cooldown → simagg → common_cause → dependency_suppress → enrich → dispatch（`http_enrich` 可追加） |
 | AI 边界 | AI 永不闸门（ADR-036 已于 v0.3 废止）：仅注解/重写/关联/自然语言查询辅助 |

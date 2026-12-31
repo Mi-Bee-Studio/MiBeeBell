@@ -41,7 +41,7 @@ flowchart LR
 Key invariants (from ecosystem precedent, see decisions.md ADR-007):
 
 1. **Publishers never block**: MQTT callbacks / webhook handlers only do normalize + non-blocking enqueue; on timeout the event is dropped and counted (`bell_events_dropped_total`).
-2. **Recovery events pass immediately**: a resolved event, once paired, skips cooldown/dedup (it only passes the silence gate) and cancels the matching escalation timer and cooldown deferral ([pipeline.md](pipeline.md) §2.3).
+2. **Recovery events pass immediately**: a resolved event, once paired, skips cooldown/dedup (it only passes the silence gate and the annotate-only `enrich` stage for its recovery summary) and cancels the matching escalation timer and cooldown deferral ([pipeline.md](pipeline.md) §2.3).
 3. **A failure in any pipeline stage ≠ event loss**: pipeline panic recovery falls back to sending straight to the default channel group (degraded to pipeline-less mode, recorded as an audit event).
 
 ## 3. Event lifecycle (sequence)

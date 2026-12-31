@@ -7,6 +7,9 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, resolve } from 'node:path';
 import { describe, it, expect } from 'vitest';
+import { channelSchemas } from './channelSchema.js';
+import { friendlyMessage } from './api.js';
+import { t } from './i18n.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const src = (p) => readFileSync(resolve(here, '..', p), 'utf8');
@@ -75,5 +78,100 @@ describe('UI regression guards', () => {
     expect(text).toContain('gateLabel');
     expect(text).toContain('recipientLabel');
     expect(text).not.toContain("? 'pending'");
+  });
+
+  it('item cards wrap long descriptions instead of clipping under button nowrap', () => {
+    // Real-browser acceptance caught the channel type picker cards carrying
+    // the global button white-space: nowrap into their description text, so
+    // long descriptions (ClawBot / QQBot / ...) spilled outside the card.
+    const css = src('app.css');
+    const card = css.match(/\.item-card\s*\{[^}]*\}/)?.[0] || '';
+    expect(card).toContain('white-space: normal');
+    const muted = css.match(/\.item-card\s+\.muted\s*\{[^}]*\}/)?.[0] || '';
+    expect(muted).toContain('overflow-wrap: anywhere');
+  });
+
+  it('channel type picker groups by category with search', () => {
+    const text = src('pages/Channels.svelte');
+    expect(text).toContain('groupChannels');
+    expect(text).toContain('pickTypeSearch');
+    expect(text).toContain('pickTypeNoMatch');
+    expect(text).toContain('pickQuery');
+  });
+
+  it('channel type picker categories fold/unfold, and search auto-expands matches', () => {
+    const text = src('pages/Channels.svelte');
+    expect(text).toContain('expandedCats');
+    expect(text).toContain('toggleCat');
+    expect(text).toContain('toggleAllCats');
+    expect(text).toContain('aria-expanded={open}');
+    expect(text).toContain('pickTypeExpandAll');
+    expect(text).toContain('pickTypeCollapseAll');
+    expect(text).toMatch(/searching\s*\|\|\s*!!expandedCats\[/);
+    const css = src('app.css');
+    expect(css).toContain('.cat-toggle');
+  });
+
+  it('ClawBot no-session send errors tell the user to message the bot first', () => {
+    const raw = 'http 400: clawbot: no reply session for this openid -- the user must message the bot first (24h window)';
+    const zh = friendlyMessage({ status: 502, message: raw }, 'zh-CN');
+    expect(zh).toContain('发一条消息');
+    expect(zh).not.toContain('稍后重试');
+    const en = friendlyMessage({ status: 502, message: raw }, 'en-US');
+    expect(en.toLowerCase()).toContain('message the bot');
+    const expired = friendlyMessage({ status: 502, message: 'http 400: clawbot: reply window expired at 2026-12-29T00:00:00Z -- the user must message the bot again' }, 'zh-CN');
+    expect(expired).toContain('发一条消息');
+    const quota = friendlyMessage({ status: 502, message: 'http 400: clawbot: reply quota exhausted -- each inbound message grants about 10 replies' }, 'zh-CN');
+    expect(quota).toContain('发一条消息');
+  });
+
+  it('ClawBot QR success tells the user to message the bot first', () => {
+    const text = src('pages/Channels.svelte');
+    expect(text).toContain('qrConfirmedClawHint');
+    expect(t('zh-CN', 'qrConfirmedClawHint')).toContain('发一条消息');
+    expect(t('en-US', 'qrConfirmedClawHint').toLowerCase()).toContain('message');
+    expect(t('zh-CN', 'qrHintWechat')).toContain('发一条消息');
+    expect(t('en-US', 'qrHintWechat').toLowerCase()).toContain('message');
+  });
+
+  it('clawbot/qqbot forms wire QR connect to the QR API contract', () => {
+    const text = src('pages/Channels.svelte');
+    expect(text).toContain('api.startChannelQR');
+    expect(text).toContain('api.getChannelQR');
+    expect(text).toContain('api.verifyChannelQR');
+    expect(text).toContain('api.cancelChannelQR');
+    expect(text).toContain('qr_image');
+    expect(text).toContain('qrConnectWechat');
+    expect(text).toContain('qrConnectQQ');
+    expect(text).toContain('need_verifycode');
+    const apiText = src('lib/api.js');
+    expect(apiText).toContain("'/channels/qr/start'");
+    expect(apiText).toContain('/channels/qr/${encodeURIComponent(id)}');
+    expect(apiText).toContain('/verify');
+  });
+
+  it('ClawBot schema uses iLink fields with only bot_token required', () => {
+    const req = channelSchemas.clawbot.fields.filter((f) => f.required).map((f) => f.key);
+    expect(req).toEqual(['bot_token']);
+    const keys = channelSchemas.clawbot.fields.map((f) => f.key);
+    for (const k of ['bot_token', 'openid', 'baseurl', 'ilink_bot_id', 'ilink_user_id', 'session_ttl_hours', 'proxy']) {
+      expect(keys, k).toContain(k);
+    }
+    expect(keys).not.toContain('app_id');
+    expect(keys).not.toContain('secret');
+  });
+
+  it('QR connect and picker copy exists in both locales', () => {
+    for (const key of [
+      'pickTypeSearch', 'pickTypeNoMatch', 'chCatIm', 'chCatEnterprise', 'chCatPush', 'chCatPhone',
+      'chCatEmail', 'chCatIncident', 'chCatIntegration', 'qrConnectWechat', 'qrConnectQQ', 'qrFlowHint',
+      'qrTitleWechat', 'qrTitleQQ', 'qrHintWechat', 'qrHintQQ', 'qrStatusWait', 'qrStatusScaned',
+      'qrStatusNeedCode', 'qrStatusConfirmed', 'qrStatusExpired', 'qrStatusBlocked', 'qrStatusError',
+      'qrStatusCancelled', 'qrCodePlaceholder', 'qrSubmitCode', 'qrRefresh', 'qrNeedName', 'qrConfirmed',
+      'qrConfirmedClawHint', 'qrStartFailed', 'qrLoading', 'pickTypeExpandAll', 'pickTypeCollapseAll',
+    ]) {
+      expect(t('zh-CN', key), `zh ${key}`).not.toBe(key);
+      expect(t('en-US', key), `en ${key}`).not.toBe(key);
+    }
   });
 });

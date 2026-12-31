@@ -1,0 +1,48 @@
+name: darwin-arm64-tray
+
+# Optional native Apple Silicon tray compile + smoke (manual only).
+# Blocking CI checks run the amd64 tray smoke on macos-15-intel and cross-compile
+# the arm64 tray variant; GitHub-hosted macOS arm64 runners are capacity-starved
+# (queued jobs can be cancelled after ~15m), so this leg stays opt-in.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  tray-smoke-arm64:
+    runs-on: macos-26
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: cgo build (-tags darwin_tray, arm64 native)
+        env:
+          CGO_ENABLED: "1"
+          GOOS: darwin
+          GOARCH: arm64
+        run: go build -tags darwin_tray -o /tmp/bell-darwin/mibee-bell ./cmd/mibee-bell
+      - name: "tray smoke (native arm64 — startup, healthz, graceful TERM)"
+        run: |
+          set -e
+          mkdir -p /tmp/bell-smoke && cd /tmp/bell-smoke
+          printf 'server:\n  listen: 127.0.0.1:19083\n' > config.yaml
+          /tmp/bell-darwin/mibee-bell --config config.yaml > bell.log 2>&1 &
+          PID=$!
+          ok=0
+          for i in $(seq 1 45); do
+            if curl -fsS http://127.0.0.1:19083/healthz >/dev/null 2>&1; then ok=1; break; fi
+            kill -0 "$PID" 2>/dev/null || { echo "process died during startup:"; cat bell.log; exit 1; }
+            sleep 1
+          done
+          [ "$ok" = 1 ] || { echo "healthz never came up:"; cat bell.log; kill -9 "$PID" 2>/dev/null || true; exit 1; }
+          echo "startup + healthz OK (tray path survived NSApplication init)"
+          kill -TERM "$PID"
+          wait "$PID"; CODE=$?
+          echo "exit code: $CODE"
+          cat bell.log
+          [ "$CODE" = 0 ]

@@ -26,7 +26,8 @@ func (d *DB) GetDigestLastDay(ctx context.Context) (string, error) {
 	return day, nil
 }
 
-// MarkDigestSent records the day ("2006-01-02") as delivered.
+// MarkDigestSent records the day ("2006-01-02") as handled: delivered, or
+// resolved as skipped below min count so the runner does not retry all day.
 func (d *DB) MarkDigestSent(ctx context.Context, day string, sentMS int64) error {
 	_, err := d.ExecContext(ctx, d.Rebind(`
 		INSERT INTO digest_state (name, last_day, last_sent_ms)

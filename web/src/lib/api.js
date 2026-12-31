@@ -169,6 +169,10 @@ export const api = {
   updateChannel: (id, c) => request('PUT', `/channels/${id}`, c),
   deleteChannel: (id) => request('DELETE', `/channels/${id}`),
   testChannel: (name) => request('POST', `/channels/${encodeURIComponent(name)}/test`, {}),
+  startChannelQR: (payload) => request('POST', '/channels/qr/start', payload),
+  getChannelQR: (id) => request('GET', `/channels/qr/${encodeURIComponent(id)}`),
+  verifyChannelQR: (id, code) => request('POST', `/channels/qr/${encodeURIComponent(id)}/verify`, { code }),
+  cancelChannelQR: (id) => request('DELETE', `/channels/qr/${encodeURIComponent(id)}`),
   notifyChannel: (name, payload) => request('POST', `/channels/${encodeURIComponent(name)}/notify`, payload),
   importChannelURLs: (payload) => request('POST', '/channels/import', payload),
   exportChannelURLs: (includeSecrets = false) => request('GET', `/channels/export?include_secrets=${includeSecrets ? 1 : 0}`),
@@ -226,6 +230,9 @@ export const api = {
 const ERRORS = {
   zh: [
     [/wrong password|bad_credentials/i, '密码不正确，请重新输入'],
+    [/no reply session for this openid|user must message the bot first/i, '微信 ClawBot 需要由你先发起会话：请先在微信里给机器人发一条消息，再发送测试或通知'],
+    [/reply window expired/i, 'ClawBot 回复窗口已过期（超过 24 小时）：请先在微信里再给机器人发一条消息'],
+    [/reply quota exhausted/i, 'ClawBot 本次会话的回复额度已用完：请在微信里再给机器人发一条消息恢复额度'],
     [/context deadline exceeded|i\/o timeout|timed out|timeout/i, '目标在限定时间内没有响应，请检查网络后重试'],
     [/connection refused|dial tcp|no such host|network is unreachable/i, '无法连接目标地址，请检查地址和网络'],
     [/x509|certificate|tls:/i, 'HTTPS 证书校验失败，请检查证书配置'],
@@ -243,6 +250,9 @@ const ERRORS = {
   ],
   en: [
     [/wrong password|bad_credentials/i, 'Incorrect password'],
+    [/no reply session for this openid|user must message the bot first/i, 'WeChat ClawBot only replies in a session you start: message the bot in WeChat first, then send the test or notification again'],
+    [/reply window expired/i, 'ClawBot reply window expired (over 24 hours): message the bot in WeChat again first'],
+    [/reply quota exhausted/i, 'ClawBot reply quota for this session is used up: message the bot in WeChat again to refresh it'],
     [/context deadline exceeded|i\/o timeout|timed out|timeout/i, 'Target did not respond in time — check the network and retry'],
     [/connection refused|dial tcp|no such host|network is unreachable/i, 'Cannot reach the target — check the address and network'],
     [/x509|certificate|tls:/i, 'HTTPS certificate verification failed — check the certificate'],

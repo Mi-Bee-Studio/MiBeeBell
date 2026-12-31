@@ -19,7 +19,7 @@
 
 轻量自托管告警通知中心（MiBee 生态的通知中枢）：**事件进（通用 Webhook / MQTT / Alertmanager 兼容 / PagerDuty Events v2 兼容 / Grafana 原生 / 简单 JSON（ntfy·Gotify 形）/ Bark 兼容路由——七类入口见 [接入指南](docs/ingest-guide.md)）→ 去抖 / 冷却 / 升级 / 静默 → 通知出（国内外多渠道）**。
 
-> 状态：立项于 2026-10-23；**v0.2.1 为首个公开版本（2026-12-10，见 Releases）**；**v0.3.0 为最新版本（2026-12-29，见 Releases 与 CHANGELOG）**。
+> 状态：立项于 2026-10-23；**v0.2.1 为首个公开版本（2026-12-10，见 Releases）**；**v0.3.1 为最新版本（2026-12-31，见 Releases 与 CHANGELOG）**。
 > 立项依据：2026-10-22 全网调研与自建评估。
 
 ## 为什么是 MiBeeBell（生存位）
@@ -110,7 +110,7 @@ curl -X POST "http://192.0.2.10:9080/hook/steward-xxxx" \
 - [可观测性](docs/observability.md)（OTel 接入 + AI 降级契约与熔断 runbook）
 - [单一事实源参考表（默认值/端点/版本/许可）](docs/reference.md)
 - [决策记录 ADR](docs/decisions.md) · [AI 能力矩阵（L0/L1/L2；AI 永不闸门）](docs/ai-roadmap.md) · [内嵌决策模型](docs/decision-model.md)
-- [集成指南：MiBeeNvr](docs/integrations/mibeenvr.md)（告警摄取直连 + 推荐规则包）· [多团队接入约定](docs/multi-tenant.md)
+- [集成指南：MiBeeNvr](docs/integrations/mibeenvr.md)（告警摄取直连 + 推荐规则包）· [集成指南：MiBeeSteward](docs/integrations/steward.md)（标准告警信封 + 12 类事件规则）· [多团队接入约定](docs/multi-tenant.md)
 
 ## License
 

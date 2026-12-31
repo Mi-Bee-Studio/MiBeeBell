@@ -285,6 +285,10 @@ func TestTypesRegistered(t *testing.T) {
 		"wecom_robot", "dingtalk_robot", "feishu_robot", "smtp", "telegram",
 		"slack_webhook", "discord_webhook", "webhook", "scout",
 		"bark", "ntfy", "pushover", "wecom_app", "twilio", "pagerduty", "opsgenie", "line",
+		// v0.3.1 batch
+		"qqbot", "gotify", "home_assistant", "mqtt_out", "matrix", "apprise_api",
+		"dingtalk_app", "feishu_app", "clawbot", "sms_tencent", "wechat_mp",
+		"twilio_voice", "issue",
 	} {
 		assert.Contains(t, types, want)
 	}

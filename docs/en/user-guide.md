@@ -1,14 +1,14 @@
 # MiBeeBell (蜂铃) User Guide
 [中文](../user-guide.md) | **English**
 
-> Applies to v0.1.x · Installation, configuration and everyday-use instructions for end users. Developer-side docs (architecture / pipeline / API contracts) are indexed under [docs/](..).
+> Applies to v0.3.x · Installation, configuration and everyday-use instructions for end users. Developer-side docs (architecture / pipeline / API contracts) are indexed under [docs/](..).
 
 MiBeeBell is a self-hosted unified alert notification center: your various systems (cameras/NVR, monitoring probes, Prometheus/Alertmanager, Grafana, anything that can make an HTTP request) send alert events to it; it handles **dedup, cooldown, escalation and silences**, then delivers the real notifications to your Feishu / WeCom / DingTalk / Telegram / Bark / ntfy / email and other channels.
 
 **Core features at a glance**:
 
 - **One entry point, multi-channel fan-out**: the universal smart entry `/hook/<token>` auto-detects nine protocols (MiBee envelope / Alertmanager / Grafana / PagerDuty / ntfy-Gotify / Bark / Feishu / WeCom / DingTalk), enabled per token — one inbox for every alert;
-- **Sixteen notification channels**: IM robots (Feishu/WeCom/DingTalk/Slack/Discord/Telegram/Line), push (Bark/ntfy/PushOver), email, voice & SMS (Twilio), ticketing (PagerDuty/Opsgenie), WeCom app, generic webhook;
+- **31 registered notification channels**: IM robots (Feishu/WeCom/DingTalk/Slack/Discord/Telegram/Line/QQ Bot/Matrix), push (Bark/ntfy/PushOver/Gotify/Home Assistant), email, voice & SMS (Twilio SMS and voice / Aliyun and Tencent Cloud SMS), enterprise apps (WeCom/DingTalk/Feishu app, WeChat Mini Program subscription), ticketing (PagerDuty/Opsgenie/GitHub·GitLab issues), generic Webhook/MQTT out/Apprise, plus the experimental ClawBot and federation reporter;
 - **Smart noise reduction**: sustained-N confirmation (L0), dedup, cooldown, similarity aggregation, common-cause grouping, dependency suppression, EWMA tagging — false-alarm storms never reach your phone;
 - **Notification-path visualization**: a live data-flow graph makes the whole Sources → Routing → Channels chain clear at a glance;
 - **AI enhancement (optional)**: an embedded local triage model or a cloud LLM automatically attaches summaries and tags to notifications; failures trip a circuit breaker automatically — **augmentation only, never blocking**;
@@ -154,18 +154,18 @@ After the password is set for the first time, the "**Setup wizard**" opens autom
 
 | Step | What you do | Notes |
 |---|---|---|
-| ① Channel | Pick a type (IM / email / push / SMS — 16 kinds) and fill in the key parameters | A test message is sent automatically after saving to verify connectivity |
+| ① Channel | Pick a type (IM / email / push / SMS — 31 kinds) and fill in the key parameters | A test message is sent automatically after saving to verify connectivity |
 | ② Rule | Create a catch-all "every event → selected channels" rule | Just pick the channels and the optional minimum severity; fine-grained matching is left for the Rules page |
 | ③ Ingest | The built-in default token is ready (mibee) | One-click copy of the universal ingest URL; create more tokens with explicit protocol sets — token and URLs are shown once |
 | ④ Self test | One-click test alert | Runs the real ingest → rules → channels → notification center chain, with the round-trip confirmed live over SSE |
 
-![Wizard step 1: pick a channel type](images/wizard-channel-picker.webp)
+![Wizard step 1: pick a channel type](../images/wizard-channel-picker.webp)
 
 Feishu robot example: paste the webhook URL, optional sign secret / custom keyword; saving fires a test message right away:
 
-![Wizard step 1: Feishu robot form (URL redacted)](images/wizard-channel-feishu.webp)
+![Wizard step 1: Feishu robot form (URL redacted)](../images/wizard-channel-feishu.webp)
 
-![Wizard step 3: built-in token and protocol picker](images/wizard-ingest.webp)
+![Wizard step 3: built-in token and protocol picker](../images/wizard-ingest.webp)
 
 - Every step can be **skipped** — the "**Setup progress**" card at the top of the notification center keeps guiding you (it disappears automatically once all four items are set, and can be dismissed manually);
 - The wizard's catch-all rule works as "notify on every event" (no sustained-N debounce); when you need debouncing / escalation / fine-grained matching, adjust it or create another rule on the Rules page;
@@ -217,7 +217,7 @@ The quick-silence buttons at the top of the list (30 min / 1 hour / 6 hours / 24
 
 Each rule = "which events from which sources → delivered to which channels + cooldown/dedup/escalation knobs". The rule cards show the match conditions, target-channel chips, cooldown seconds, and priority right on them. The editor's **Persist filter (count)** controls how many occurrences within 10 minutes an info/warning event needs before the first notification (error/critical exempt); **new rules default to 1 = notify on first occurrence** (same as the wizard catch-all), raise it only for "N-strikes" debouncing:
 
-![Rule editor: persist filter](images/rule-persist-filter.webp); the top-right toggle can disable one temporarily. On the Rules page the data-flow graph focuses the routing tier — sources and channels recede into context, matched traffic at a glance, while the Sources tier still lists all configured ingress entries unpruned. The source tier also has a dynamic fold/cleanup mechanism (owner ruling 2026-12-28): **sources with no traffic for 7 days are folded out of the graph first** (the footer shows how many), and **entryless sources with no notifications for 30 days are deleted whole by the daily retention janitor** (notifications, deliveries and events together; token-backed sources are never touched; `storage.retention.stale_sources` is adjustable, `0` disables).
+![Rule editor: persist filter](../images/rule-persist-filter.webp); the top-right toggle can disable one temporarily. On the Rules page the data-flow graph focuses the routing tier — sources and channels recede into context, matched traffic at a glance, while the Sources tier still lists all configured ingress entries unpruned. The source tier also has a dynamic fold/cleanup mechanism (owner ruling 2026-12-28): **sources with no traffic for 7 days are folded out of the graph first** (the footer shows how many), and **entryless sources with no notifications for 30 days are deleted whole by the daily retention janitor** (notifications, deliveries and events together; token-backed sources are never touched; `storage.retention.stale_sources` is adjustable, `0` disables).
 
 ### 3.3 Per-person subscriptions
 
@@ -238,11 +238,11 @@ Each subscription card can be toggled, test-fired, and shows 24h stats (delivere
 
 ![Channels page](../images/channels.webp)
 
-Where notifications go. Channels have two modes: **broadcast** (default; used by rules/escalations/digest/health checks, recipient fields required) and **subscription template** (referenced only by per-person subscriptions; recipient fields empty and supplied per subscriber, cannot be attached to rules; the card is marked "Subscriptions only" and testing happens from the subscription page). Each channel card has: a type badge, an enable toggle, a health dot, a **Send test** button (fires one test notification immediately to verify the config), plus edit and delete. On the Channels page the data-flow graph focuses the channel tier; the health dot on each node reflects channel health live, and the Sources tier likewise keeps the full ingress configuration unpruned.
+Where notifications go. Channels have two modes: **broadcast** (default; used by rules/escalations/digest/health checks, recipient fields required) and **subscription template** (referenced only by per-person subscriptions; recipient fields empty and supplied per subscriber, cannot be attached to rules; the card is marked "Subscriptions only" and testing happens from the subscription page). Each channel card has: a type badge, an enable toggle, a health dot, a **Send test** button (fires one test notification immediately to verify the config), plus edit and delete. On the Channels page the data-flow graph focuses the channel tier; the health dot on each node reflects channel health live, and the Sources tier likewise keeps the full ingress configuration unpruned. The new-channel type picker groups types into foldable categories and supports QR onboarding (see §7.3); tokens and routing rules for the NVR / Steward integrations are covered in §7.4.
 
 The source tier also folds/cleans itself dynamically: sources with no traffic for 7 days are folded out of the graph (the footer shows the folded count; token-backed sources always stay), and entryless sources idle for 30 days are deleted whole by the daily retention janitor (Settings → System & retention, `0` disables) — stale test data never lingers forever:
 
-![Channels page flow: source fold and ingress summary](images/channels-flow-fold.webp)
+![Channels page flow: source fold and ingress summary](../images/channels-flow-fold.webp)
 
 ### 3.5 Deployment ladder, inhibition and federation
 
@@ -266,7 +266,7 @@ The settings page has four tabs:
 
 - **System & retention**: rendering language and timezone, event/notification/delivery retention, entryless-source cleanup (`stale_sources`, default 30 days: tokenless sources idle past the window are deleted whole), OpenTelemetry sampling, and other system parameters.
 
-  ![System & retention: retention windows and entryless-source cleanup](images/settings-retention.webp)
+  ![System & retention: retention windows and entryless-source cleanup](../images/settings-retention.webp)
 
 The change-password dialog (saving invalidates sessions on every client):
 
@@ -348,7 +348,7 @@ Compat protocols are ticked per token (Settings → Ingest & tokens → New/Edit
 
 **Worked example: fnOS notification center → MiBeeBell**. In fnOS "System notifications → Notification settings → Webhook robots", create a robot of the **DingTalk robot** type with the webhook URL `http://<bell>:9080/hook/<token>` (enable the dingtalk protocol on that token; the robot name allows Chinese/English letters only), then point a push rule at it — fnOS system alerts (storage/disk/network) flow into MiBeeBell in DingTalk shape and route from there:
 
-![fnOS webhook robot: DingTalk type pointing at the universal hook](images/fnos-webhook-robot.webp)
+![fnOS webhook robot: DingTalk type pointing at the universal hook](../images/fnos-webhook-robot.webp)
 
 ### 4.3 Your first pipeline (5 minutes)
 
@@ -408,7 +408,7 @@ Settings → AI & budget → turn on "Local decision model". The embedded distil
 
 ## 7. Channels and Routing Rules in Depth
 
-### 7.1 Built-in message channels (17 kinds; 18 registered types including the bell-forward federation reporter)
+### 7.1 Built-in message channels (30 kinds including the experimental ClawBot; 31 registered types including the bell-forward federation reporter)
 
 | Category | Channel | Key configuration |
 |---|---|---|
@@ -418,15 +418,21 @@ Settings → AI & budget → turn on "Local decision model". The embedded distil
 | | Slack / Discord | webhook URL |
 | | Telegram | bot token + chat_id |
 | | Line | channel token |
-| Push | Bark / ntfy / PushOver | server address, topic, token & user key |
+| | QQ Bot | app_id + secret (QR scan binding fills them in); group group_openid / direct openid (not a QQ number) |
+| | Matrix | homeserver + access token + room_id; idempotent txnId |
+| Push | Bark / ntfy / PushOver / Gotify | credentials for the corresponding service |
+| | Home Assistant | long-lived access token + service + target entity |
 | Email | SMTP | host/port/account/recipients; **mailbox pool**: `accounts_json` with N sender mailboxes (per-mailbox hour/day/month quotas, batch min-interval) and `per_recipient_per_hour` for per-recipient frequency — see [mail-design.md](../en/mail-design.md) |
-| Voice & SMS | Twilio | SID + numbers |
-| | Aliyun SMS (plugin) | AccessKey + sign name + template (${content} variable) — see [plugin-dev.md](../plugin-dev.md) |
+| Voice & SMS | Twilio / Twilio Voice | SID + numbers; voice speaks the title and body via TwiML `<Say>` |
+| | Aliyun SMS (plugin) / Tencent Cloud SMS | AccessKey or TC3 signature + sign name + template (${content} variable) |
 | Ticketing | PagerDuty / Opsgenie | routing/integration key |
-| Enterprise app | WeCom app | corpid + app credentials (app messages instead of a robot) |
-| Universal | Webhook | any HTTP endpoint + optional HMAC signature |
+| | GitHub / GitLab issues | auto-open an issue on failure; recovery searches the `[<dedup_key>]` marker and closes it |
+| Enterprise app | WeCom / DingTalk / Feishu app | app credentials (app messages instead of a robot); DingTalk/Feishu tokens auto-refresh and retry once |
+| | WeChat Mini Program subscription | template_id + data mapping; one authorization per message, tracked by openid×template_id |
+| Universal | Webhook / MQTT out / Apprise bridge | any HTTP endpoint + optional HMAC signature; MQTT connect→publish→disconnect per message; Apprise `POST /notify/{key}` |
+| Experimental | ClawBot (WeChat session channel) | bot_token (WeChat QR scan binding supported); 24-hour session window and ~10 replies per inbound message — **cannot cold-start, never the only channel**; see [channels.md](../en/channels.md) |
 
-Credentials are encrypted at rest uniformly (stored `enc:`-encrypted when `crypto.key` is configured); API reads always return `***`, and leaving a field untouched while editing keeps the stored value. Each channel can have its own proxy, and the one-click test verifies it instantly.
+Credentials are encrypted at rest uniformly (stored `enc:`-encrypted when `crypto.key` is configured); API reads always return `***`, and leaving a field untouched while editing keeps the stored value. Each channel can have its own proxy, and the one-click test verifies it instantly. Paid channels (Twilio Voice, Tencent Cloud SMS, WeChat Mini Program subscription, etc.) can set `daily_budget_events` to cap daily sends; once reached, sends are skipped and audited for the day.
 
 ### 7.2 Routing rule fields
 
@@ -441,6 +447,37 @@ Credentials are encrypted at rest uniformly (stored `enc:`-encrypted when `crypt
 - **Priority**: the smaller the number, the earlier it matches; an event goes to the first matching rule only.
 
 The silence manager (maintenance windows) uses the same match syntax, and creating one likewise shows a live count of "M of the last N events would be silenced".
+
+### 7.3 Channel type picker: foldable categories and QR onboarding
+
+When you click **New channel** on the Channels page, the type picker shows the 31 registered types in seven categories: by default only category headers and counts are shown — click a category header to expand or collapse it, or use **Expand all / Collapse all** in the top-right corner. The search box matches names, identifiers and descriptions across all categories and automatically expands the matching categories while hiding unrelated ones.
+
+![Channel type picker: categories folded by default](../images/channels-picker-folded.webp)
+
+![Channel type picker: "Messaging" expanded](../images/channels-picker-expanded.webp)
+
+The QQ official bot (`qqbot`) and WeChat ClawBot (`clawbot`, experimental) support **QR onboarding**: open the matching channel form and click **Scan with QQ** or **Scan with WeChat**. The QR code is generated server-side while the platform status is polled; once confirmed, credentials are written into the channel automatically and never echoed in responses or logs. The QQ bot receives AppID/Secret and the user openid; ClawBot follows the iLink protocol and stores `bot_token`, `ilink_bot_id`, `baseurl` and `ilink_user_id` — see [channels.md](channels.md) for the fields and protocol details.
+
+![ClawBot WeChat QR onboarding (QR and link redacted)](../images/channels-qr-clawbot.webp)
+
+![QQ official bot QR onboarding (QR and link redacted)](../images/channels-qr-qqbot.webp)
+
+> **ClawBot caveat**: it is the only channel that cannot cold-start — after binding you must first message the bot in WeChat to open the 24-hour reply window (about 10 replies per inbound message) before notifications can be sent; until then, **Send test** explicitly tells you to message the bot first. For unattended alerting always pair it with a real push channel such as a Feishu robot or the QQ official bot.
+
+### 7.4 Connecting MiBeeNvr and MiBeeSteward
+
+MiBeeBell is the unified alert hub of the MiBee ecosystem; MiBeeNvr and MiBeeSteward both connect through **dedicated ingest tokens**, and each keeps its own `source` so routing rules can separate them even when several sources share one Bell instance:
+
+1. **Settings → Ingest & tokens → New token**: create one token each for `mibee-nvr` and `mibee-steward`, with the default source set to `mibee-nvr` / `mibee-steward` and protocols kept at `webhook` (both the MiBee envelope and the standard alert envelope are decoded by this protocol). The full token is shown only once at creation; the card keeps only `***last4`;
+2. **NVR side**: Settings → Notifications → enable alert notifications, add a sink with URL `http://<bell-host>:9080/hook` and the NVR token, and leave event types empty to receive everything; save and restart the NVR once as prompted so the notification configuration takes effect — see [integrations/mibeenvr.md](integrations/mibeenvr.md);
+3. **Steward side**: Settings → Notification settings → Create channel (type Webhook, URL `http://<bell-host>:9080/hook/<steward-token>`, payload format **standard alert envelope**, source identifier `mibee-steward`), then under **Notification rules** create one rule per event type pointing at this channel for all 12 event types: device lost/recovered, device added/changed, new device session/new listening port, probe failed/recovered, collector offline/recovered, quality degraded/recovered — see [integrations/steward.md](integrations/steward.md);
+4. **Bell side**: on the Rules page create rules by source/type (smaller priority numbers match first; an event uses only the first matching rule), for example `nvr-camera-offline`, `nvr-motion`, `steward-device-lost`, `steward-probe-failed`, and keep `setup-default` as the fallback.
+
+![Ingest & tokens: dedicated tokens for NVR and Steward](../images/settings-ingest-tokens.webp)
+
+![Rules page: NVR and Steward routing packs](../images/rules-routing-pack.webp)
+
+Once both sources are flowing, click **Send test** on a Bell channel card, or use "Test" on the NVR Settings → Notifications sink / Steward Settings → Notification settings → channel row. Acceptance is seeing notifications from `mibee-nvr` / `mibee-steward` in the Notification Center with a per-channel delivery breakdown.
 
 ---
 

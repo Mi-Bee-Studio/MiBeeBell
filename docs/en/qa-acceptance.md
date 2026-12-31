@@ -1,6 +1,6 @@
 # Acceptance Checklist (v0.3.0 baseline)
 
-Owner ruling 2026-12-29 (Option A): freeze `release/0.3.0-rc`, fix blockers only, verify on a clean database with this checklist; tagging/release remains an owner decision. **v0.3.0 passed this checklist on a clean database and was released on 2026-12-29**; the checklist remains as the regression baseline for future releases.
+Owner ruling 2026-12-29 (Option A): freeze `release/0.3.0-rc`, fix blockers only, verify on a clean database with this checklist; tagging/release remains an owner decision. **v0.3.0 passed this checklist on a clean database and was released on 2026-12-29; v0.3.1 shipped on top of this baseline on 2026-12-31**; the checklist remains as the regression baseline for future releases.
 
 ## 1. Fresh install
 1.1 New DB shows set-password screen; after saving, lands in app and opens the setup wizard. 1.2 Wizard welcome lists channel/rule/ingest steps and can be skipped/reopened. 1.3 Channel step: type grid, save+test shows delivered; selecting an existing channel preselects it in the rule step. 1.4 Rule step updates existing `setup-default` instead of duplicating. 1.5 Ingest step shows the seeded `mibee` token with reveal URL. 1.6 Finish step sends the end-to-end test alert and confirms full chain.

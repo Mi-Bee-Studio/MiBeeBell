@@ -41,7 +41,7 @@ flowchart LR
 关键不变量（来自生态先例，见 decisions.md ADR-007）：
 
 1. **发布者永不阻塞**：MQTT 回调 / webhook handler 只做 normalize + 非阻塞投递，超时即丢并计数（`bell_events_dropped_total`）。
-2. **恢复事件立即放行**：`resolved` 事件配对成功后跳过冷却/去抖（只走静默闸），并取消对应 escalation 计时与冷却延期补发（[pipeline.md](pipeline.md) §2.3）。
+2. **恢复事件立即放行**：`resolved` 事件配对成功后跳过冷却/去抖（只走静默闸，并跑纯标注的 `enrich` 获取恢复摘要），并取消对应 escalation 计时与冷却延期补发（[pipeline.md](pipeline.md) §2.3）。
 3. **任何管道环节故障 ≠ 事件丢失**：管道 panic recovery 兜底直发默认渠道组（降级为无管道模式，记审计事件）。
 
 ## 3. 事件生命周期（时序）
@@ -82,7 +82,7 @@ MiBeeBell/
 │   ├── rule/                # 规则匹配（source×type×severity×tags → 渠道组），纯函数
 │   ├── pipeline/            # Processor 链 + 内置闸门与 L0（ewma, simagg, commoncause, dependency, ）——核心，纯函数可表驱动测试
 │   ├── dispatch/            # 分发器：重试退避、令牌桶限速、投递审计、渠道健康探测
-│   ├── channel/             # 渠道插件（18 个注册类型：17 消息渠道 + bell-forward 联邦转发）+ registry.go
+│   ├── channel/             # 渠道插件（31 个注册类型：30 消息渠道含实验性 clawbot + bell-forward 联邦转发）+ registry.go
 │   ├── ai/                  # Analyzer 挂点 + openai_compat provider（L2 配置即用）+ decision.go（L1 远端 laya）+ ai/embedded（L1 内嵌蒸馏学生，编译进二进制）
 │   ├── store/               # database/sql 仓储（modernc sqlite 实现；postgres 预留）+ 迁移执行器
 │   ├── render/              # i18n 模板（go:embed templates/，zh-CN/en-US，severity 映射）

@@ -26,6 +26,7 @@ import (
 	"github.com/Mi-Bee-Studio/MiBeeBell/internal/federation"
 	"github.com/Mi-Bee-Studio/MiBeeBell/internal/ingest/webhook"
 	"github.com/Mi-Bee-Studio/MiBeeBell/internal/pipeline"
+	"github.com/Mi-Bee-Studio/MiBeeBell/internal/qrconnect"
 	"github.com/Mi-Bee-Studio/MiBeeBell/internal/rule"
 	"github.com/Mi-Bee-Studio/MiBeeBell/internal/secret"
 	"github.com/Mi-Bee-Studio/MiBeeBell/internal/store"
@@ -37,6 +38,7 @@ type Handler struct {
 	db              *store.DB
 	auth            *auth.Manager
 	hub             *Hub
+	qr              *qrconnect.Manager
 	loginLimiter    *loginLimiter
 	pwMu            sync.Mutex                       // guards password / baseCfg.Auth.PasswordHash
 	password        string                           // bcrypt hash (guarded by pwMu)
@@ -66,6 +68,7 @@ type Config struct {
 	DB                 *store.DB
 	Auth               *auth.Manager
 	Hub                *Hub
+	QR                 *qrconnect.Manager               // optional injected QR manager (tests); nil = build default
 	Password           string                           // bcrypt hash from config
 	OnReload           func()                           // called after rule/channel mutations (dispatcher reload)
 	OnConfigChanged    func(section, name string)       // called after settings saves (hot apply)
@@ -92,12 +95,19 @@ func New(cfg Config) *Handler {
 	if mu == nil {
 		mu = &sync.RWMutex{}
 	}
-	return &Handler{db: cfg.DB, auth: cfg.Auth, hub: cfg.Hub, password: cfg.Password,
+	h := &Handler{db: cfg.DB, auth: cfg.Auth, hub: cfg.Hub, password: cfg.Password,
 		onReload: cfg.OnReload, onConfigChanged: cfg.OnConfigChanged, onSilenceChange: cfg.OnSilenceChange, meshStatusFn: cfg.MeshStatus,
 		aiStatusFn: cfg.AIStatus, aiQueryFn: cfg.AIQuery, querySessions: cfg.QuerySessions, aiCorrelateFn: cfg.AICorrelate, ingestTokensReg: cfg.IngestTokens,
 		baseCfg: cfg.BaseCfg, cfgPath: cfg.CfgPath, loginLimiter: newLoginLimiter(), digestTick: cfg.DigestTick,
 		identity: cfg.Identity, federationSitesFn: cfg.FederationSites, onSilenceFederated: cfg.OnSilenceFederated,
 		outcomesFn: cfg.Outcomes, cfgMu: mu}
+	if cfg.QR != nil {
+		h.qr = cfg.QR
+	} else {
+		h.qr = qrconnect.NewManager(qrconnect.Options{})
+	}
+	h.qr.SetSave(h.saveQRChannel)
+	return h
 }
 
 // Register mounts everything under mux.
@@ -127,6 +137,8 @@ func (h *Handler) Register(mux *http.ServeMux) {
 	mux.HandleFunc("/api/v1/mute-intervals", h.authed(h.muteIntervals))
 	mux.HandleFunc("/api/v1/mute-intervals/", h.authed(h.muteIntervals))
 	mux.HandleFunc("/api/v1/rules/", h.authed(h.rulesByID))
+	mux.HandleFunc("/api/v1/channels/qr/start", h.authed(h.channelQRStart))
+	mux.HandleFunc("/api/v1/channels/qr/", h.authed(h.channelQRByID))
 	mux.HandleFunc("/api/v1/channels", h.authed(h.channels))
 	mux.HandleFunc("/api/v1/channels/", h.authed(h.channelsByID))
 	mux.HandleFunc("/api/v1/silences", h.authed(h.silences))
@@ -893,8 +905,11 @@ func (h *Handler) channelTest(w http.ResponseWriter, r *http.Request, name strin
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
 	defer cancel()
+	now := time.Now().Format("2006-01-02 15:04:05 -07:00")
 	msg := bellapi.RenderedMessage{
-		Title: "🧪【信息】MiBeeBell 测试通知", Body: "channel test\n— MiBeeBell · admin",
+		Title: "🧪【信息】MiBeeBell 测试通知",
+		Body: "这是一条来自蜂铃 MiBeeBell 的渠道连通性测试通知，用于确认本渠道可正常接收告警。\n\n" +
+			"渠道：" + name + "（" + row.Type + "）\n发送时间：" + now + "\n— MiBeeBell · 渠道测试",
 		Severity: bellapi.SeverityInfo, Lang: "zh-CN",
 	}
 	if err := ch.Send(ctx, msg); err != nil {

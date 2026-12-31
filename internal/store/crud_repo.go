@@ -78,10 +78,11 @@ func (d *DB) GetChannel(ctx context.Context, id int64) (Channel, error) {
 	if err != nil {
 		return Channel{}, fmt.Errorf("get channel: %w", err)
 	}
-	if err := d.decryptChannels([]Channel{c}); err != nil {
+	rows := []Channel{c}
+	if err := d.decryptChannels(rows); err != nil {
 		return Channel{}, err
 	}
-	return c, nil
+	return rows[0], nil
 }
 
 // UpdateChannel replaces the mutable fields of a channel.

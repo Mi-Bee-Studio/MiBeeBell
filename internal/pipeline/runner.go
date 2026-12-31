@@ -415,15 +415,19 @@ func (r *Runner) resolvedPair(ctx context.Context, ev *bellapi.Event) (*rule.Rul
 	return r.pickRule(ctx, ev), ""
 }
 
-// handleResolved: resolved events bypass dedup/cooldown (design §2.3), and
-// only pass the silence gate. Cancellation and pairing happen in Handle
-// before rule lookup.
+// handleResolved: resolved events bypass dedup/cooldown (design §2.3), pass
+// only the silence gate, then get the same enrich pass as firing alerts so
+// the all-clear carries an AI summary of what recovered. Cancellation and
+// pairing happen in Handle before rule lookup.
 func (r *Runner) handleResolved(ctx context.Context, ev *bellapi.Event, rl *rule.Rule, severity string) {
 	if !rl.NotifyResolved {
 		r.recordOutcome(ev, Outcome{Outcome: "dropped", Gate: "resolved", Reason: "notify_resolved is off for the paired rule"})
 		return
 	}
 	if drop := r.runProcessor(ctx, "silence", ev); drop {
+		return
+	}
+	if drop := r.runProcessor(ctx, "enrich", ev); drop {
 		return
 	}
 	r.notify(ctx, ev, rl, false, severity)

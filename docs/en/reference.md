@@ -6,10 +6,10 @@
 
 | Item | Fact |
 |---|---|
-| Current version | v0.3.0 (2026-12-29; includes breaking changes relative to v0.2.1 — see CHANGELOG and Release Notes) |
+| Current version | v0.3.1 (2026-12-31; adds 13 channels and recovery AI summaries over v0.3.0 — see CHANGELOG and Release Notes) |
 | License | **AGPL-3.0-only** (`LICENSE`; ADR-003/011); closed-source embedding requires written permission from the copyright holder — not a second open-source license |
 | Admin model | Single admin (ADR-010/015); teams are scoped by `source`, cross-site works via federation (multiple instances) — not a multi-tenant account system |
-| Channel types | 18 registered types = 17 message channels (incl. the plugin pilot `sms_aliyun`) + `bell-forward` federation reporter |
+| Channel types | 31 registered types = 30 message channels + `bell-forward` federation reporter (plus the hidden legacy `scout` placeholder) |
 | Channel modes | `broadcast` (default; recipient required; usable by rules/escalations/digest/health checks) and `template` (per-person subscription template only; recipient supplied by subscription overrides; forbidden in rules/escalations/digest/health checks) |
 | Built-in pipeline chain | 10+ Processors: ewma_tagger → routing → silence → persist_filter → dedup → cooldown → simagg → common_cause → dependency_suppress → enrich → dispatch (`http_enrich` appends) |
 | AI boundary | AI is never a gate (ADR-036 repealed in v0.3): annotations / rewrite / correlation / NL-query assistance only |

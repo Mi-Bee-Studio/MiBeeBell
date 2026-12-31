@@ -2,6 +2,8 @@ package pipeline
 
 import (
 	"context"
+	"errors"
+	"sync"
 	"testing"
 	"time"
 
@@ -154,6 +156,82 @@ func TestResolvedUnmatchedCancelsCooldownDeferral(t *testing.T) {
 	rig.now = t0.Add(301 * time.Second)
 	require.NoError(t, rig.runner.SweepDeferred(ctx))
 	assert.False(t, hasNotificationFor(rig.notifs(t), reopen.ID))
+}
+
+type recoveryAwareAnalyzer struct {
+	mu    sync.Mutex
+	calls int
+}
+
+func (a *recoveryAwareAnalyzer) Name() string { return "fake/recovery-summary" }
+func (a *recoveryAwareAnalyzer) Tier() int    { return 2 }
+func (a *recoveryAwareAnalyzer) Analyze(_ context.Context, ev *bellapi.Event) (bellapi.Enrichment, error) {
+	a.mu.Lock()
+	a.calls++
+	a.mu.Unlock()
+	if ev.IsResolved() {
+		return bellapi.Enrichment{Summary: "NVR-01 的 cam-1 已恢复正常，离线状态解除"}, nil
+	}
+	return bellapi.Enrichment{Summary: "NVR-01 的 cam-1 离线，请检查供电与网络"}, nil
+}
+
+// A recovery notification must get its own AI summary (not the firing one
+// cached under the same dedup_key), while keeping the original L0 body.
+func TestResolvedNotificationGetsOwnAISummary(t *testing.T) {
+	rl := offlineRule()
+	rl.CooldownSeconds = 0
+	a := &recoveryAwareAnalyzer{}
+	rig := newRig(t, rl)
+	rig.runner = NewRunner(Config{
+		Store: rig.db, Clock: rig.clock, Esc: rig.esc, RulesTTL: time.Hour,
+		AI: AIConfig{Analyzers: []bellapi.Analyzer{a}, DailyBudget: 10, CacheTTL: time.Minute},
+	})
+
+	fault := offlineEvent(rig.now)
+	rig.handle(t, fault)
+	ns := rig.notifs(t)
+	require.Len(t, ns, 1)
+	assert.Contains(t, ns[0].Body, "离线，请检查供电")
+
+	rig.now = rig.now.Add(10 * time.Second)
+	resolved := resolvedFor(offlineEvent(rig.now), rig.now)
+	rig.handle(t, resolved)
+
+	ns = rig.notifs(t)
+	require.Len(t, ns, 2)
+	rec := ns[0]
+	require.True(t, rec.Resolved)
+	assert.Contains(t, rec.Body, "已恢复正常", "recovery notification carries its own AI summary")
+	assert.NotContains(t, rec.Body, "离线，请检查供电", "firing cache must not leak into the recovery summary")
+	assert.Contains(t, rec.Body, "NVR-01 失联", "the original L0 body stays below the summary")
+	assert.Equal(t, 2, a.calls, "firing and recovery are analyzed separately")
+	assert.Empty(t, rec.AIStatus)
+}
+
+// When the analyzer fails, the recovery still notifies with the L0 text,
+// keeps the original severity and carries the degradation annotation.
+func TestResolvedNotificationDegradesToL0OnAIFailure(t *testing.T) {
+	rl := offlineRule()
+	rl.CooldownSeconds = 0
+	a := &fakeAnalyzer{name: "broken", err: errors.New("boom")}
+	rig := newRig(t, rl)
+	rig.runner = NewRunner(Config{
+		Store: rig.db, Clock: rig.clock, Esc: rig.esc, RulesTTL: time.Hour,
+		AI: AIConfig{Analyzers: []bellapi.Analyzer{a}, DailyBudget: 10},
+	})
+
+	fault := offlineEvent(rig.now)
+	rig.handle(t, fault)
+	rig.now = rig.now.Add(10 * time.Second)
+	rig.handle(t, resolvedFor(fault, rig.now))
+
+	ns := rig.notifs(t)
+	require.Len(t, ns, 2)
+	rec := ns[0]
+	require.True(t, rec.Resolved)
+	assert.Contains(t, rec.Body, "NVR-01 失联", "L0 recovery body survives AI failure")
+	assert.Equal(t, bellapi.SeverityError, rec.Severity, "AI never changes the recovery severity")
+	assert.Contains(t, rec.AIStatus, "broken:error", "degradation is annotated on the recovery notification")
 }
 
 func ruleNameOf(t *testing.T, rig *testRig, id int64) string {

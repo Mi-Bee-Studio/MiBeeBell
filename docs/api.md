@@ -33,7 +33,13 @@
 | GET/POST/PUT/DELETE | `/api/v1/rules[/{id}]` | 规则 CRUD（match 含可选 `expr` 条件表达式，语法见 [pipeline.md](pipeline.md) §1.1；保存时校验，非法 → 400） |
 | POST | `/api/v1/rules/preview` | 规则命中预览（干跑，见 §2.8） |
 | GET/POST/PUT/DELETE | `/api/v1/channels[/{id}]` | 渠道 CRUD；返回时凭证脱敏 `***`。`Mode` = `broadcast`（默认；收件人必填，可被规则/升级/日报/巡检引用）或 `template`（仅按人订阅模板，收件人可空、禁止被规则/升级/日报/巡检引用）；`/channels/{name}/test` 对 template 返回 400 `template_channel` |
-| POST | `/api/v1/channels/{name}/test` | 发测试通知（渲染 "MiBeeBell 测试" + 当前时间） |
+| POST | `/api/v1/channels/{name}/test` | 发测试通知（标题 `🧪【信息】MiBeeBell 测试通知`，正文含渠道名/类型与当前时间） |
+| POST | `/api/v1/channels/qr/start` | 启动渠道扫码接入会话：`{"type":"clawbot|qqbot","channel_id"?:N,"name"?:string}`（新建需 `name`，更新需 `channel_id` 且渠道类型一致）→ `{session_id,type,status,message?,qr_image?,qr_text?,expires_at?,channel_id?,channel_name?}`；`qr_image` 为 PNG data URL，响应永不返回凭据 |
+| GET | `/api/v1/channels/qr/{session_id}` | 扫码会话快照（结构同上）；`status` ∈ `wait\|scaned\|need_verifycode\|confirmed\|expired\|blocked\|error\|cancelled`，`confirmed` 只带 `channel_id`/`channel_name` |
+| POST | `/api/v1/channels/qr/{session_id}/verify` | 提交手机显示的验证码 `{"code":"..."}` → `{"status":"ok"}`（仅 `need_verifycode` 状态；否则 400；空码 400） |
+| DELETE | `/api/v1/channels/qr/{session_id}` | 取消扫码会话（幂等）→ `{"status":"cancelled"}`；`confirmed` 的会话不再变化 |
+
+扫码接入（`clawbot` / `qqbot`）：`start` 后服务端在后台驱动官方扫码协议（微信 iLink 或 QQ 开放平台绑定任务），前端轮询快照并在 `need_verifycode` 时调用 `verify`；`confirmed` 时凭据自动落库（新建渠道默认启用、`broadcast` 模式；指定 `channel_id` 时保留其余配置字段并合并新凭据）并触发分发器重载。
 | GET/POST/DELETE | `/api/v1/silences[/{id}]` | 静默窗口；POST 用 `match` 限定作用域（`duration` 可同时给定时长），或 `{"global":true,"duration":"1h"}` **显式全局静默**（空 match；`dedup_key` 参数已删除，传了会 400 `dedup_key_removed`）；`{"cron":"23:00-06:00"}` 每日时间窗（跨午夜）；联邦聚合站可加 `"federate":true` 同步下发成员站 |
 | GET/POST/PUT/DELETE | `/api/v1/subscriptions[/{id}]` | 按人订阅 CRUD（P2 订阅层，见 §2.9）：通知在规则渠道之外按人扇出，每条记录 = 人 × 选择器 × 渠道收件覆盖 × 免打扰 |
 | POST | `/api/v1/events/{id}/feedback` | `{"action":"confirm|false_positive|ack"}`（已实现 M8：event→最新通知解析，actor 可选） |
