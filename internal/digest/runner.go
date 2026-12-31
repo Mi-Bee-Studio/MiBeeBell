@@ -84,6 +84,14 @@ func (r *Runner) Tick(ctx context.Context, manual bool) TickResult {
 		if manual {
 			r.log.Info("digest test: nothing to send")
 		}
+		if !manual {
+			// Yesterday's window is final once the due hour is reached; record
+			// the day as handled so the minute loop does not re-query and log
+			// the same skip until midnight.
+			if err := r.db.MarkDigestSent(ctx, now.In(r.loc).Format("2006-01-02"), now.UnixMilli()); err != nil {
+				r.log.Warn("digest state write failed", "err", err)
+			}
+		}
 		return TickResult{Skipped: "min_count", Count: len(rows)}
 	}
 	channels, err := r.db.ListChannels(ctx)
@@ -92,10 +100,12 @@ func (r *Runner) Tick(ctx context.Context, manual bool) TickResult {
 		return TickResult{Skipped: "error"}
 	}
 	sent := Send(ctx, channels, cfg.Channels, *msg)
-	r.log.Info("digest delivered", "notifications", len(rows), "channels", sent)
 	if sent == 0 {
+		r.log.Warn("digest delivery failed: no target channel reached",
+			"notifications", len(rows), "targets", len(cfg.Channels))
 		return TickResult{Skipped: "no_channel", Count: len(rows)}
 	}
+	r.log.Info("digest delivered", "notifications", len(rows), "channels", sent)
 	if !manual {
 		if err := r.db.MarkDigestSent(ctx, now.In(r.loc).Format("2006-01-02"), now.UnixMilli()); err != nil {
 			r.log.Warn("digest state write failed", "err", err)

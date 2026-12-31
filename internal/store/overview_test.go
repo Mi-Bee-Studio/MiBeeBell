@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"path/filepath"
 	"strconv"
 	"testing"
 	"time"
@@ -120,6 +121,27 @@ func TestFlowStatsFoldsStaleSourcesInWindow(t *testing.T) {
 	assert.Equal(t, int64(2), st.Sources["zbx"]) // n2 + n3
 	assert.Equal(t, int64(0), st.PrunedSources)
 	assert.Len(t, st.Edges, 3) // nvr/1 + zbx/2 + zbx/1
+}
+
+// A failure on the second query (context canceled when the dashboard closes,
+// missing column, busy DB) must return an error, never panic in a deferred
+// Close that captured the reassigned rows variable (production panic
+// 2026-12-29 / 2026-12-30). The first query succeeds on this partial schema;
+// the second one fails because rule_id does not exist.
+func TestFlowStatsSecondQueryFailureDoesNotPanic(t *testing.T) {
+	db, err := openSQLite(filepath.Join(t.TempDir(), "partial.db"))
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = db.Close() })
+	_, err = db.Exec(`CREATE TABLE notifications (source TEXT, created_at INTEGER)`)
+	require.NoError(t, err)
+
+	var st FlowStats
+	require.NotPanics(t, func() {
+		st, err = db.FlowStats(context.Background(), 7, time.Now().UnixMilli())
+	})
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "flow edges")
+	assert.Empty(t, st.Sources)
 }
 
 // The 30-day janitor deletes entryless idle sources (notifications with

@@ -276,3 +276,52 @@ func TestTickResultReporting(t *testing.T) {
 	res = r.Tick(ctx, false)
 	assert.Equal(t, "not_due", res.Skipped)
 }
+
+// A quiet yesterday below min_count is final once the due hour is reached:
+// record the day as handled so the minute loop does not re-query and log
+// "digest skipped (below min count)" for the rest of the day (267 lines on
+// 2026-12-29). Also keep the log honest when no channel was reached.
+func TestScheduledQuietDayHandledOnceAndFailureLog(t *testing.T) {
+	db := openDB(t)
+	ctx := context.Background()
+	loc := time.FixedZone("CST", 8*3600)
+	clk := time.Date(2026, 11, 6, 9, 0, 0, 0, loc)
+	var buf strings.Builder
+	log := slog.New(slog.NewTextHandler(&buf, nil))
+	cfg := Config{Enabled: true, Hour: 8, MinCount: 5, Channels: []string{"sink"}}
+	r := NewRunner(db, "Asia/Shanghai", log, func() Config { return cfg }).WithClock(func() time.Time { return clk })
+
+	res := r.Tick(ctx, false)
+	assert.Equal(t, "min_count", res.Skipped)
+	day, err := db.GetDigestLastDay(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, "2026-11-06", day, "quiet day is handled once")
+
+	buf.Reset()
+	res = r.Tick(ctx, false)
+	assert.Equal(t, "not_due", res.Skipped)
+	assert.Empty(t, buf.String(), "handled quiet day must not log again")
+
+	// Due day with a notification but a channel that cannot send: no misleading
+	// "delivered" log, and the day stays unhandled for retry.
+	db2 := openDB(t)
+	yday := time.Date(2026, 11, 5, 10, 0, 0, 0, loc)
+	require.NoError(t, db2.InsertEvent(ctx, &bellapi.Event{ID: "ev-fail-1", Source: "mibee-nvr", Type: "health.lost",
+		Severity: "error", Title: "离线", DedupKey: "dk-fail", FiredAt: yday}))
+	require.NoError(t, db2.InsertNotification(ctx, &store.Notification{
+		ID: "n-fail-1", EventID: "ev-fail-1", Severity: "error", Source: "mibee-nvr", Title: "离线", CreatedAt: yday}))
+	require.NoError(t, db2.InsertChannel(ctx, &store.Channel{
+		Name: "sink", Type: "webhook", Enabled: true, ConfigJSON: `{"url":"http://127.0.0.1:1/unreachable"}`}))
+	var fbuf strings.Builder
+	flog := slog.New(slog.NewTextHandler(&fbuf, nil))
+	failCfg := cfg
+	failCfg.MinCount = 1
+	fr := NewRunner(db2, "Asia/Shanghai", flog, func() Config { return failCfg }).WithClock(func() time.Time { return clk })
+	res = fr.Tick(ctx, false)
+	assert.Equal(t, "no_channel", res.Skipped)
+	assert.Contains(t, fbuf.String(), "digest delivery failed")
+	assert.NotContains(t, fbuf.String(), "digest delivered")
+	day, err = db2.GetDigestLastDay(ctx)
+	require.NoError(t, err)
+	assert.Empty(t, day, "failed delivery retries on a later tick")
+}

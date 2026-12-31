@@ -102,49 +102,59 @@ func (d *DB) FlowStats(ctx context.Context, windowDays, nowMS int64) (FlowStats,
 		last int64
 	}
 	srcs := map[string]srcAgg{}
-	rows, err := d.QueryContext(ctx, `SELECT source, COUNT(1), MAX(created_at) FROM notifications GROUP BY source`)
-	if err != nil {
-		return st, fmt.Errorf("flow sources: %w", err)
-	}
-	defer func() { _ = rows.Close() }()
-	for rows.Next() {
-		var src string
-		var a srcAgg
-		if err := rows.Scan(&src, &a.n, &a.last); err != nil {
-			return st, fmt.Errorf("scan flow source: %w", err)
+	// Each query owns its rows locally: reusing one `rows` variable with a
+	// deferred Close panics when the second QueryContext fails and leaves the
+	// deferred call closing a nil *sql.Rows (and a canceled dashboard fetch is
+	// enough to hit it).
+	if err := func() (err error) {
+		rows, err := d.QueryContext(ctx, `SELECT source, COUNT(1), MAX(created_at) FROM notifications GROUP BY source`)
+		if err != nil {
+			return fmt.Errorf("flow sources: %w", err)
 		}
-		srcs[src] = a
-	}
-	if err := rows.Err(); err != nil {
-		return st, err
-	}
-	if err := rows.Close(); err != nil {
+		defer func() {
+			if cerr := rows.Close(); err == nil && cerr != nil {
+				err = cerr
+			}
+		}()
+		for rows.Next() {
+			var src string
+			var a srcAgg
+			if err := rows.Scan(&src, &a.n, &a.last); err != nil {
+				return fmt.Errorf("scan flow source: %w", err)
+			}
+			srcs[src] = a
+		}
+		return rows.Err()
+	}(); err != nil {
 		return st, err
 	}
 
-	rows, err = d.QueryContext(ctx, `SELECT source, rule_id, COUNT(1)
-		 FROM notifications WHERE rule_id > 0 GROUP BY source, rule_id`)
-	if err != nil {
-		return st, fmt.Errorf("flow edges: %w", err)
-	}
-	defer func() { _ = rows.Close() }()
 	type edgeKey struct {
 		src  string
 		rule int64
 	}
 	kept := map[edgeKey]int64{}
-	for rows.Next() {
-		var src string
-		var rid, n int64
-		if err := rows.Scan(&src, &rid, &n); err != nil {
-			return st, fmt.Errorf("scan flow edge: %w", err)
+	if err := func() (err error) {
+		rows, err := d.QueryContext(ctx, `SELECT source, rule_id, COUNT(1)
+			 FROM notifications WHERE rule_id > 0 GROUP BY source, rule_id`)
+		if err != nil {
+			return fmt.Errorf("flow edges: %w", err)
 		}
-		kept[edgeKey{src, rid}] = n
-	}
-	if err := rows.Err(); err != nil {
-		return st, err
-	}
-	if err := rows.Close(); err != nil {
+		defer func() {
+			if cerr := rows.Close(); err == nil && cerr != nil {
+				err = cerr
+			}
+		}()
+		for rows.Next() {
+			var src string
+			var rid, n int64
+			if err := rows.Scan(&src, &rid, &n); err != nil {
+				return fmt.Errorf("scan flow edge: %w", err)
+			}
+			kept[edgeKey{src, rid}] = n
+		}
+		return rows.Err()
+	}(); err != nil {
 		return st, err
 	}
 

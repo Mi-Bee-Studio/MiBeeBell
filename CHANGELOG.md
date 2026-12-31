@@ -69,6 +69,19 @@ All notable changes to this project are documented here. The format follows
   integration guide; fixed broken English screenshot paths and the
   MiBeeNvr integration image links.
 
+### Fixed
+
+- **Overview flow graph panic**: `FlowStats` reused one `rows` variable with
+  a deferred close; when the second query failed (e.g. the dashboard request
+  was canceled mid-load) the deferred close hit a nil `*sql.Rows` and panicked
+  in the HTTP handler. Each query now owns and closes its own rows and returns
+  the error cleanly.
+- **Daily digest quiet days & failure logging**: once the due hour is reached,
+  a quiet yesterday below `min_count` is recorded as handled instead of being
+  re-queried and logged every minute for the rest of the day; a delivery that
+  reached zero channels now logs a warning (and retries) rather than claiming
+  `digest delivered`.
+
 ## [0.3.0] — 2026-12-29
 
 ### Added
