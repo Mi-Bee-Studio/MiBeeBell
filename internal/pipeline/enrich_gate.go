@@ -505,12 +505,18 @@ func (e *enrichGate) Status() AIStatusSnapshot {
 
 // cacheKey groups a dedup cluster into one analysis unit (research §6.5
 // mechanism 2: the AI request unit is the cluster, not the event — the
-// dedup gate has already merged the cluster upstream).
+// dedup gate has already merged the cluster upstream). Recoveries sharing a
+// firing cluster's dedup_key get their own namespace so a fault summary is
+// never served for an all-clear (or vice versa).
 func cacheKey(ev *bellapi.Event) string {
+	key := ev.Type + "|" + ev.SourceRef
 	if ev.DedupKey != "" {
-		return ev.DedupKey
+		key = ev.DedupKey
 	}
-	return ev.Type + "|" + ev.SourceRef
+	if ev.IsResolved() {
+		return "resolved|" + key
+	}
+	return key
 }
 
 // applyEnrichment annotates the event; returns whether anything changed.

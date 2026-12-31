@@ -71,6 +71,12 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- **Recovery notifications now carry an AI summary**: `resolved` events reach
+  the `enrich` stage after the silence gate, so recoveries get a human summary
+  of what came back (grounded in the original L0 text below it). A separate
+  `resolved|` cache namespace prevents the firing alert's summary from being
+  served for the all-clear, and AI failure/timeout/budget exhaustion still
+  degrades to the L0 body without changing the original severity.
 - **Overview flow graph panic**: `FlowStats` reused one `rows` variable with
   a deferred close; when the second query failed (e.g. the dashboard request
   was canceled mid-load) the deferred close hit a nil `*sql.Rows` and panicked

@@ -32,6 +32,7 @@ func TestOpenAICompatParsesEnrichment(t *testing.T) {
 		user := msgs[1].(map[string]any)["content"].(string)
 		assert.Contains(t, user, `"source_ref":"cam-1"`, "event context travels in the user message")
 		assert.Contains(t, user, `"dedup_count":3`)
+		assert.Contains(t, user, `"resolved":false`)
 
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`{"choices":[{"message":{"content":"分析如下：\n{\"summary\":\"客厅摄像头夜间高频失联，疑似供电问题\",\"severity_hint\":\"warning\",\"tags\":{\"pattern\":\"夜间高频\",\"confidence\":\"中\"},\"cluster_hint\":\"power-zone-a\"}"}}]}`))
@@ -51,6 +52,28 @@ func TestOpenAICompatParsesEnrichment(t *testing.T) {
 	assert.Equal(t, "warning", enr.SeverityHint)
 	assert.Equal(t, "夜间高频", enr.Tags["pattern"])
 	assert.Equal(t, "power-zone-a", enr.ClusterHint)
+}
+
+func TestOpenAICompatMarksResolvedEvents(t *testing.T) {
+	srv := chatSrv(t, func(w http.ResponseWriter, r *http.Request) {
+		var req map[string]any
+		require.NoError(t, json.NewDecoder(r.Body).Decode(&req))
+		msgs := req["messages"].([]any)
+		system := msgs[0].(map[string]any)["content"].(string)
+		user := msgs[1].(map[string]any)["content"].(string)
+		assert.Contains(t, system, "恢复事件", "the prompt tells the model how to summarize a recovery")
+		assert.Contains(t, user, `"resolved":true`)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"choices":[{"message":{"content":"{\"summary\":\"NVR-01 的 cam-1 已恢复正常\"}"}}]}`))
+	})
+	a := NewOpenAICompat(ProviderConfig{Name: "ds", BaseURL: srv.URL, Model: "m"})
+	now := time.Now()
+	enr, err := a.Analyze(context.Background(), &bellapi.Event{
+		Source: "mibee-nvr", SourceRef: "cam-1", Type: "health.restored",
+		Severity: "info", Title: "摄像头恢复", Body: "b", ResolvedAt: &now,
+	})
+	require.NoError(t, err)
+	assert.Equal(t, "NVR-01 的 cam-1 已恢复正常", enr.Summary)
 }
 
 func TestOpenAICompatFailures(t *testing.T) {
