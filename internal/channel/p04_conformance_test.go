@@ -11,7 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// p04Message is the shared fixture message for the v0.4 channel batch.
+// p04Message is the shared fixture message for the v0.3.1 channel batch.
 func p04Message() bellapi.RenderedMessage {
 	return bellapi.RenderedMessage{Title: "摄像头cam-1 掉线", Body: "NVR-01 失联",
 		Severity: bellapi.SeverityError, Lang: "zh-CN"}

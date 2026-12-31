@@ -91,7 +91,7 @@ func (s *Server) Handle(ctx context.Context, req rpcRequest) *rpcResponse {
 		resp.Result = map[string]any{
 			"protocolVersion": "2024-11-05",
 			"capabilities":    map[string]any{"tools": map[string]any{}},
-			"serverInfo":      map[string]any{"name": "mibee-bell", "version": "0.3.0"},
+			"serverInfo":      map[string]any{"name": "mibee-bell", "version": "0.3.1"},
 		}
 	case "notifications/initialized", "ping":
 		if req.ID == nil {

@@ -50,7 +50,7 @@ const (
 	// business API base (the confirmed login may return a different baseurl).
 	clawDefaultBaseURL  = "https://ilinkai.weixin.qq.com"
 	clawChannelVersion  = "3.0.0" // server requires 3.x.x
-	clawBotAgent        = "MiBeeBell/0.4.0"
+	clawBotAgent        = "MiBeeBell/0.3.1"
 	clawClientVersion   = 0x030000 // 3.0.0 encoded as 0x00MMNNPP -> 196608
 	clawLongPollTimeout = 45 * time.Second
 )

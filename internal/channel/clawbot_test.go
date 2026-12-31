@@ -181,7 +181,7 @@ func TestClawbotHeaderConstruction(t *testing.T) {
 
 	info := clawBaseInfo()
 	assert.Equal(t, "3.0.0", info["channel_version"])
-	assert.Equal(t, "MiBeeBell/0.4.0", info["bot_agent"])
+	assert.Equal(t, "MiBeeBell/0.3.1", info["bot_agent"])
 }
 
 func TestClawbotSendSuccess(t *testing.T) {
@@ -221,7 +221,7 @@ func TestClawbotSendSuccess(t *testing.T) {
 	assert.Equal(t, "摄像头掉线\n\nNVR-01 失联", item["text_item"].(map[string]any)["text"])
 	binfo := req.body["base_info"].(map[string]any)
 	assert.Equal(t, "3.0.0", binfo["channel_version"])
-	assert.Equal(t, "MiBeeBell/0.4.0", binfo["bot_agent"])
+	assert.Equal(t, "MiBeeBell/0.3.1", binfo["bot_agent"])
 
 	// ret == 0 is also success
 	srv2, _ := newClawSendServer(t, `{"ret":0}`, http.StatusOK)

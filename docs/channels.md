@@ -74,7 +74,7 @@ func Register(typeName string, f Factory)
 | `opsgenie` | Opsgenie | 60 / 60s | `GenieKey` 头；severity→P1（critical）/P2（error）/P3（warning）/P4（info）；告警以 `alias` = dedup_key 创建（同一告警未关闭时重复通知在 Opsgenie 侧合并计数）；**恢复 = 按 alias 关闭**（`POST /v2/alerts/{alias}/close?identifierType=alias`）；**建议只挂 `escalate_to`** |
 | `line` | LINE Messaging API | 60 / 60s | Bearer token 文本 push（5000 字截断）；`to` = 用户/群组 ID |
 
-五者均支持 `proxy` 出站代理与 `api_base` 覆盖。至此 v0.1–v0.3 路线图渠道（8+3+5 = 16 类）全部接线；加上插件渠道 `sms_aliyun` 与 `bell-forward` 共 18 个注册类型；长尾经 nikoksr/notify 兜底适配器另行扩展（外包其 Send，自控重试/审计，见调研 §2.3）。v0.4 批次再落 13 类（见 2d），共 31 个注册类型（另有历史兼容 `scout` 占位，不在 UI 显示）。
+五者均支持 `proxy` 出站代理与 `api_base` 覆盖。至此 v0.1–v0.3 路线图渠道（8+3+5 = 16 类）全部接线；加上插件渠道 `sms_aliyun` 与 `bell-forward` 共 18 个注册类型；长尾经 nikoksr/notify 兜底适配器另行扩展（外包其 Send，自控重试/审计，见调研 §2.3）。v0.3.1 批次再落 13 类（见 2d），共 31 个注册类型（另有历史兼容 `scout` 占位，不在 UI 显示）。
 
 ## 2c. 插件体系渠道（#73，2026-12-15）
 
@@ -82,7 +82,7 @@ func Register(typeName string, f Factory)
 |---|---|---|---|
 | `sms_aliyun` | 阿里云短信（插件试点） | 30 / 60s | Dysmsapi SendSms 签名 GET（HMAC-SHA1，纯 Go 无 SDK）；模板 `${content}` 变量=渲染标题+正文（500 字截断，恢复带【已恢复】前缀）；错误只透传 API 的 Code/Message；支持 `api_base`/`proxy`。基于插件 manifest 契约构建——见[插件开发规范](plugin-dev.md)。
 
-## 2d. v0.4 渠道批次（13 个，2026-12-30 落地）
+## 2d. v0.3.1 渠道批次（13 个，2026-12-30 落地）
 
 | type | 渠道 | 限速声明（默认） | 备注 |
 |---|---|---|---|
@@ -117,7 +117,7 @@ func Register(typeName string, f Factory)
 2. **限速**：per-channel 令牌桶（参数取 `RateLimit()` 与配置较小值）。
 3. **审计**：每次尝试落 `deliveries`（状态/attempt/响应码/错误摘要）。
 4. **健康探测**：连续 5 次失败 → `channels.health_status=degraded` → UI 标记 + 可选通知管理员"该换渠道了"（调研战略报告原则 5：默认配置永远 ≥2 渠道）。
-5. **日预算**（v0.4 落地）：渠道 config 配 `daily_budget_events: N` 后，当日（本地时区零点起）已送达事件数（deliveries 表 DISTINCT notification_id、status=sent）达到 N 即跳过并记审计（状态 `skipped:daily_budget`），不阻塞其他渠道；计数查询失败放行（坏计数不能吞告警）。付费渠道建议配置。
+5. **日预算**（v0.3.1 落地）：渠道 config 配 `daily_budget_events: N` 后，当日（本地时区零点起）已送达事件数（deliveries 表 DISTINCT notification_id、status=sent）达到 N 即跳过并记审计（状态 `skipped:daily_budget`），不阻塞其他渠道；计数查询失败放行（坏计数不能吞告警）。付费渠道建议配置。
 
 ## 4. 消息渲染（render 包）
 

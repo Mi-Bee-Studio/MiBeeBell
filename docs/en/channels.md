@@ -74,7 +74,7 @@ All three support the `proxy` outbound proxy and self-hosted server overrides.
 | `opsgenie` | Opsgenie | 60 / 60s | `GenieKey` header; severity→P1 (critical)/P2 (error)/P3 (warning)/P4 (info); alerts are created with `alias` = dedup_key (repeat notifications for an unclosed alert are merged and counted on the Opsgenie side); **recovery = close by alias** (`POST /v2/alerts/{alias}/close?identifierType=alias`); **recommended for `escalate_to` only** |
 | `line` | LINE Messaging API | 60 / 60s | Bearer-token text push (truncated at 5000 characters); `to` = user/group ID |
 
-All five support the `proxy` outbound proxy and `api_base` overrides. With this, every v0.1–v0.3 roadmap channel (8+3+5 = 16 types) is wired; with the plugin channel `sms_aliyun` and `bell-forward` there are 18 registered types; the long tail is extended separately via nikoksr/notify fallback adapters (Send is delegated to the library, while retry/audit stay in our own hands; see survey §2.3). The v0.4 batch adds 13 more types (see 2d), for 31 registered types (plus the hidden legacy `scout` placeholder).
+All five support the `proxy` outbound proxy and `api_base` overrides. With this, every v0.1–v0.3 roadmap channel (8+3+5 = 16 types) is wired; with the plugin channel `sms_aliyun` and `bell-forward` there are 18 registered types; the long tail is extended separately via nikoksr/notify fallback adapters (Send is delegated to the library, while retry/audit stay in our own hands; see survey §2.3). The v0.3.1 batch adds 13 more types (see 2d), for 31 registered types (plus the hidden legacy `scout` placeholder).
 
 ## 2c. Plugin-framework channels (#73, 2026-12-15)
 
@@ -82,7 +82,7 @@ All five support the `proxy` outbound proxy and `api_base` overrides. With this,
 |---|---|---|---|
 | `sms_aliyun` | Aliyun SMS (plugin pilot) | 30 / 60s | Dysmsapi SendSms signed GET (HMAC-SHA1, pure Go, no SDK); template `${content}` variable = rendered title+body (500-char truncation, recoveries prefixed 【已恢复】); errors pass through only the API Code/Message; `api_base`/`proxy` supported. Built on the plugin manifest contract — see [plugin-dev spec](plugin-dev.md).
 
-## 2d. v0.4 channel batch (13 channels, 2026-12-30)
+## 2d. v0.3.1 channel batch (13 channels, 2026-12-30)
 
 | type | Channel | Rate-limit declaration | Notes |
 |---|---|---|---|
@@ -117,7 +117,7 @@ All five support the `proxy` outbound proxy and `api_base` overrides. With this,
 2. **Rate limiting**: per-channel token bucket (parameters take the smaller of `RateLimit()` and the configuration).
 3. **Audit**: every attempt lands in `deliveries` (status/attempt/response code/error digest).
 4. **Health probing**: 5 consecutive failures → `channels.health_status=degraded` → UI marker + optional admin notification that "it is time to switch channels" (survey strategy report principle 5: the default configuration always has ≥2 channels).
-5. **Daily budget** (implemented in v0.4): a channel configured with `daily_budget_events: N` trips once it delivered N distinct events for the local day (COUNT(DISTINCT notification_id) with status=sent from the deliveries ledger, since local midnight) — the dispatcher skips and audits (`skipped:daily_budget`) without blocking other channels, and fails open when the ledger query errors (a broken counter must never silence alerts). Recommended for paid channels.
+5. **Daily budget** (implemented in v0.3.1): a channel configured with `daily_budget_events: N` trips once it delivered N distinct events for the local day (COUNT(DISTINCT notification_id) with status=sent from the deliveries ledger, since local midnight) — the dispatcher skips and audits (`skipped:daily_budget`) without blocking other channels, and fails open when the ledger query errors (a broken counter must never silence alerts). Recommended for paid channels.
 
 ## 4. Message rendering (the render package)
 

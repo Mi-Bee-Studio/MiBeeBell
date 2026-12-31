@@ -4,11 +4,11 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [semantic versioning](https://semver.org/).
 
-## [Unreleased]
+## [0.3.1] — 2026-12-31
 
 ### Added
 
-- **13 new notification channels** (v0.4 batch): `qqbot` (QQ official bot
+- **13 new notification channels** (v0.3.1 batch): `qqbot` (QQ official bot
   active push to group/user openids, token cache + permanent/retryable err_code
   classification), `gotify` (self-hosted push, severity→priority, recovery caps
   at 3), `home_assistant` (notify service with per-person target), `mqtt_out`

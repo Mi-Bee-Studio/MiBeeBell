@@ -19,7 +19,7 @@ func TestAllAdaptersInterfaceConformance(t *testing.T) {
 		"discord_webhook": {"url": "http://127.0.0.1:1/x"},
 		"webhook":         {"url": "http://127.0.0.1:1/x"},
 		"scout":           {},
-		// v0.4 batch
+		// v0.3.1 batch
 		"qqbot":          {"app_id": "A", "secret": "S", "api_base": "http://127.0.0.1:1/x"},
 		"gotify":         {"server": "http://127.0.0.1:1/x"},
 		"home_assistant": {"server": "http://127.0.0.1:1/x", "token": "T"},
