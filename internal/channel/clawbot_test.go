@@ -218,7 +218,7 @@ func TestClawbotSendSuccess(t *testing.T) {
 	require.Len(t, items, 1)
 	item := items[0].(map[string]any)
 	assert.Equal(t, float64(1), item["type"])
-	assert.Equal(t, "摄像头掉线\nNVR-01 失联", item["text_item"].(map[string]any)["text"])
+	assert.Equal(t, "摄像头掉线\n\nNVR-01 失联", item["text_item"].(map[string]any)["text"])
 	binfo := req.body["base_info"].(map[string]any)
 	assert.Equal(t, "3.0.0", binfo["channel_version"])
 	assert.Equal(t, "MiBeeBell/0.4.0", binfo["bot_agent"])

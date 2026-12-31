@@ -69,7 +69,8 @@ func TestQQBotUserAndGroupPaths(t *testing.T) {
 	assert.Equal(t, "/v2/groups/G1/messages", cap.paths[1])
 	assert.Equal(t, "QQBot AT", cap.auths[0])
 	content, _ := cap.bodies[0]["content"].(string)
-	assert.Contains(t, content, `"content"`, "content is the QQ text JSON envelope")
+	assert.Equal(t, "【错误】cam-1 离线\n\nNVR-01 失联", content, "msg_type=0 content is plain text, not a JSON envelope")
+	assert.Equal(t, float64(0), cap.bodies[0]["msg_type"])
 }
 
 func TestQQBotTokenCachedAndSeqIncrements(t *testing.T) {

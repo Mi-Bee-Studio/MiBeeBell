@@ -58,6 +58,11 @@ All notable changes to this project are documented here. The format follows
   keys + plugintest conformance); `secret_key` joined the at-rest encryption
   key list; UI schemas, the interface conformance suite and the bilingual
   channel docs cover the whole batch.
+- **Channel message polish**: QQ official bot `msg_type=0` content is now
+  plain text (the JSON-wrapped `{"content":...}` envelope was shown literally
+  by QQ); both QQBot and ClawBot separate title and body with a blank line;
+  the manual channel-test message now names the channel/type and timestamp
+  instead of the bare `channel test` line.
 - **Docs & user guide refresh**: new sections for the foldable channel-type
   picker, QQ/ClawBot QR onboarding and the MiBeeNvr / MiBeeSteward
   integrations with redacted screenshots; new bilingual MiBeeSteward

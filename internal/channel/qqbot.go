@@ -198,19 +198,17 @@ func (c *qqbotChannel) sendOnce(ctx context.Context, appToken string, msg bellap
 	c.seq++
 	seq := c.seq
 	c.mu.Unlock()
-	inner, err := json.Marshal(map[string]string{"content": msg.Title + "\n" + msg.Body})
-	if err != nil {
-		return fmt.Errorf("qqbot: content marshal: %w", err)
-	}
 	prefix := "/v2/users/"
 	if c.target == "group" {
 		prefix = "/v2/groups/"
 	}
+	// msg_type=0 is plain text: `content` carries the message itself. (A
+	// JSON-wrapped {"content": ...} string is shown literally by QQ.)
 	payload := struct {
 		MsgType int    `json:"msg_type"`
 		MsgSeq  int    `json:"msg_seq"`
 		Content string `json:"content"`
-	}{MsgType: 0, MsgSeq: seq, Content: string(inner)}
+	}{MsgType: 0, MsgSeq: seq, Content: msg.Title + "\n\n" + msg.Body}
 	raw, err := doPostJSON(ctx, c.client,
 		c.apiBase+prefix+url.PathEscape(c.openid)+"/messages",
 		payload, map[string]string{"Authorization": "QQBot " + appToken})

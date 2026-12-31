@@ -267,7 +267,7 @@ func (c *clawbotChannel) postMessage(ctx context.Context, msg bellapi.RenderedMe
 			ContextToken: contextToken,
 			ItemList: []clawMessageItem{{
 				Type:     1, // TEXT
-				TextItem: &clawTextItem{Text: msg.Title + "\n" + msg.Body},
+				TextItem: &clawTextItem{Text: msg.Title + "\n\n" + msg.Body},
 			}},
 		},
 		"base_info": clawBaseInfo(),

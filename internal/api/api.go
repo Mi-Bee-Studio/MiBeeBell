@@ -905,8 +905,11 @@ func (h *Handler) channelTest(w http.ResponseWriter, r *http.Request, name strin
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
 	defer cancel()
+	now := time.Now().Format("2006-01-02 15:04:05 -07:00")
 	msg := bellapi.RenderedMessage{
-		Title: "🧪【信息】MiBeeBell 测试通知", Body: "channel test\n— MiBeeBell · admin",
+		Title: "🧪【信息】MiBeeBell 测试通知",
+		Body: "这是一条来自蜂铃 MiBeeBell 的渠道连通性测试通知，用于确认本渠道可正常接收告警。\n\n" +
+			"渠道：" + name + "（" + row.Type + "）\n发送时间：" + now + "\n— MiBeeBell · 渠道测试",
 		Severity: bellapi.SeverityInfo, Lang: "zh-CN",
 	}
 	if err := ch.Send(ctx, msg); err != nil {

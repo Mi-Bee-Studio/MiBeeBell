@@ -33,7 +33,7 @@
 | GET/POST/PUT/DELETE | `/api/v1/rules[/{id}]` | 规则 CRUD（match 含可选 `expr` 条件表达式，语法见 [pipeline.md](pipeline.md) §1.1；保存时校验，非法 → 400） |
 | POST | `/api/v1/rules/preview` | 规则命中预览（干跑，见 §2.8） |
 | GET/POST/PUT/DELETE | `/api/v1/channels[/{id}]` | 渠道 CRUD；返回时凭证脱敏 `***`。`Mode` = `broadcast`（默认；收件人必填，可被规则/升级/日报/巡检引用）或 `template`（仅按人订阅模板，收件人可空、禁止被规则/升级/日报/巡检引用）；`/channels/{name}/test` 对 template 返回 400 `template_channel` |
-| POST | `/api/v1/channels/{name}/test` | 发测试通知（渲染 "MiBeeBell 测试" + 当前时间） |
+| POST | `/api/v1/channels/{name}/test` | 发测试通知（标题 `🧪【信息】MiBeeBell 测试通知`，正文含渠道名/类型与当前时间） |
 | POST | `/api/v1/channels/qr/start` | 启动渠道扫码接入会话：`{"type":"clawbot|qqbot","channel_id"?:N,"name"?:string}`（新建需 `name`，更新需 `channel_id` 且渠道类型一致）→ `{session_id,type,status,message?,qr_image?,qr_text?,expires_at?,channel_id?,channel_name?}`；`qr_image` 为 PNG data URL，响应永不返回凭据 |
 | GET | `/api/v1/channels/qr/{session_id}` | 扫码会话快照（结构同上）；`status` ∈ `wait\|scaned\|need_verifycode\|confirmed\|expired\|blocked\|error\|cancelled`，`confirmed` 只带 `channel_id`/`channel_name` |
 | POST | `/api/v1/channels/qr/{session_id}/verify` | 提交手机显示的验证码 `{"code":"..."}` → `{"status":"ok"}`（仅 `need_verifycode` 状态；否则 400；空码 400） |
