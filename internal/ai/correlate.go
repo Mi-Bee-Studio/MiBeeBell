@@ -252,6 +252,7 @@ func AnnotateCauses(ctx context.Context, providers []*OpenAICompat, clusters []C
 	if len(providers) == 0 || len(clusters) == 0 {
 		return
 	}
+	primary := providers[0] // #nosec G602 -- deliberate: empty slice returned above; tier-2 always uses the first provider
 	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
 	for i := range clusters {
@@ -260,7 +261,7 @@ func AnnotateCauses(ctx context.Context, providers []*OpenAICompat, clusters []C
 			strings.Join(c.Sources, ","), c.Severity, c.Signals,
 			c.LastSeen.Sub(c.FirstSeen).Round(time.Second), strings.Join(c.Titles, " | "))
 		const system = `You are an alert correlation assistant. Given one alert cluster (metadata and titles only), reply with ONE short sentence (max 30 words) naming the most probable root cause or, when unclear, the most useful next check. Reply in the same language as the titles. No preamble, no JSON, just the sentence.`
-		content, err := providers[0].Chat(ctx, system, user, 120)
+		content, err := primary.Chat(ctx, system, user, 120)
 		if err != nil || strings.TrimSpace(content) == "" {
 			continue // keep the algorithmic cause
 		}
