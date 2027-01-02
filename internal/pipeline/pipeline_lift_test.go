@@ -132,8 +132,9 @@ func TestSilenceGateActive(t *testing.T) {
 	// 非法日窗口 → false
 	assert.False(t, g.active(store.Silence{CronExpr: "bad"}, now, nil))
 
-	// @命名区间：命中与未命中
-	ivs := []store.MuteInterval{{Name: "night", CronExpr: "23:00-07:00"}}
+	// @命名区间：命中与未命中。区间必须带显式时区——muteinterval.Active 在
+	// tz 为空时回落 time.Local，UTC runner 上 CST 23:30 不在 23:00-07:00 窗口内。
+	ivs := []store.MuteInterval{{Name: "night", CronExpr: "23:00-07:00", Timezone: "Asia/Shanghai"}}
 	assert.True(t, g.active(store.Silence{CronExpr: "@night"}, now, ivs))
 	assert.False(t, g.active(store.Silence{CronExpr: "@unknown"}, now, ivs))
 }
