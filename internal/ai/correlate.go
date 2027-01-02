@@ -252,7 +252,7 @@ func AnnotateCauses(ctx context.Context, providers []*OpenAICompat, clusters []C
 	if len(providers) == 0 || len(clusters) == 0 {
 		return
 	}
-	primary := providers[0] // 空表已守卫：tier-2 恒用首台
+	primary := providers[0] // #nosec G602 -- deliberate: empty slice returned above; tier-2 always uses the first provider
 	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
 	for i := range clusters {
