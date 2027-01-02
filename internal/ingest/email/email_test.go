@@ -275,7 +275,7 @@ func TestPollFromFiltersAndMarks(t *testing.T) {
 	require.NoError(t, err)
 
 	src := &fakeSource{
-		set: testSeqSet(t, 1, 2),
+		set: testSeqSet(t, 2),
 		msgs: []*imapclient.FetchMessageBuffer{
 			testMail(1, "alert@src.com", "[CRIT] disk full", "<m1@src.com>"),
 			testMail(2, "nope@src.com", "spam", "<m2@src.com>"),
@@ -294,7 +294,7 @@ func TestPollFromNoMarkSeen(t *testing.T) {
 	p, err := New(config.EmailIngest{Host: "h", Username: "u", Password: "p", MarkSeen: ptr(false)}, nil, bus, nil)
 	require.NoError(t, err)
 	src := &fakeSource{
-		set:  testSeqSet(t, 1, 1),
+		set:  testSeqSet(t, 1),
 		msgs: []*imapclient.FetchMessageBuffer{testMail(1, "alert@src.com", "s", "<m1>")},
 	}
 	require.NoError(t, p.pollFrom(src))
@@ -323,10 +323,10 @@ func TestPollFromSearchError(t *testing.T) {
 	assert.Contains(t, err.Error(), "imap down")
 }
 
-func testSeqSet(t *testing.T, from, to uint32) imap.SeqSet {
+func testSeqSet(t *testing.T, to uint32) imap.SeqSet {
 	t.Helper()
 	var set imap.SeqSet
-	set.AddRange(from, to)
+	set.AddRange(1, to) // 未读序列恒从 1 起
 	return set
 }
 
@@ -394,7 +394,7 @@ func TestPollFromFullBusLeavesMailUnseen(t *testing.T) {
 	p, err := New(config.EmailIngest{Host: "h", Username: "u", Password: "p"}, nil, bus, nil)
 	require.NoError(t, err)
 	src := &fakeSource{
-		set:  testSeqSet(t, 1, 1),
+		set:  testSeqSet(t, 1),
 		msgs: []*imapclient.FetchMessageBuffer{testMail(1, "alert@src.com", "disk full", "<m1@src.com>")},
 	}
 	require.NoError(t, p.pollFrom(src))

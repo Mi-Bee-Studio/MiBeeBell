@@ -207,7 +207,7 @@ func TestLiftPollOnceStoreFails(t *testing.T) {
 func TestLiftPollFromFetchError(t *testing.T) {
 	p, err := New(testCfg(), nil, &fakeBus{}, nil)
 	require.NoError(t, err)
-	src := &errFetchSource{fakeSource: fakeSource{set: testSeqSet(t, 1, 1)}, fetchErr: errors.New("fetch boom")}
+	src := &errFetchSource{fakeSource: fakeSource{set: testSeqSet(t, 1)}, fetchErr: errors.New("fetch boom")}
 	err = p.pollFrom(src)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "fetch")
@@ -229,7 +229,7 @@ func TestLiftPollFromSkipsMalformedMessages(t *testing.T) {
 	p, err := New(testCfg(), nil, bus, nil)
 	require.NoError(t, err)
 	src := &fakeSource{
-		set: testSeqSet(t, 1, 3),
+		set: testSeqSet(t, 3),
 		msgs: []*imapclient.FetchMessageBuffer{
 			{SeqNum: 1}, // 无 Envelope
 			{SeqNum: 2, Envelope: &imap.Envelope{Subject: "x"}, // 缺 TEXT 段
